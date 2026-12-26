@@ -12,7 +12,7 @@ func debanLog(_ message: String) {
 
 final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private enum EndReason: String { case readerLeft = "backend closed the channel", streamStopped = "stream stopped", microphoneChanged = "microphone permission changed",
-                                          screenInstead = "going on through screen recording" }
+                                          screenChosen = "going on through screen recording, as the person chose" }
 
     // One switch for how the computer's sound is taken: "tap" needs the system audio
     // permission alone; "screen" is screen recording, as before. The app's Info.plist
@@ -21,28 +21,20 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     static let switchKey = "DebanSystemAudio"
     static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
     static let askedKey = "DebanComputerSoundAsked"  // macOS has had its question about it answered
-    static let doubtedKey = "DebanComputerSoundDoubted"  // refused, unanswered or untellable, and not heard since
-
-    static func screenMayStandForSystemAudio() -> Bool {
-        screenMayStandIn(granted: CGPreflightScreenCaptureAccess(),
-                         heard: UserDefaults.standard.object(forKey: heardKey) as? Bool,
-                         doubted: UserDefaults.standard.bool(forKey: doubtedKey))
-    }
-
-    /// What a try found: the computer's sound was had, was not, or could not be told.
-    static func remember(heard: Bool?) {
-        if let heard { UserDefaults.standard.set(heard, forKey: heardKey) }
-        UserDefaults.standard.set(heard != true, forKey: doubtedKey)
-    }
-
-    private var microphoneWasMissing = false
+    private let microphoneNotice = MicrophoneNotice()
+    // What a check stands in for; the app leaves these as they are.
+    var soundHardware: () -> AudioHardware = { SystemAudioHardware() }
+    var soundTiming = TapCapture.Timing()
+    var microphoneStatus: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
+    var screenStandIn: ((Bool) -> Void)?
     /// Chosen in the window by someone who was offered it, and undone there.
+    static var settings = UserDefaults.standard
     static var oldWayChosen: Bool {
-        UserDefaults.standard.string(forKey: switchKey) == "screen"
+        settings.string(forKey: switchKey) == "screen"
             && Bundle.main.object(forInfoDictionaryKey: switchKey) as? String != "screen"
     }
     static var throughTap: Bool {
-        let chosen = UserDefaults.standard.string(forKey: switchKey)
+        let chosen = settings.string(forKey: switchKey)
             ?? Bundle.main.object(forInfoDictionaryKey: switchKey) as? String
         if chosen == "screen" { return false }
         if #available(macOS 14.2, *) { return true }
@@ -106,12 +98,12 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 pause(1)
                 continue
             }
-            let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+            let mic = microphoneStatus()
             var micOn = mic == .authorized
-            var stream = startStream(microphone: micOn)
+            var stream = screenStream(microphone: micOn)
             if stream == nil, micOn, !isStopping {
                 micOn = false
-                stream = startStream(microphone: false)
+                stream = screenStream(microphone: false)
             }
             var healthy = false
             if let stream {
@@ -137,50 +129,47 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         closeSession()
     }
 
-    /// The two-permission way, for one session. False: this session goes on through
-    /// screen recording, because this way broke or the person chose it.
+    /// The two-permission way, for one session. False: the person chose screen
+    /// recording, and this session goes on that way. Nothing else leads there.
     private func recordThroughTap(_ id: Int) -> Bool {
         lock.lock(); ready = true; lock.unlock()
         announce()
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let mic = microphoneStatus()
         if mic != .authorized { say(.microphoneMissing) }
-        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { Self.screenMayStandForSystemAudio() },
-                                 unanswered: { !UserDefaults.standard.bool(forKey: Self.askedKey) },
-                                 answered: { UserDefaults.standard.set(true, forKey: Self.askedKey) },
-                                 heard: { Self.remember(heard: true) },
-                                 microphoneWasMissing: mic == .authorized && microphoneWasMissing)
+        let capture = TapCapture(hardware: soundHardware(), timing: soundTiming,
+                                 unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
+                                 answered: { Self.settings.set(true, forKey: Self.askedKey) },
+                                 heard: { Self.settings.set(true, forKey: Self.heardKey) })
         capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
             send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
         }, say: { [self] word in
-            if word == .computerDenied { UserDefaults.standard.set(false, forKey: Self.heardKey) }
-            if let doubt = doubtLeft(by: word) { UserDefaults.standard.set(doubt, forKey: Self.doubtedKey) }
+            if word == .computerDenied { Self.settings.set(false, forKey: Self.heardKey) }
             say(word)
-        }, screenInstead: { [self] in finish(id, .screenInstead) })
+        })
         waitForSessionEnd(id, mic: mic)
         capture.stop()
         lock.lock()
-        let switching = !stopping && id == session && endReason == .screenInstead
+        let switching = !stopping && id == session && endReason == .screenChosen
         if switching {
             sessionEnded = false
             endReason = nil
             ready = false
         }
         lock.unlock()
-        if switching { say(Self.throughTap ? .screenInstead : .screenChosen) }
+        if switching { say(.screenChosen) }
         return !switching
     }
 
     /// The person chose, in the window, to have the computer's sound recorded as
     /// before. Kept for later meetings; the running one goes over at once.
     func useScreenRecording() {
-        UserDefaults.standard.set("screen", forKey: Self.switchKey)
+        Self.settings.set("screen", forKey: Self.switchKey)
         lock.lock(); let id = session; lock.unlock()
-        finish(id, .screenInstead)
+        finish(id, .screenChosen)
     }
 
     private func say(_ word: SoundWord) {
-        if word == .microphoneMissing { microphoneWasMissing = true }
-        if word == .microphoneOK { microphoneWasMissing = false }
+        microphoneNotice.said(word)
         debanLog("Deban system audio: \(word.rawValue)")
         send(tag: Self.wordTag, rate: 0, payload: Data(word.rawValue.utf8))
     }
@@ -219,6 +208,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock(); defer { lock.unlock() }
         while wake.wait(timeout: .now()) == .success {}
         session += 1
+        microphoneNotice.reset()
         self.fd = fd
         sessionEnded = stopping
         endReason = nil
@@ -241,7 +231,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             _ = wake.wait(timeout: .now() + 1)
             lock.lock(); let over = stopping || sessionEnded; lock.unlock()
             if over { return }
-            if AVCaptureDevice.authorizationStatus(for: .audio) != mic {
+            if microphoneStatus() != mic {
                 finish(id, .microphoneChanged)
                 return
             }
@@ -285,6 +275,11 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+
+    private func screenStream(microphone: Bool) -> SCStream? {
+        if let screenStandIn { screenStandIn(microphone); return nil }
+        return startStream(microphone: microphone)
+    }
 
     private func startStream(microphone: Bool) -> SCStream? {
         let done = DispatchSemaphore(value: 0)
@@ -355,6 +350,11 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             for buffer in buffers {
                 guard let data = buffer.mData, buffer.mDataByteSize > 0 else { continue }
                 send(tag: tag, rate: rate, payload: Data(bytes: data, count: Int(buffer.mDataByteSize)), from: stream)
+                // A notice the two-permission way put up, when this way does receive the microphone.
+                if type == .microphone && isActive(stream) && microphoneNotice.takesDown(UnsafeBufferPointer(
+                    start: data.assumingMemoryBound(to: Float32.self), count: Int(buffer.mDataByteSize) / 4)) {
+                    say(.microphoneOK)
+                }
                 break
             }
         }
@@ -403,6 +403,11 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             lock.unlock()
             if !ok { finish(id, .readerLeft) }
         }
+    }
+
+    private func isActive(_ stream: SCStream) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return ready && stream === activeStream
     }
 
     private func isCurrent(_ id: Int) -> Bool {

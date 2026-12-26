@@ -1,0 +1,239 @@
+"""The Mac app's own capture, one meeting after another, with a made-up computer:
+nothing but the person's press leads to screen recording, and what one meeting
+found is not carried into the next. native/mac/NativeAudio.swift runs as it is;
+the audio devices, the permission answers and the screen stream are stood in for,
+so that no device is opened, nothing is asked and no preference is written."""
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_mac_system_audio import CHECK as AUDIO_CHECK
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPUTER = AUDIO_CHECK[:AUDIO_CHECK.index("final class Trial {")]
+
+HARNESS = r"""
+/// Preferences kept in memory only.
+final class Memory: UserDefaults {
+    private var kept: [String: Any] = [:]
+    private let guarding = NSLock()
+    override func object(forKey key: String) -> Any? { guarding.lock(); defer { guarding.unlock() }; return kept[key] }
+    override func string(forKey key: String) -> String? { object(forKey: key) as? String }
+    override func bool(forKey key: String) -> Bool { object(forKey: key) as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { guarding.lock(); kept[key] = value; guarding.unlock() }
+    override func set(_ value: Bool, forKey key: String) { set(value as Any, forKey: key) }
+    override func removeObject(forKey key: String) { set(nil as Any?, forKey: key) }
+}
+
+/// The service's end of the pipe for one meeting: keeps the words about missing sound.
+final class Meeting {
+    private let lock = NSLock()
+    private var found: [String] = []
+    private var over = false
+    private let ended = DispatchSemaphore(value: 0)
+
+    init(_ path: String) {
+        let fd = Darwin.open(path, O_RDONLY | O_NONBLOCK)
+        precondition(fd >= 0)
+        Thread.detachNewThread { [self] in
+            var buffer: [UInt8] = [], chunk = [UInt8](repeating: 0, count: 65536)
+            while true {
+                lock.lock(); let stop = over; lock.unlock()
+                if stop { break }
+                let n = Darwin.read(fd, &chunk, chunk.count)
+                if n <= 0 { usleep(5000); continue }
+                buffer += chunk[0..<n]
+                while buffer.count >= 9 {
+                    let length = Int(buffer[5]) | Int(buffer[6]) << 8 | Int(buffer[7]) << 16 | Int(buffer[8]) << 24
+                    if buffer.count < 9 + length { break }
+                    if buffer[0] == UInt8(ascii: "N") {
+                        lock.lock(); found.append(String(decoding: buffer[9..<9 + length], as: UTF8.self)); lock.unlock()
+                    }
+                    buffer.removeFirst(9 + length)
+                }
+            }
+            Darwin.close(fd)
+            ended.signal()
+        }
+    }
+
+    var words: [String] { lock.lock(); defer { lock.unlock() }; return found }
+    func end() { lock.lock(); over = true; lock.unlock(); ended.wait() }
+}
+
+let folder = URL(fileURLWithPath: CommandLine.arguments[1])
+var screenTries = 0
+let screenLock = NSLock()
+var tries: Int { screenLock.lock(); defer { screenLock.unlock() }; return screenTries }
+
+func app(_ name: String, _ computer: Computer) -> (NativeAudioCapture, String) {
+    let path = folder.appendingPathComponent(name).path
+    precondition(mkfifo(path, 0o600) == 0)
+    let capture = NativeAudioCapture(fifo: URL(fileURLWithPath: path))
+    var timing = TapCapture.Timing()
+    timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.4; timing.slow = 0.5
+    timing.tick = 0.02; timing.retryMax = 0.15; timing.firstData = 0.3; timing.deaf = 0.4
+    timing.giveUp = 3; timing.stuckAfter = 0.5
+    capture.soundTiming = timing
+    capture.soundHardware = { computer }
+    capture.microphoneStatus = { .authorized }
+    capture.screenStandIn = { _ in screenLock.lock(); screenTries += 1; screenLock.unlock() }
+    return (capture, path)
+}
+
+var out: [String: Any] = [:]
+NativeAudioCapture.settings = Memory()
+let broke = AudioFailure(call: "AudioHardwareCreateProcessTap", status: -1, refused: false)
+let refusal = AudioFailure(call: "x", status: 560492391, refused: true)
+let many = 40
+
+// Two meetings in one run of the app, the microphone no better in the second.
+for (name, set) in [("noMicrophone", { (c: Computer) in c.noMicrophone = true }),
+                    ("zeroMicrophone", { (c: Computer) in c.microphoneLevel = 0 })] {
+    let computer = Computer()
+    set(computer)
+    let (capture, path) = app(name, computer)
+    capture.start()
+    var heard: [[String]] = []
+    for _ in 0..<2 {
+        let meeting = Meeting(path)
+        Thread.sleep(forTimeInterval: 1.2)
+        heard.append(meeting.words)
+        meeting.end()
+        Thread.sleep(forTimeInterval: 2.5)  // the app notices the meeting has gone
+    }
+    out[name] = heard
+    capture.stop()
+}
+
+// Everything that can go wrong, with nothing pressed: screen recording is never begun.
+// Each case: how the computer is at the start, and what happens half a second in.
+typealias Change = (Computer) -> Void
+func held(_ c: Computer, _ change: () -> Void) { c.lock.lock(); change(); c.lock.unlock() }
+let starts: [(String, Change)] = [
+    ("fine", { _ in }),
+    ("brokeOnce", { $0.failures = [broke] }),
+    ("brokeAlways", { $0.failures = Array(repeating: broke, count: many) }),
+    ("refusedOnce", { $0.failures = [refusal] }),
+    ("refusedAlways", { $0.failures = Array(repeating: refusal, count: many) }),
+    ("refusedThenBroke", { $0.failures = [refusal] + Array(repeating: broke, count: many) }),
+    ("allZeros", { $0.systemLevel = 0; $0.probeAnswer = .silent }),
+    ("unsure", { $0.systemLevel = 0; $0.probeAnswer = .unavailable }),
+    ("dead", { $0.dead = true }),
+    ("noComputerStream", { $0.noSystem = true }),
+    ("nothingAtAll", { $0.failures = Array(repeating: broke, count: many); $0.noMicrophoneAlone = true }),
+]
+let changes: [(String, Change)] = [
+    ("nothing", { _ in }),
+    ("deviceChanges", { $0.changed?() }),
+    ("thenBreaks", { c in held(c) { c.failures = Array(repeating: broke, count: many) }; c.changed?() }),
+    ("thenRefused", { c in held(c) { c.failures = Array(repeating: refusal, count: many) }; c.changed?() }),
+    ("stopsArriving", { c in held(c) { c.frozen = true } }),
+]
+var cases: [String: [String]] = [:]
+let group = DispatchGroup(), results = NSLock()
+for (start, set) in starts {
+    for (change, later) in changes {
+        let computer = Computer()
+        set(computer)
+        let (capture, path) = app("\(start)-\(change)", computer)
+        capture.start()
+        let meeting = Meeting(path)
+        DispatchQueue.global().async(group: group) {
+            Thread.sleep(forTimeInterval: 0.5)
+            later(computer)
+            Thread.sleep(forTimeInterval: 1.0)
+            results.lock(); cases["\(start)-\(change)"] = meeting.words; results.unlock()
+            capture.stop()
+            meeting.end()
+        }
+    }
+}
+// A question left on the screen, and one answered with a fault behind it.
+for answered in [false, true] {
+    let computer = Computer(), question = DispatchSemaphore(value: 0)
+    computer.answer = question
+    computer.failures = Array(repeating: broke, count: many)
+    let (capture, path) = app("asked-\(answered)", computer)
+    capture.start()
+    let meeting = Meeting(path)
+    DispatchQueue.global().async(group: group) {
+        Thread.sleep(forTimeInterval: 0.5)
+        if answered { question.signal() }
+        Thread.sleep(forTimeInterval: 1.0)
+        results.lock(); cases["asked-\(answered)"] = meeting.words; results.unlock()
+        capture.stop()
+        meeting.end()
+    }
+}
+group.wait()
+out["cases"] = cases
+out["screenTriesUnpressed"] = tries
+
+// The person's press, and only that, leads there.
+let computer = Computer()
+computer.failures = Array(repeating: broke, count: many)
+let (capture, path) = app("pressed", computer)
+capture.start()
+let meeting = Meeting(path)
+Thread.sleep(forTimeInterval: 1.0)
+let before = tries
+capture.useScreenRecording()
+Thread.sleep(forTimeInterval: 1.0)
+out["pressed"] = [before, tries - before > 0, meeting.words]
+capture.stop()
+meeting.end()
+
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class MacSoundMeetingsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            computer = COMPUTER.replace("import Foundation\n", "import AVFoundation\nimport Darwin\nimport Foundation\n", 1)
+            (work / "main.swift").write_text(computer + HARNESS, encoding="utf-8")
+            build = subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos15.0" if __import__("platform").machine() == "arm64"
+                                    else "x86_64-apple-macos15.0",
+                                    *(str(ROOT / "native/mac" / name) for name in
+                                      ("NativeAudio.swift", "SystemAudio.swift", "SystemAudioHAL.swift")),
+                                    str(work / "main.swift"), "-o", str(work / "check")],
+                                   capture_output=True, text=True, timeout=600)
+            assert build.returncode == 0, build.stderr[-3000:]
+            pipes = work / "pipes"
+            pipes.mkdir()
+            run = subprocess.run([str(work / "check"), str(pipes)], capture_output=True, text=True, timeout=300)
+            assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
+            cls.out = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_without_the_persons_press_nothing_leads_to_screen_recording(self):
+        cases = self.out["cases"]
+        self.assertEqual(len(cases), 57)
+        self.assertEqual(self.out["screenTriesUnpressed"], 0)
+        self.assertEqual([name for name, words in cases.items() if any(w.startswith("screen-") for w in words)], [])
+        # The cases really did go wrong.
+        self.assertIn("computer-stuck", cases["brokeAlways-nothing"])
+        self.assertIn("computer-denied", cases["refusedAlways-nothing"])
+        self.assertIn("computer-lost", cases["dead-nothing"])
+
+    def test_the_persons_press_does(self):
+        before, began, words = self.out["pressed"]
+        self.assertEqual([before, began], [0, True])
+        self.assertEqual(words[-1], "screen-chosen")
+
+    def test_a_second_meeting_is_told_about_its_microphone_again(self):
+        for name in ("noMicrophone", "zeroMicrophone"):
+            first, second = self.out[name]
+            self.assertIn("mic-missing", first, name)
+            self.assertIn("mic-missing", second, name)
+
+
+if __name__ == "__main__":
+    unittest.main()

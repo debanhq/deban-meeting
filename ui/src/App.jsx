@@ -124,7 +124,6 @@ export default function App() {
   const [copyStopped, setCopyStopped] = useState(false)  // no backup copy of this meeting's sound
   const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
   const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
-  const [screenInstead, setScreenInstead] = useState(false)
   const [askingSound, setAskingSound] = useState(false)  // macOS is asking, and the meeting waits
   const [screenGranted, setScreenGranted] = useState(false)  // someone who gave screen recording before
   const showAiNotice = () => api('/consent', { quiet: true }).then((state) => { if (state?.ai) return aiNotice(state.ai) })
@@ -248,7 +247,6 @@ export default function App() {
           if ('copy_stopped' in ev) setCopyStopped(!!ev.copy_stopped)
           if ('not_saved' in ev) setNotSaved(ev.not_saved || '')
           if ('sound' in ev) setSound(ev.sound || { computer: '', microphone: '' })
-          if ('screen_instead' in ev) setScreenInstead(!!ev.screen_instead)
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
@@ -592,16 +590,16 @@ export default function App() {
           {askingSound && <div className="live-notice warn" role="alert" data-notice="asking-sound">{T('sound_asking_first')}</div>}
           {sound.computer && <div className="live-notice warn" role="alert" data-notice="computer-sound" data-reason={sound.computer}>
             {/* "Only your microphone is recorded" is not said where it is not. */}
-            {T(`sound_computer_${sound.computer}${(sound.microphone || !micOn) && sound.computer !== 'unsure' ? '_alone' : ''}`)}
+            {/* "stuck" reads like "lost": it is still being tried, and screen recording is offered too. */}
+            {T(`sound_computer_${sound.computer === 'stuck' ? 'lost' : sound.computer}${(sound.microphone || !micOn) && sound.computer !== 'unsure' ? '_alone' : ''}`)}
             {(sound.computer === 'denied' || sound.computer === 'unsure') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {/* Only for someone who gave screen recording already, and only by their own press. */}
-            {(sound.computer === 'denied' || sound.computer === 'unsure') && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
+            {['denied', 'unsure', 'stuck'].includes(sound.computer) && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
           </div>}
           {sound.microphone && <div className="live-notice warn" role="alert" data-notice="microphone-sound">
             {T('sound_microphone')}
             {macBridge() && <>{' '}<button onClick={() => macBridge().postMessage('micSettings').catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
           </div>}
-          {screenInstead && <div className="live-notice warn" role="status" data-notice="screen-instead">{T('sound_screen_instead')}</div>}
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}

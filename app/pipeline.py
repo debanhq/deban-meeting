@@ -199,7 +199,6 @@ class Pipeline:
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
-        self.screen_instead = False   # the two-permission way broke: recorded through screen recording
         self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
         self._shell_lock = threading.Lock()
         self._shell_recording = False  # what the Mac app was last told
@@ -572,7 +571,6 @@ class Pipeline:
             self.state = "recording"
             self.capture_seen = None  # a slow start is not audio that stopped coming
             self.sound_now = {"computer": "", "microphone": ""}
-            self.screen_instead = False
             self.mic_absent = False
             self.vads = {channel: ChannelVAD(channel, self._on_segment, lambda: self.state == "recording")
                          for channel in ("sys", "mic")}
@@ -1090,7 +1088,7 @@ class Pipeline:
             self.sound_note(mid, "mic-missing" if on else "mic-unwanted")
         self._pub_state()
 
-    COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost")
+    COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost", "stuck")
 
     def sound_note(self, mid, word):
         """A word from the capture about sound that is missing or back. What was missed
@@ -1115,9 +1113,8 @@ class Pipeline:
             elif word in ("mic-ok", "mic-unwanted"):
                 self.mic_absent = self.mic_absent and word == "mic-unwanted"
                 self.sound_now["microphone"] = ""
-            elif word in ("screen-instead", "screen-chosen"):
+            elif word == "screen-chosen":  # the person's press: screen recording from here on
                 self.sound_now["computer"] = ""
-                self.screen_instead = word == "screen-instead"
             else:
                 return
             missing = sorted({"microphone" if gap == "microphone" else "computer" for gap in gaps})
@@ -1166,7 +1163,6 @@ class Pipeline:
         running = self.state != "idle"
         return {"not_saved": self.unsaved["warning"] if self.unsaved else "",
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
-                "screen_instead": running and self.screen_instead,
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
                 "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
 

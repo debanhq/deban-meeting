@@ -265,7 +265,7 @@ class Connector:
     def sound_trouble(self, meeting_id, word):
         """Sound is not being recorded, or may not be, in a meeting with no window on
         screen: the person has to act, so the window comes, once."""
-        wanting = ("computer-waiting", "computer-denied", "computer-unsure", "computer-lost", "mic-missing")
+        wanting = ("computer-waiting", "computer-denied", "computer-unsure", "computer-lost", "computer-stuck", "mic-missing")
         if word not in wanting or meeting_id != self.plugin_meeting:
             return
         if meeting_id != self.shown_for_sound:
