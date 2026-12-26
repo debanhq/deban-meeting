@@ -640,6 +640,8 @@ def app_does(action):
 def person(action):
     window.post(f"/api/meeting/{action}")
 def seen():
+    told = window.get("/api/status").json()["paused_by_app"]   # what the window shows it by
+    assert pipeline.state != "paused" or told == (ask(who, "GET", "/v1/meeting/" + uuid)[1]["reason"] is None)
     return [pipeline.state, ask(who, "GET", "/v1/meeting/" + uuid)[1]["reason"]]
 results = []
 results += [app_does("pause"), seen(), app_does("resume")]                      # its own pause

@@ -232,7 +232,13 @@ try {
   await page.locator('.mic-toggle').click()
   await until('mic off', async () => (await mic()) === false)
   const running = (await ask('GET', '/v1/status')).body.meeting
+  // Paused by the plugin, the window says by whom; paused at the window's address, it is just paused.
+  const pill = (text) => page.getByText(text, { exact: true }).waitFor()
+  await ask('POST', `/v1/meeting/${running}/pause`, {})
+  await pill('已暂停（由 Orca 插件）')
+  await ask('POST', `/v1/meeting/${running}/resume`, {})
   await call('/api/meeting/pause', { method: 'POST' })
+  await pill('已暂停')
   assert.equal((await ask('POST', `/v1/meeting/${running}/resume`, {})).body.error, 'paused_in_deban')
   await call('/api/meeting/resume', { method: 'POST' })
   await ask('POST', `/v1/meeting/${running}/end`, {})

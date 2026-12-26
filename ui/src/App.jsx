@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { isImeKey } from './keyboard.js'
-import { T, onLangChange } from './i18n.js'
+import { T, getUiLang, onLangChange } from './i18n.js'
+import { connectorText } from './connectorStrings.js'
 import { api, post } from './api.js'
 import { authFetch, events, onRefused } from './auth.js'
 import { prepareCapture } from './capture.js'
@@ -141,6 +142,7 @@ export default function App() {
   }
   const [conn, setConn] = useState('connecting')
   const [mode, setMode] = useState('idle')
+  const [pausedByApp, setPausedByApp] = useState(false)  // says why no captions come
   const [llmOn, setLlmOn] = useState(false)
   const [llmError, setLlmError] = useState('')
   const [alertMissed, setAlertMissed] = useState('')
@@ -212,6 +214,7 @@ export default function App() {
           break
         case 'state':
           if ('mode' in ev) setMode(ev.mode)
+          if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
           if ('meeting_id' in ev) setMeetingId(ev.meeting_id || null)
           if ('topics' in ev) setTopics(ev.topics)
           if ('started_at' in ev) setStartedAt(ev.started_at || null)
@@ -448,7 +451,7 @@ export default function App() {
 
   const statusText = conn === 'dead' ? T('disconnected')
     : conn === 'connecting' ? T('connecting')
-    : mode === 'recording' ? T('listening') : mode === 'paused' ? T('paused') : T('idle')
+    : mode === 'recording' ? T('listening') : mode === 'paused' ? (pausedByApp ? connectorText(getUiLang(), 'conPaused') : T('paused')) : T('idle')
   const pillCls = conn === 'dead' || !ready ? 'warn' : mode === 'recording' ? 'rec' : ''
 
   const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem('mc.navHidden') === '1' } catch { return false } })

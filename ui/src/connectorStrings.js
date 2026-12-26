@@ -1,7 +1,7 @@
 // Words about connected apps, in this file alone. Change the wording only together
 // with its four languages. conPairBody, conPairAllows, conPairWarn, conStartNote,
-// conRevokeAsk, conDenyStop, conTaken, conStopped and conResume are drafts still to
-// be settled; the others are settled.
+// conRevokeAsk, conDenyStop, conTaken, conStopped, conResume and conPaused are drafts
+// still to be settled; the others are settled.
 export const CONNECTOR_STRINGS = {
   zh: {
     conPairTitle: '允许 Orca 插件连接？',
@@ -21,6 +21,7 @@ export const CONNECTOR_STRINGS = {
     conRevoke: '撤销连接',
     conRevokeAsk: '撤销后，这个插件不能再开始会议，也读不到它以前开始的会议。会议仍留在 Deban Meeting 里，正在开的也不会停。插件已经读走的内容收不回来。Deban 也不会再为它弹出询问，除非您在这里重新允许。',
     conNone: '还没有连接任何应用。',
+    conPaused: '已暂停（由 Orca 插件）',
     conStopped: 'Deban 现在不会为 Orca 插件弹出任何询问（您拒绝或撤销过它，或它的请求连续两次没有得到同意）。',
     conResume: '重新允许询问',
   },
@@ -42,6 +43,7 @@ export const CONNECTOR_STRINGS = {
     conRevoke: '撤銷連接',
     conRevokeAsk: '撤銷後，這個外掛程式不能再開始會議，也讀不到它以前開始的會議。會議仍留在 Deban Meeting 裡，正在進行的也不會停。外掛程式已經讀走的內容收不回來。Deban 也不會再為它顯示詢問，除非您在這裡重新允許。',
     conNone: '還沒有連接任何應用程式。',
+    conPaused: '已暫停（由 Orca 外掛程式）',
     conStopped: 'Deban 目前不會為 Orca 外掛程式顯示任何詢問（您拒絕或撤銷過它，或它的要求連續兩次沒有得到同意）。',
     conResume: '重新允許詢問',
   },
@@ -63,6 +65,7 @@ export const CONNECTOR_STRINGS = {
     conRevoke: '接続を解除',
     conRevokeAsk: '解除すると、このプラグインからは会議を始められなくなり、以前に始めた会議も読み取れなくなります。会議は Deban Meeting に残り、進行中の会議も止まりません。プラグインがすでに読み取った内容は取り消せません。ここでもう一度オンにするまで、このプラグインについての確認も表示されません。',
     conNone: '接続済みのアプリはありません。',
+    conPaused: '一時停止中（Orca プラグイン）',
     conStopped: 'Orca プラグインについての確認は表示されません（拒否または解除したか、依頼が 2 回続けて承認されなかったためです）。',
     conResume: '確認の表示を再びオンにする',
   },
@@ -84,6 +87,7 @@ export const CONNECTOR_STRINGS = {
     conRevoke: 'Disconnect',
     conRevokeAsk: 'The plugin will no longer be able to start meetings or read the ones it started. Those meetings stay in Deban Meeting, and one in progress keeps going. Anything the plugin has already read can’t be taken back. Deban also stops asking about it until you turn that back on here.',
     conNone: 'No apps connected yet.',
+    conPaused: 'Paused by the Orca plugin',
     conStopped: 'Deban isn’t asking you anything for the Orca plugin: you refused or disconnected it, or two of its requests in a row got no yes.',
     conResume: 'Let it ask again',
   },

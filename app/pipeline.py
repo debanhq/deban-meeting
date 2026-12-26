@@ -475,7 +475,7 @@ class Pipeline:
 
     def snapshot(self):
         return {"auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
-                "state": self.state, "meeting_id": self.meeting_id,
+                "state": self.state, "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app,
                 "ai_notice_pending": self.llm.notice_pending,
                 "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                 "boot_error": self.boot_error, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
@@ -1040,7 +1040,7 @@ class Pipeline:
                      "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),
-                     "meeting_id": self.meeting_id, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
+                     "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
