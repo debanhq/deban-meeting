@@ -34,9 +34,10 @@ Orca(arguments: ["Deban", "--orca"]).prepare(service: Process(), environment: &p
 
 // The service's output: the two words, among whatever else it writes.
 let reader = Orca(arguments: ["Deban"])
-var wanted: [[Bool]] = []
-for chunk in ["log line\\n\\n@deban sh", "ow\\npartial", "\\n@deban hide\\n", "x @deban show\\n@deban shown\\n"] {
-    wanted.append(reader.words(in: Data(chunk.utf8)))
+var wanted: [[String]] = []
+for chunk in ["log line\\n\\n@deban sh", "ow\\npartial", "\\n@deban hide\\n", "x @deban show\\n@deban shown\\n",
+              "@deban recording\\n@deban idle\\n"] {
+    wanted.append(reader.words(in: Data(chunk.utf8)).map { $0.rawValue })
 }
 
 // Said by anything, as often as it likes: the service hears it once, then once more.
@@ -78,7 +79,7 @@ class MacOrcaTests(unittest.TestCase):
         self.assertEqual(out["plain"], {"MC_SHELL_WINDOW": "1", "KEPT": "x"})
         self.assertEqual(out["plugin"], {"MC_SHELL_WINDOW": "1", "MC_ORCA": "1"})
         self.assertTrue(out["output"])
-        self.assertEqual(out["wanted"], [[], [True], [False], []])
+        self.assertEqual(out["wanted"], [[], ["show"], ["hide"], [], ["recording", "idle"]])
         self.assertEqual(out["heard"], [1, 2, 2])
         self.assertNotIn("SIGUSR", (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8"))
         self.assertEqual(out["relaunch"], [[], ["--args", "--orca", "--show"]])

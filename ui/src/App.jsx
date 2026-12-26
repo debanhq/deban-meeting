@@ -121,6 +121,8 @@ export default function App() {
   const [locked, setLocked] = useState(false)   // opened without this run's access link
   useEffect(() => onRefused(() => setLocked(true)), [])
   const [undeleted, setUndeleted] = useState(0)
+  const [copyStopped, setCopyStopped] = useState(false)  // no backup copy of this meeting's sound
+  const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
   const showAiNotice = () => api('/consent', { quiet: true }).then((state) => { if (state?.ai) return aiNotice(state.ai) })
   // A connection saved before this notice existed: show it once the app is open.
   useEffect(() => { if (desktopOnboarding === false) showAiNotice() }, [desktopOnboarding])
@@ -196,6 +198,13 @@ export default function App() {
     return () => { window.removeEventListener('api-error', h); clearTimeout(timer) }
   }, [])
 
+  // The Mac app: its Dock icon was clicked while a connected app's meeting records.
+  useEffect(() => {
+    const show = () => { setSettingsOpen(false); setView('live') }
+    window.addEventListener('deban-show-meeting', show)
+    return () => window.removeEventListener('deban-show-meeting', show)
+  }, [])
+
   useEffect(() => {
     const onOpen = () => {
       setConn('ok')
@@ -231,6 +240,8 @@ export default function App() {
             setCopying(ev.upgrading_since)
           }
           if ('undeleted' in ev) setUndeleted(ev.undeleted || 0)
+          if ('copy_stopped' in ev) setCopyStopped(!!ev.copy_stopped)
+          if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
           if ('asr_error' in ev) setAsrError(ev.asr_error || '')
@@ -529,6 +540,8 @@ export default function App() {
             </button>
           )}
           <span style={{ flex: 1 }} />
+          {/* A connected app's pause can always be ended here, by the person, whatever has become of the app. */}
+          {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
           <span className={'statuspill ' + pillCls}>
             <span className="dot" />{!ready && conn === 'ok' ? T(asrError ? 'modelFailed' : 'modelLoading') : statusText}
             {!ready && modelProg && <span className="pill-bar" title={`${Math.round(modelProg.done / 1e6)} / ${Math.round(modelProg.total / 1e6)} MB`}><span style={{ width: `${Math.min(100, Math.round(modelProg.done / modelProg.total * 100))}%` }} /></span>}
@@ -547,6 +560,8 @@ export default function App() {
           {archiving && <div className="live-notice" role="status" data-notice="archiving">{T('archiving')}</div>}
           {tidying && <div className="live-notice" role="status" data-notice="tidying">{T('tidying')}</div>}
           {undeleted > 0 && <div className="live-notice" role="status" data-notice="undeleted">{T('undeletedBanner', undeleted)}</div>}
+          {copyStopped && <div className="live-notice warn" role="status" data-notice="copy-stopped">{T('copyStoppedBanner')}</div>}
+          {unrecovered > 0 && <div className="live-notice warn" role="status" data-notice="unrecovered">{T('unrecoveredBanner', unrecovered)}</div>}
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}

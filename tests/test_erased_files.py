@@ -15,8 +15,8 @@ from test_data_layer import ROOT, run
 # Every place outside erased_files that removes a file, none of them by a path
 # read from the database. A new one has to be looked at and added here.
 OTHER_DELETIONS = {
-    ("connector.py", "read_pair_file"),       # the one-time pairing file, in its own folder
-    ("connector_store.py", "_save"),          # its own temporary file
+    ("connector.py", "pair_request"),         # the one-time pairing file, in its own folder
+    ("connector_store.py", "_write"),         # its own temporary file
     ("consent.py", "_save"),                  # its own temporary file
     ("db.py", "_remove"),                     # files listed from backups/
     ("llm.py", "save"),                       # its own temporary file
@@ -24,6 +24,7 @@ OTHER_DELETIONS = {
     ("logging_setup.py", "remove_old_logs"),  # app.log*
     ("models.py", "ensure"),                  # downloaded model files
     ("partial_audio.py", "_remove"),          # folders listed from recording-unfinished/
+    ("partial_audio.py", "discard_temps"),    # meeting-<n>[-p<n>].wav.tmp in audio/, by that exact name
     ("recorder.py", "save_segment"),          # its own temporary file
     ("server.py", "context_upload"),          # the upload's temporary file
     ("server.py", "import_archive"),          # the upload's temporary file

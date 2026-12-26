@@ -113,13 +113,13 @@ during = sorted(parts() or {})
 sizes = parts() or {}
 end()
 print(json.dumps([hashlib.sha256(recording(mid).read_bytes()).hexdigest(), during,
-                  sizes.get(f"meeting-{mid}-0/sys.f32"), parts(), len(segments(mid))]))
+                  sizes.get(f"meeting-{mid}-0/sys.s16"), parts(), len(segments(mid))]))
 """
         plain = self.run_app("PLAIN = True\n" + code)
         copied = self.run_app("PLAIN = False\n" + code)
         self.assertEqual(plain[0], copied[0])
-        self.assertEqual(copied[1], ["meeting-1-0/meta.json", "meeting-1-0/mic.f32", "meeting-1-0/sys.f32"])
-        self.assertEqual(copied[2], 3 * 16000 * 4)  # nothing from the pause
+        self.assertEqual(copied[1], ["meeting-1-0/meta.json", "meeting-1-0/mic.s16", "meeting-1-0/sys.s16"])
+        self.assertEqual(copied[2], 3 * 16000 * 2)  # 16-bit, and nothing from the pause
         self.assertEqual(copied[3:], [{}, 1])
 
     def test_only_this_account_can_read_the_copy(self):
@@ -127,7 +127,7 @@ print(json.dumps([hashlib.sha256(recording(mid).read_bytes()).hexdigest(), durin
 mid = begin()
 hear(mid, 0.5)
 folder = unfinished / f"meeting-{mid}-0"
-print(json.dumps([oct(p.stat().st_mode & 0o777) for p in (unfinished, folder, folder / "meta.json", folder / "sys.f32", folder / "mic.f32")]))
+print(json.dumps([oct(p.stat().st_mode & 0o777) for p in (unfinished, folder, folder / "meta.json", folder / "sys.s16", folder / "mic.s16")]))
 """)
         self.assertEqual(out, ["0o700", "0o700", "0o600", "0o600", "0o600"])
 
@@ -159,8 +159,8 @@ class CrashTests(Case):
             self.crash(data, """
 mid = begin()
 hear(mid, 3.0)
-with open(unfinished / f"meeting-{mid}-0" / "sys.f32", "ab") as f:
-    f.write(b"\\x01\\x02")        # a write cut in the middle of a sample
+with open(unfinished / f"meeting-{mid}-0" / "sys.s16", "ab") as f:
+    f.write(b"\\x01")        # a write cut in the middle of a sample
 print("ready-to-die")
 """)
             out = self.run_app("""
@@ -272,13 +272,66 @@ print(json.dumps([recording(mid) is None, kept, failed_again, kept_still == kept
                   sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())]))
 """, data)
             self.assertEqual(out[0], True)
-            self.assertIn("meeting-1-0/sys.f32", out[1])
+            self.assertIn("meeting-1-0/sys.s16", out[1])
             self.assertEqual(out[2:], [0, True, []])
             out = self.run_app("""
 boot()
 print(json.dumps([segments(1)[0]["duration"], parts()]))
 """, data)
             self.assertEqual(out, [2.0, {}])
+
+
+    def test_a_meeting_whose_only_sound_could_not_be_recovered_is_kept_with_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+print("ready-to-die")
+""")
+            out = self.run_app("""
+import wave
+def full(*a, **k): raise OSError(28, "No space left on device")
+wave.open = full
+boot()
+m = db.query_one("SELECT status FROM meetings WHERE id=1")
+print(json.dumps([m and m["status"], sorted(parts() or {}), client.get("/api/status").json()["unrecovered"]]))
+""", data)
+            self.assertEqual(out, ["done", ["meeting-1-0/meta.json", "meeting-1-0/mic.s16", "meeting-1-0/sys.s16"], 1])
+            out = self.run_app("""
+boot()
+m = db.query_one("SELECT duration, ended_at - started_at AS long FROM meetings WHERE id=1")
+print(json.dumps([segments(1)[0]["duration"], round(m["duration"], 2), round(m["long"], 2), parts(),
+                  client.get("/api/status").json()["unrecovered"]]))
+""", data)
+            self.assertEqual(out, [2.0, 2.0, 2.0, {}, 0])
+
+    def test_the_copy_stops_when_little_space_is_left_and_the_window_is_told(self):
+        out = self.run_app("""
+partial_audio.SYNC_SEC = 0.05
+states = []
+publish = pipeline._pub_state
+pipeline._pub_state = lambda: (states.append(pipeline._sound_at_risk()["copy_stopped"]), publish())
+mid = begin()
+hear(mid, 1.0)
+free = partial_audio.MIN_FREE
+partial_audio.MIN_FREE = 10 ** 18               # the disk fills
+time.sleep(0.4)
+size = parts()[f"meeting-{mid}-0/sys.s16"]
+hear(mid, 1.0, 0.7)
+running = [parts()[f"meeting-{mid}-0/sys.s16"] == size, client.get("/api/status").json()["copy_stopped"], states[-1], pipeline.state]
+end()
+after = [segments(mid)[0]["duration"], parts()]
+second = begin()                                 # already short of space at the start
+hear(second, 1.0)
+none = [parts(), client.get("/api/status").json()["copy_stopped"]]
+end()
+partial_audio.MIN_FREE = free
+third = begin()
+hear(third, 1.0)
+print(json.dumps([running, after, none, segments(second)[0]["duration"], client.get("/api/status").json()["copy_stopped"]]))
+""")
+        self.assertEqual(out, [[True, True, True, "recording"], [2.0, {}], [{}, True], 1.0, False])
 
 
 class DeletionTests(Case):
@@ -297,6 +350,28 @@ client.delete(f"/api/meeting/{mid}")
 print(json.dumps([before, parts()]))
 """)
         self.assertEqual(out, [True, {}])
+
+    def test_half_written_recordings_of_that_meeting_go_and_nothing_else(self):
+        out = self.run_app("""
+audio = config.DATA_DIR / "audio"
+mid = begin(); hear(mid, 1.5); end()
+planted = [f"meeting-{mid}.wav.tmp", f"meeting-{mid}-p1.wav.tmp", f"meeting-{mid}0.wav.tmp", f"meeting-{mid}.wav.tmp.keep",
+           f"my-meeting-{mid}.wav.tmp", "notes.tmp"]
+for name in planted:
+    (audio / name).write_bytes(b"x")
+os.symlink(audio / "notes.tmp", audio / f"meeting-{mid}-p2.wav.tmp")   # a link is not ours
+client.delete(f"/api/meeting/{mid}")
+deleted = sorted(p.name for p in audio.glob("*tmp*"))
+(audio / f"meeting-{mid}.wav.tmp").write_bytes(b"x")
+for item in trash.list_items():
+    trash.purge_one(item["id"])
+purged = sorted(p.name for p in audio.glob("*tmp*"))
+(audio / "meeting-77.wav.tmp").write_bytes(b"x")
+partial_audio.recover(db, pipeline.recorder)     # at a start
+print(json.dumps([deleted, purged, sorted(p.name for p in audio.glob("*tmp*"))]))
+""")
+        kept = ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "meeting-10.wav.tmp", "my-meeting-1.wav.tmp", "notes.tmp"]
+        self.assertEqual(out, [kept, kept, ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "my-meeting-1.wav.tmp", "notes.tmp"]])
 
 
 if __name__ == "__main__":

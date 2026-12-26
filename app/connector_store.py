@@ -25,11 +25,13 @@ import threading
 import time
 
 from . import config
+from .logging_setup import describe
 
 log = logging.getLogger("server.connector")
 
 _lock = threading.RLock()
 _state = None
+_revoke_unsaved = False  # a disconnect the file still does not know about
 
 
 def _folder():
@@ -79,23 +81,48 @@ def _load():
     return _state
 
 
-def _save():
-    _ensure_folder()
-    fd, temp = tempfile.mkstemp(dir=_folder(), prefix="connections-", suffix=".tmp")  # made with mode 0600
+def _write(state) -> bool:
+    """Whether it is on disk. A full disk or a folder that cannot be written is
+    said in the log, never raised: a meeting must not fail over this list."""
+    global _revoke_unsaved
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(_load(), handle)
-        os.replace(temp, _path())
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
+        _ensure_folder()
+        fd, temp = tempfile.mkstemp(dir=_folder(), prefix="connections-", suffix=".tmp")  # made with mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(state, handle)
+            os.replace(temp, _path())
+        finally:
+            if os.path.exists(temp):
+                os.unlink(temp)
+    except OSError as error:
+        log.warning("Unable to save the list of connections: %s", describe(error))
+        return False
+    _revoke_unsaved = False
+    return True
+
+
+def _save() -> bool:
+    """For what takes something away or only notes something: it holds in this
+    run even if it cannot be written."""
+    return _write(_load())
+
+
+def _save_first(**changes) -> bool:
+    """For what gives something: nothing is given unless it could be written."""
+    global _state
+    state = {**_load(), **changes}
+    if not _write(state):
+        return False
+    _state = state
+    return True
 
 
 def reload():
     """For tests and for a start: read the file again."""
-    global _state
+    global _state, _revoke_unsaved
     with _lock:
-        _state = None
+        _state, _revoke_unsaved = None, False
 
 
 def connected() -> bool:
@@ -116,11 +143,10 @@ def key(connection_id: str):
         return bytes.fromhex(found["key"]) if found and found["id"] == connection_id else None
 
 
-def connect(connection_id: str, secret: bytes):
+def connect(connection_id: str, secret: bytes) -> bool:
     with _lock:
-        _load().update(connection={"id": connection_id, "key": secret.hex(), "created_at": time.time(),
-                                   "last_used": None}, meetings={}, refusals=0)
-        _save()
+        return _save_first(connection={"id": connection_id, "key": secret.hex(), "created_at": time.time(),
+                                       "last_used": None}, meetings={}, refusals=0)
 
 
 def used():
@@ -132,11 +158,20 @@ def used():
             _save()
 
 
-def disconnect():
-    """The key and everything that said which meetings were its own."""
+def disconnect() -> bool:
+    """The key and everything that said which meetings were its own go at once;
+    nothing is asked again until turned back on. False: the file still has them,
+    so a restart would bring the connection back."""
+    global _revoke_unsaved
     with _lock:
-        _load().update(connection=None, meetings={})
-        _save()
+        _load().update(connection=None, meetings={}, stopped=True)
+        saved = _save()
+        _revoke_unsaved = not saved
+        return saved
+
+
+def revoke_unsaved() -> bool:
+    return _revoke_unsaved
 
 
 def stopped() -> bool:
@@ -150,10 +185,9 @@ def stop_asking():
         _save()
 
 
-def ask_again():
+def ask_again() -> bool:
     with _lock:
-        _load().update(stopped=False, refusals=0)
-        _save()
+        return _save_first(stopped=False, refusals=0)
 
 
 def not_agreed(limit: int):

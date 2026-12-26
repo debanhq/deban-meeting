@@ -62,6 +62,7 @@ MAX_CONNECTIONS = 16
 DEADLINE_SECONDS = 5.0  # for a whole request to arrive, however it trickles
 MAX_NONCES = 2000
 PAGE_LINES = 500
+ALERT_KINDS = ("RESPOND", "CONSIDER", "ASK", "CONTRIBUTE")
 
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -179,6 +180,8 @@ class Connector:
         self.server = None
         self.port = PORT
         self.opened_at = 0.0
+        self.port_busy = False  # the port was wanted and could not be had
+        self.indicated = None   # the meeting the Mac app is showing in the Dock
         self._reset()
         self.watching = set()  # meetings of a connection whose lines are still being written
         self._watched_pipeline = None
@@ -213,7 +216,10 @@ class Connector:
                 server = _Server(("127.0.0.1", self.port), _Handler)
             except OSError as error:
                 log.error("the port for connected apps could not be opened: %s", describe(error))
+                self.port_busy = True
+                self._changed()  # said in Settings; no question, no window
                 return False
+            self.port_busy = False
             server.connector = self
             self.server = server
             self.opened_at = time.time()
@@ -225,6 +231,7 @@ class Connector:
     def close(self):
         with self.lock:
             server, self.server = self.server, None
+            self.port_busy = False
             self._reset()
         if server:
             server.shutdown()
@@ -245,6 +252,14 @@ class Connector:
         """Asks the Mac app to bring the window forward, or to put it away again."""
         if os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
             shell.tell_app("show" if wanted else "hide")
+
+    def _indicate(self, meeting_id):
+        """While a meeting the window did not start is recording, the Mac app shows
+        that Deban is at work, without bringing a window up."""
+        changed = (meeting_id is None) != (self.indicated is None)
+        self.indicated = meeting_id
+        if changed and os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
+            shell.tell_app("recording" if meeting_id else "idle")
 
     def _expire(self):
         from .pipeline import pipeline
@@ -272,6 +287,8 @@ class Connector:
                 "pair": {"id": self.waiting["id"], "code": self.waiting["code"]} if self.waiting else None,
                 "start": {"id": request["id"]} if request and request["status"] == "waiting" else None,
                 "stopped": store.stopped(),
+                "unsaved": store.revoke_unsaved(),
+                "port_busy": self.port_busy,
                 "notice": self.notice,
             }
 
@@ -286,11 +303,15 @@ class Connector:
             pair = self.waiting
             if not pair or pair["id"] != pair_id or not self.is_open() or store.connected():
                 return False
-            store.connect(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
-            self._end_pair(pair, "approved")
-            log.info("an app was connected")
+            saved = store.connect(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
+            self._end_pair(pair, "approved" if saved else "failed")
+            if saved:
+                log.info("an app was connected")
+            else:
+                self.notice = "not_saved"
         self._changed()
-        self._attention(False)
+        if saved:  # otherwise the window stays, to say so
+            self._attention(False)
         return True
 
     def deny_pair(self, pair_id: str) -> bool:
@@ -311,19 +332,22 @@ class Connector:
         with self.lock:
             if self.request and self.request["status"] == "waiting":
                 self.request["status"] = "denied"
-            store.disconnect()
-            store.stop_asking()
+            saved = store.disconnect()  # the key is gone for this run either way
             log.info("the connected app was disconnected")
         self.close()
-        self._attention(False)
+        if not saved:
+            self.notice = "revoke_unsaved"
+            self._changed()
+        self._attention(not saved)
         return True
 
     def ask_again(self) -> bool:
         with self.lock:
-            store.ask_again()
-            self.quiet_until = 0.0
+            saved = store.ask_again()
+            if saved:
+                self.quiet_until = 0.0
         self._changed()
-        return True
+        return saved
 
     def confirm_start(self, request_id: str) -> bool:
         """Deban's window says the person agreed. Only the window can reach this:
@@ -354,6 +378,10 @@ class Connector:
         self._changed()
         if mid:
             self._attention(False)  # on failure the window stays, to show why
+            from .pipeline import pipeline
+            self._indicate(mid)
+            if pipeline.meeting_id != mid:  # it ended while this was being noted
+                self._indicate(None)
         return True
 
     def _start_meeting(self) -> dict:
@@ -399,15 +427,28 @@ class Connector:
             self._watched_pipeline = pipeline
             original = pipeline.end_meeting
 
+            def finish(**how):
+                try:
+                    return original(**how)
+                finally:  # also when something after the recording stopped went wrong
+                    if self.indicated is not None and pipeline.meeting_id != self.indicated:
+                        self._indicate(None)
+
             def end_meeting(expected_mid=None, by_user=False, cut_off=None):
-                current = pipeline.meeting_id
-                row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (current,)) if current else None
-                uuid = row["uuid"] if row else None
-                if not uuid or not store.owner_exists(uuid):
-                    return original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                # Ending a meeting, or quitting, never depends on this succeeding.
+                uuid = None
+                try:
+                    current = pipeline.meeting_id
+                    row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (current,)) if current else None
+                    if row and store.owner_exists(row["uuid"]):
+                        uuid = row["uuid"]
+                except Exception:
+                    log.exception("could not tell whose meeting is ending")
+                if not uuid:
+                    return finish(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
                 events, _ = bus.subscribe()  # before the end, so its report is not missed
                 self.watching.add(uuid)
-                mid = original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                mid = finish(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
                 if mid is None:
                     bus.unsubscribe(events)
                     self.watching.discard(uuid)
@@ -507,9 +548,11 @@ class Connector:
                        "self": u["speaker_id"] < 0, "text": u["corrected_text"] or u["text"],
                        "translation": u["translation"] or ""} for u in lines[:PAGE_LINES]],
             "more": len(lines) > PAGE_LINES,
-            "alerts": [{"id": a["id"], "type": a["type"], "by": a["by_speaker"], "question": a["question"],
-                        "at": a["created_at"]} for a in db.query(
-                "SELECT id, type, by_speaker, question, created_at FROM interventions "
+            # That an alert happened, of which of a few kinds, and at which line. None of
+            # its text: that is written with the person's documents and earlier meetings at hand.
+            "alerts": [{"id": a["id"], "type": a["type"] if a["type"] in ALERT_KINDS else "",
+                        "line": a["utterance_id"], "at": a["created_at"]} for a in db.query(
+                "SELECT id, type, utterance_id, created_at FROM interventions "
                 "WHERE meeting_id=? ORDER BY id DESC LIMIT 20", (mid,))],
         }
         for name in ("summary", "todos", "decisions"):

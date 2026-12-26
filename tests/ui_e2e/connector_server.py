@@ -2,8 +2,10 @@
 A line "orca" on its input is the app saying the plugin asked for Deban."""
 import os
 import pathlib
+import socket
 import sys
 import threading
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -17,7 +19,8 @@ os.environ["MC_DESKTOP_NATIVE_AUDIO"] = "1"  # the window then behaves as in the
 import uvicorn
 
 import app.pipeline as meeting_pipeline
-from app import access, config, server
+from app import access, config, db, partial_audio, server
+from app import connector_store as store
 from app.connector import connector
 from app import connector as door
 from app.server import app, pipeline
@@ -53,10 +56,41 @@ connector.port = int(os.environ["E2E_CONNECTOR_PORT"])
 door.QUIET_SECONDS = 1  # the pause after a "no", shortened
 
 
+squatter = None
+mkstemp = store.tempfile.mkstemp
+
+
+def full(*a, **k):
+    raise OSError(28, "No space left on device")
+
+
 def app_says():
+    """The app's word, and a few things that happen to a computer."""
+    global squatter
     for line in sys.stdin:
-        if line.strip() == "orca":
+        word = line.strip()
+        if word == "orca":
             connector.asked_for()
+        elif word == "say":          # a line of speech by an unnamed speaker, in the newest meeting
+            mid = db.query_one("SELECT MAX(id) i FROM meetings")["i"]
+            db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": 1.0, "ts": time.time(), "text": "hello"})
+        elif word == "squat":
+            squatter = socket.socket()
+            squatter.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # just after Deban's own use of it
+            squatter.bind(("127.0.0.1", connector.port))
+            squatter.listen()
+        elif word == "unsquat":
+            squatter.close()
+        elif word in ("disk-full", "disk-ok"):
+            store.tempfile.mkstemp = full if word == "disk-full" else mkstemp
+        elif word in ("low-space", "space-ok"):
+            partial_audio.MIN_FREE = 10 ** 18 if word == "low-space" else 0
+        elif word == "unrecovered":  # as left by a start that could not finish a copy
+            folder = config.DATA_DIR / "recording-unfinished" / "meeting-1-0"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "meta.json").write_text('{"meeting_id": 1}')
+            pipeline.unrecovered_ids = {1}
+            pipeline._pub_state()
 
 
 threading.Thread(target=app_says, daemon=True).start()

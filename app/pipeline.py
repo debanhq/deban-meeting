@@ -190,6 +190,8 @@ class Pipeline:
         self.reasoning = ReasoningEngine(self.llm, self.speakers)
         self.reasoning.disp = self.disp
         self.recorder = Recorder()
+        self.recorder.changed = lambda: self._pub_state()
+        self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
 
         self.transcribe_q = queue.Queue()
         self.translate_q = queue.Queue()
@@ -296,11 +298,17 @@ class Pipeline:
 
     def _close_left_open(self, orphans):
         """Meetings still marked live: Deban went away in the middle of them."""
+        held = partial_audio.held()
         for m in db.query("SELECT id, started_at FROM meetings WHERE status='live'"):
             last = db.query_one(
                 "SELECT MAX(ts) t FROM utterances WHERE meeting_id=?", (m["id"],))
             ended = (last and last["t"]) or m["started_at"]
             n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (m["id"],))["c"]
+            if n == 0 and m["id"] in held:
+                # Its only sound is a copy that could not be made into a recording yet: not an empty meeting.
+                db.execute("UPDATE meetings SET status='done', title=?, ended_at=started_at, duration=0 WHERE id=?",
+                           (self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]), orphan=True), m["id"]))
+                continue
             if n == 0 and not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (m["id"],)):
                 links = db.query("SELECT context_id FROM meeting_contexts WHERE meeting_id=?", (m["id"],))
                 db.execute("DELETE FROM meetings WHERE id=?", (m["id"],))
@@ -318,6 +326,7 @@ class Pipeline:
         orphans = []
         # Before meetings left open are closed: one with sound and no line is kept.
         db.carry_on_if_damaged(lambda: partial_audio.recover(db, self.recorder))
+        self.unrecovered_ids = partial_audio.held()
         db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
         db.carry_on_if_damaged(self.speakers.purge_unnamed)
         try:
@@ -476,6 +485,7 @@ class Pipeline:
     def snapshot(self):
         return {"auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
                 "state": self.state, "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app,
+                **self._sound_at_risk(),
                 "ai_notice_pending": self.llm.notice_pending,
                 "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                 "boot_error": self.boot_error, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
@@ -1031,6 +1041,12 @@ class Pipeline:
             self.cur_mic = bool(on)
         self._pub_state()
 
+    def _sound_at_risk(self):
+        """What the window says about recordings: the running one has no copy on
+        disk, or an earlier one could not be recovered."""
+        return {"copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
+                "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
+
     @property
     def can_record(self):
         return self.ready and not self.asr_loading and self.asr.engine is not None and not self.asr_error
@@ -1040,7 +1056,8 @@ class Pipeline:
                      "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),
-                     "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
+                     "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available,
+                     **self._sound_at_risk(), "llm_error": self.llm.check_error,
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,

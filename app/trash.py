@@ -48,6 +48,7 @@ def trash_meeting(mid: int):
     _put("meeting", mid, m["title"] or f"#{mid}", payload, sorted(set(files)))
     db.execute("DELETE FROM meetings WHERE id=?", (mid,))
     partial_audio.discard_meeting(mid)  # sound that never became a recording is not kept
+    partial_audio.discard_temps(mid)
     return True
 
 
@@ -135,6 +136,7 @@ def _purge(trash_id: int, store=None, undeleted=None):
         undeleted += left
     payload = json.loads(r["payload"])
     if r["kind"] == "meeting":
+        partial_audio.discard_temps(r["ref_id"])
         erase.forget_meeting(r["ref_id"], payload, speakers=store)
     elif r["kind"] == "context":
         erase.forget_document(r["ref_id"], (payload.get("contexts") or [{}])[0].get("name", ""),

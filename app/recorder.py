@@ -47,19 +47,30 @@ class Recorder:
         self.buf = {"sys": [], "mic": []}
         self.active = False
         self.mirror = None  # the copy on disk of what is being recorded
+        self.unprotected = False  # this recording has no copy, or no longer one
+        self.changed = lambda: None  # told when that becomes so
         self.ended = {}     # copies of ended meetings whose recording is not yet listed
 
     def start(self, meeting_id=None, uuid="", start_off=0.0):
-        mirror = None
+        mirror, self.unprotected = None, False
         if meeting_id is not None:
-            try:
-                mirror = partial_audio.Mirror(meeting_id, uuid, start_off)
-            except OSError:
-                log.exception("meeting %s is recorded in memory only", meeting_id)
+            if partial_audio.low_on_space():
+                self.unprotected = True
+                log.warning("meeting %s is recorded in memory only: little space left", meeting_id)
+            else:
+                try:
+                    mirror = partial_audio.Mirror(meeting_id, uuid, start_off, self._copy_stopped)
+                except OSError:
+                    self.unprotected = True
+                    log.exception("meeting %s is recorded in memory only", meeting_id)
         with self.lock:
             self.buf = {"sys": [], "mic": []}
             self.active = True
             self.mirror = mirror
+
+    def _copy_stopped(self):
+        self.unprotected = True
+        self.changed()
 
     def feed(self, channel, samples):
         if not self.active:

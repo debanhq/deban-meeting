@@ -172,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.prepare(service: process, environment: &env)
         quitting = QuitAfterSaving(service: process, environment: &env, statusKey: statusKey)
         process.environment = env
+        process.terminationHandler = { [orca] _ in DispatchQueue.main.async { orca.indicate(false) } }
         try process.run()
         backend = process
         try quitting?.send([launchCode, instanceValue, statusKey])
@@ -305,12 +306,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         orca.windowClosed()
         sender.orderOut(nil)
+        orca.settle()
         return false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         orca.opened()
-        if !flag { window?.makeKeyAndOrderFront(nil) }
+        if !flag { window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(webview) }
         return true
     }
 

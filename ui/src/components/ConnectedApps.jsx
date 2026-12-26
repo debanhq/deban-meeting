@@ -22,7 +22,7 @@ export default function ConnectedApps() {
     return () => window.removeEventListener('deban-connector', changed)
   }, [refresh])
 
-  if (!state || (!state.connection && !state.stopped)) return null
+  if (!state || (!state.connection && !state.stopped && !state.unsaved && !state.port_busy)) return null
   const revoke = async () => {
     if (!await modal.confirm({ title: CT('conRevoke'), message: CT('conRevokeAsk'), danger: true, okText: CT('conRevoke') })) return
     await post('/connector/disconnect', {})
@@ -40,6 +40,11 @@ export default function ConnectedApps() {
         <span>{CT('conAppName')} · {CT('conSince', new Date(c.created_at * 1000).toLocaleDateString(getUiLang()))}</span>
         <button onClick={revoke}>{CT('conRevoke')}</button>
       </div> : <div className="hint">{CT('conNone')}</div>}
+      {state.unsaved && <>
+        <div className="hint" role="alert" data-notice="revoke-unsaved">{CT('conRevokeUnsaved')}</div>
+        <div className="toggle-row"><button onClick={revoke}>{CT('conRevoke')}</button></div>
+      </>}
+      {state.port_busy && <div className="hint" role="alert" data-notice="port-busy">{CT('conPortBusy')}</div>}
       {state.stopped && <>
         <div className="hint">{CT('conStopped')}</div>
         <div className="toggle-row"><button onClick={askAgain}>{CT('conResume')}</button></div>

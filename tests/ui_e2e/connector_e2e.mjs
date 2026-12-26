@@ -72,7 +72,8 @@ try {
   const askAgain = () => call('/api/connector/ask-again', { method: 'POST' })
   const onTop = (locator) => locator.evaluate((el) => {
     const box = el.getBoundingClientRect()
-    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    // A button that is off is not hit itself: whether the card is what is there.
+    return el.closest('.connector-card').contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
   })
   const oneTimeFile = () => {
     const secret = randomBytes(32)
@@ -258,6 +259,161 @@ try {
   await call('/api/connector/disconnect', { method: 'POST' })
   await until('shut', shut)
   assert.equal((await (await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json()).error, 'consent_required')
+  // ---- What lies over a card, or takes the front, turns its buttons off; a second's clear sight turns them on. ----
+  const say = async (word) => { server.stdin.write(`${word}\n`); await pause(300) }
+  const armedIs = (kind) => dialog(kind).getAttribute('data-armed')
+  await askAgain()
+  await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true}' })
+  await say('say')
+  await call('/api/meeting/end', { method: 'POST' })
+  await page.reload()
+  await page.locator('button.navlink', { hasText: '历史' }).click()
+  await page.locator('.hist-item').first().click()
+  await page.locator('.spk-chip').first().waitFor()
+  const overlays = [
+    ['settings', () => page.locator('.nav-foot button.navlink').click(), '.settings-dialog'],
+    ['a confirm dialog', () => page.locator('.hist-item span[title="删除"]').first().dispatchEvent('click'), '.modal .m-btns'],  // the ✕ shows on hover only
+    ['the speaker panel', () => page.locator('.spk-chip').first().click(), '.spk-sheet'],
+  ]
+  const coveredByEach = async (kind, untouched) => {
+    for (const [name, open, overlay] of overlays) {
+      await ready(kind).waitFor()
+      await open()
+      await page.locator(overlay).waitFor()
+      await until(`off under ${name}`, async () => (await armedIs(kind)) === 'false')
+      await pause(1400)
+      assert.equal(await armedIs(kind), 'false', `still off under ${name}`)
+      // A place on the yes button where only the dimmed background lies over it: a double
+      // click there closes what covers the card and lands its second half on the button.
+      // The speaker panel is wider than the card: close it, then click where the button is.
+      const { spot, middle } = await dialog(kind).locator('.answer-yes').evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const y = box.top + box.height / 2
+        const middle = { x: box.left + box.width / 2, y }
+        for (let x = box.left + 4; x < box.right - 3; x += 4) if (/backdrop/.test(document.elementFromPoint(x, y)?.className)) return { spot: { x, y }, middle }
+        return { spot: null, middle }
+      })
+      assert.equal(Boolean(spot), name !== 'the speaker panel', name)
+      if (spot) await page.mouse.click(spot.x, spot.y)
+      else await page.locator(`${overlay} .drawer-x`).click()
+      await pause(120)
+      const at = spot || middle
+      await page.mouse.click(at.x, at.y)
+      assert.equal(await page.locator(overlay).count(), 0, `${name}: closed by the first`)
+      await pause(300)
+      await untouched(name)
+    }
+    await ready(kind).waitFor()
+  }
+  oneTimeFile()
+  await say('orca')
+  await until('the port', async () => !(await shut()))
+  rmSync(pairs, { recursive: true }); mkdirSync(pairs, { mode: 0o700 })
+  const fourth = await begin()
+  const connectionNow = async () => (await (await call('/api/connector/state')).json()).connection
+  await coveredByEach('connector-pair', async (name) => assert.equal(await connectionNow(), null, `${name}: connected by a double click`))
+  // A press elsewhere, and a window that is not in front.
+  await page.mouse.click(5, 5)
+  assert.equal(await armedIs('connector-pair'), 'false')
+  await ready('connector-pair').waitFor()
+  await page.evaluate(() => { document.hasFocus = () => false })
+  await until('off behind another window', async () => (await armedIs('connector-pair')) === 'false')
+  await pause(1400)
+  assert.equal(await armedIs('connector-pair'), 'false')
+  await page.evaluate(() => { delete document.hasFocus })
+  const back = Date.now()
+  await ready('connector-pair').waitFor()
+  assert.ok(Date.now() - back >= 900, 'counted again from the front')
+  await ready('connector-pair').locator('.answer-yes').click()
+  connection = fourth.hello.pair_id
+  key = Buffer.from(fourth.proof('deban-connector-key'), 'hex')
+  await until('connected', async () => (await ask('GET', '/v1/status')).status === 200)
+  const again_ = await askStart()
+  await coveredByEach('connector-start', async (name) => assert.equal(await statusOf(again_.request), 'waiting', `${name}: started by a double click`))
+  await ready('connector-start').locator('.answer-yes').click()
+  await until('started', async () => (await statusOf(again_.request)) === 'started')
+
+  // ---- A pause the plugin made can be ended here, by hand, whatever became of the plugin. ----
+  const resume = page.locator('.resume-app-pause')
+  const mode = async () => (await (await call('/api/status')).json()).state
+  const mine = (await ask('GET', '/v1/status')).body.meeting
+  assert.equal(await resume.count(), 0)
+  await ask('POST', `/v1/meeting/${mine}/pause`, {})
+  await resume.waitFor()
+  await call('/api/connector/disconnect', { method: 'POST' })
+  await pause(500)
+  await settled()
+  await page.screenshot({ path: join(out, 'resume.png') })
+  await resume.click()
+  await until('resumed', async () => (await mode()) === 'recording')
+  await until('button gone', async () => (await resume.count()) === 0)
+  await call('/api/meeting/pause', { method: 'POST' })   // not a plugin's pause: no button for it
+  await pause(500)
+  assert.equal(await resume.count(), 0)
+  await call('/api/meeting/resume', { method: 'POST' })
+  // The Mac app's Dock icon was clicked: the meeting, with its End button, whatever was open.
+  await page.locator('.nav-foot button.navlink').click()
+  await page.evaluate(() => window.dispatchEvent(new Event('deban-show-meeting')))
+  await page.locator('.settings-dialog').waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '结束会议' }).first().waitFor()
+  await call('/api/meeting/end', { method: 'POST' })
+
+  // ---- What the person is told when the computer gets in the way. ----
+  const settings = async () => { await page.locator('.nav-foot button.navlink').click() }
+  const closeSettings = () => page.locator('.settings-dialog .drawer-x').click()
+  await askAgain()
+  await say('squat')
+  oneTimeFile()
+  await say('orca')
+  await settings()
+  await page.locator('[data-notice="port-busy"]').waitFor()
+  assert.equal(await page.locator('[data-consent]').count(), 0)
+  await settled()
+  await page.screenshot({ path: join(out, 'port-busy.png') })
+  await closeSettings()
+  await say('unsquat')
+  await say('orca')
+  await until('the port', async () => !(await shut()))
+  rmSync(pairs, { recursive: true }); mkdirSync(pairs, { mode: 0o700 })
+  await begin()
+  await say('disk-full')
+  await ready('connector-pair').locator('.answer-yes').click()
+  await ready('not_saved').waitFor()
+  assert.equal(await connectionNow(), null)
+  await settled()
+  await page.screenshot({ path: join(out, 'not-saved.png') })
+  await ready('not_saved').locator('.answer-yes').click()
+  await say('disk-ok')
+  const fifth = await begin()
+  await ready('connector-pair').locator('.answer-yes').click()
+  connection = fifth.hello.pair_id
+  key = Buffer.from(fifth.proof('deban-connector-key'), 'hex')
+  await until('connected', async () => (await ask('GET', '/v1/status')).status === 200)
+  await say('disk-full')
+  await askStart()
+  await ready('connector-start').locator('.answer-stop').click()
+  await ready('revoke_unsaved').waitFor()
+  await settled()
+  await page.screenshot({ path: join(out, 'revoke-unsaved.png') })
+  await ready('revoke_unsaved').locator('.answer-yes').click()
+  await settings()
+  await page.locator('[data-notice="revoke-unsaved"]').waitFor()
+  await say('disk-ok')
+  await card.locator('button', { hasText: '撤销连接' }).click()
+  await page.locator('.modal .m-btns button', { hasText: '撤销连接' }).click()
+  await until('saved now', async () => (await page.locator('[data-notice="revoke-unsaved"]').count()) === 0)
+  await closeSettings()
+  // Little space: the meeting records without a backup copy, and says so.
+  await say('low-space')
+  await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true,"record":true}' })
+  await page.locator('[data-notice="copy-stopped"]').waitFor()
+  await say('unrecovered')
+  await page.locator('[data-notice="unrecovered"]').waitFor()
+  await settled()
+  await page.screenshot({ path: join(out, 'banners.png') })
+  await say('space-ok')
+  await call('/api/meeting/end', { method: 'POST' })
+  await until('banner gone', async () => (await page.locator('[data-notice="copy-stopped"]').count()) === 0)
   assert.deepEqual(errors, [])
   console.log('connector e2e passed')
 } finally {

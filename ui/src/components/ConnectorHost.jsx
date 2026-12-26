@@ -4,8 +4,9 @@
 //
 // Unlike a dialog of Deban's own it is a card in a corner with nothing dimmed
 // behind it: a click meant for something else lands there, and a dialog of
-// Deban's own stays on top. Its buttons do nothing for a moment after it can
-// first be seen, and the one in front is "don't allow".
+// Deban's own stays on top. Its buttons work only once it has been in plain
+// sight, in the window in front, for a moment; whatever covers it or takes the
+// front starts that moment again. The button in front is "don't allow".
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from '../api.js'
 import { T, getUiLang } from '../i18n.js'
@@ -16,6 +17,19 @@ import { connectorText } from '../connectorStrings.js'
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
 
 const ARM_MS = 1000
+const NOTICES = ['taken', 'not_saved', 'revoke_unsaved']
+
+// Whether anything of Deban's own lies over the card: its corners and its buttons.
+function covered(card) {
+  if (!card) return true
+  const box = card.getBoundingClientRect()
+  const points = [[box.left + 14, box.top + 14], [box.right - 14, box.top + 14], [box.left + 14, box.bottom - 14], [box.right - 14, box.bottom - 14]]
+  for (const button of card.querySelectorAll('button')) {
+    const b = button.getBoundingClientRect()
+    points.push([b.left + b.width / 2, b.top + b.height / 2])
+  }
+  return points.some(([x, y]) => !card.contains(document.elementFromPoint(x, y)))
+}
 
 function words(kind, data) {
   if (kind === 'connector-pair') {
@@ -28,6 +42,8 @@ function words(kind, data) {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
   }
   if (kind === 'taken') return { title: CT('conCompetingTitle'), body: [CT('conTaken')], ok: CT('conCompetingOk') }
+  if (kind === 'not_saved') return { title: CT('conCompetingTitle'), body: [CT('conNotSaved')], ok: CT('conCompetingOk') }
+  if (kind === 'revoke_unsaved') return { title: CT('conUnsavedTitle'), body: [CT('conRevokeUnsaved')], ok: CT('conCompetingOk') }
   return { title: T('consentAiTitle'), body: [T('consentAiBody', data.name), T('consentAiAlso')], no: T('consentAiNo'), ok: T('consentAiOk') }
 }
 
@@ -35,7 +51,8 @@ export default function ConnectorHost() {
   const [dialog, setDialog] = useState(null)
   const open = useRef(null)     // the dialog's resolve
   const handling = useRef(null) // the request being asked about
-  const told = useRef(false)    // that a request was taken by another program
+  const told = useRef('')       // the notice already shown
+  const card = useRef(null)
   const safe = useRef(null)
   const [armedFor, setArmedFor] = useState(null)  // the dialog whose buttons work
   const armed = !!dialog && armedFor === dialog
@@ -56,14 +73,14 @@ export default function ConnectorHost() {
       if (![state.start?.id, state.pair?.id].includes(handling.current)) { handling.current = 'gone'; close(null) }
       return
     }
-    if (state.notice !== 'taken') told.current = false
+    if (state.notice !== told.current) told.current = ''
     const ask = (kind, data) => new Promise((resolve) => {
       if (handling.current === 'gone') return resolve(null)
       open.current = resolve
       setDialog({ kind, data })
     })
     if (!current) {
-      if (state.notice === 'taken' && !told.current && !open.current) { told.current = true; await ask('taken') }
+      if (NOTICES.includes(state.notice) && !told.current && !open.current) { told.current = state.notice; await ask(state.notice) }
       return
     }
     handling.current = current
@@ -108,22 +125,27 @@ export default function ConnectorHost() {
     return () => clearInterval(timer)
   }, [dialog, refresh])
 
-  // Counted from when it can be seen, and again when the window comes forward.
+  // Counted only while it can be seen whole in the window in front. A press
+  // anywhere else starts again, so that the second of a double click that closed
+  // something over the card finds its buttons still off.
   useEffect(() => {
     if (!dialog) return
-    let timer
-    const wait = () => {
-      clearTimeout(timer)
-      setArmedFor(null)
-      if (document.visibilityState === 'visible') timer = setTimeout(() => setArmedFor(dialog), ARM_MS)
+    let since = null
+    const again = () => { since = null; setArmedFor(null) }
+    const look = () => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus() || covered(card.current)) return again()
+      since ??= performance.now()
+      if (performance.now() - since >= ARM_MS) setArmedFor(dialog)
     }
-    wait()
-    window.addEventListener('focus', wait)
-    document.addEventListener('visibilitychange', wait)
+    const elsewhere = (e) => { if (!card.current?.contains(e.target)) again() }
+    again()
+    const timer = setInterval(look, 100)
+    window.addEventListener('blur', again)
+    window.addEventListener('pointerdown', elsewhere, true)
     return () => {
-      clearTimeout(timer)
-      window.removeEventListener('focus', wait)
-      document.removeEventListener('visibilitychange', wait)
+      clearInterval(timer)
+      window.removeEventListener('blur', again)
+      window.removeEventListener('pointerdown', elsewhere, true)
     }
   }, [dialog])
 
@@ -140,9 +162,9 @@ export default function ConnectorHost() {
     if (armed) close({ ok: false })
   }
   return (
-    <div className="connector-card" role="dialog" aria-labelledby="connector-title" data-consent={dialog.kind} data-armed={armed} onKeyDown={escape}>
+    <div className="connector-card" ref={card} role="dialog" aria-labelledby="connector-title" data-consent={dialog.kind} data-armed={armed} onKeyDown={escape}>
       {/* At pairing, and when one failed, nothing shows that it was the plugin that asked. */}
-      <div className="connector-from">{CT(['connector-pair', 'taken'].includes(dialog.kind) ? 'conPairFrom' : 'conAppName')}</div>
+      <div className="connector-from">{CT(['connector-pair', 'taken', 'not_saved'].includes(dialog.kind) ? 'conPairFrom' : 'conAppName')}</div>
       <div className="m-title" id="connector-title">{w.title}</div>
       {w.body.map((text, i) => (
         <Fragment key={i}>

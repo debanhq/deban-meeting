@@ -7,6 +7,9 @@ import WebKit
 /// until there is something to answer in it. Without the flag nothing here changes
 /// how Deban starts, shows or closes.
 ///
+/// While a meeting the plugin asked for is recording, the app is in the Dock, with
+/// no window brought up for it: clicking there opens the meeting.
+///
 /// The app and its service speak over pipes only the two of them hold: the service
 /// asks for the window and hands it back with a line on its output, and the app
 /// tells a running service that the plugin wants it with a line on its input.
@@ -17,7 +20,8 @@ final class Orca: NSObject {
     static let asked = Notification.Name("app.deban.desktop.open-for-orca")
     /// Anything on this computer can post that notification: passed on this often at most.
     static let every: TimeInterval = 5
-    static let show = "@deban show", hide = "@deban hide"  // as app/shell.py writes them
+    /// The service's words, as app/shell.py writes them after "@deban ".
+    enum Word: String { case show, hide, recording, idle }
 
     let background: Bool
     private let forceShow: Bool
@@ -34,6 +38,8 @@ final class Orca: NSObject {
     private var toldAgain = false          // one is waiting its turn
     private(set) var asking = false        // the window is up with a question
     private var broughtForward = false     // and was not up before it
+    private(set) var recording = false     // in the Dock for a meeting of the plugin's
+    private var ordinary = false           // started by the plugin, then opened by the person
 
     init(arguments: [String]) {
         background = arguments.contains(Self.flag)
@@ -61,38 +67,62 @@ final class Orca: NSObject {
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
             guard let self else { return }
-            for wanted in self.words(in: data) {
-                DispatchQueue.main.async { self.ask(wanted) }
+            for word in self.words(in: data) {
+                DispatchQueue.main.async { self.obey(word) }
             }
         }
     }
 
-    /// The window's two words in what the service wrote. Everything else goes on to
-    /// where it went before.
-    func words(in data: Data) -> [Bool] {
+    /// The words in what the service wrote. Everything else goes on to where it
+    /// went before.
+    func words(in data: Data) -> [Word] {
         unread.append(data)
-        var wanted: [Bool] = []
+        var found: [Word] = []
         while let end = unread.firstIndex(of: 10) {
             let line = Data(unread[unread.startIndex..<end])
             unread = Data(unread[unread.index(after: end)...])
-            switch String(data: line, encoding: .utf8) {
-            case Self.show: wanted.append(true)
-            case Self.hide: wanted.append(false)
-            case "": break
-            default: try? FileHandle.standardError.write(contentsOf: line + Data([10]))
+            let text = String(data: line, encoding: .utf8)
+            if let text, text.hasPrefix("@deban "), let word = Word(rawValue: String(text.dropFirst(7))) {
+                found.append(word)
+            } else if !line.isEmpty {
+                try? FileHandle.standardError.write(contentsOf: line + Data([10]))
             }
         }
         if unread.count > 65536 {
             try? FileHandle.standardError.write(contentsOf: unread)
             unread = Data()
         }
-        return wanted
+        return found
+    }
+
+    func obey(_ word: Word) {
+        switch word {
+        case .show: ask(true)
+        case .hide: ask(false)
+        case .recording: indicate(true)
+        case .idle: indicate(false)
+        }
+    }
+
+    /// Into the Dock, or out of it again. An app the person started is there anyway.
+    /// Also called when the service ends, however it ends.
+    func indicate(_ on: Bool) {
+        guard background, on != recording else { return }
+        recording = on
+        if on { NSApp.setActivationPolicy(.regular) } else { settle() }
+    }
+
+    /// Out of the Dock, unless the window is up, a meeting records, or the person
+    /// has made this an ordinary app.
+    func settle() {
+        if background && !recording && !ordinary && window?.isVisible != true { NSApp.setActivationPolicy(.accessory) }
     }
 
     func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {
         self.window = window
         self.webview = webview
         if background && showing {
+            ordinary = true
             NSApp.setActivationPolicy(.regular)
             NSApp.unhide(nil)
         }
@@ -123,6 +153,7 @@ final class Orca: NSObject {
             if !window.isVisible || NSApp.isHidden { broughtForward = true }
             NSApp.unhide(nil)
             window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(webview)  // so the page knows it is in front
             NSApp.activate(ignoringOtherApps: true)
         } else if broughtForward {
             putAway()
@@ -137,10 +168,18 @@ final class Orca: NSObject {
         NSApp.hide(nil)
     }
 
-    /// The person opened Deban themselves: it is an ordinary app from here on.
+    /// The person opened Deban, from the Dock or the app itself. While a meeting of
+    /// the plugin's records, that meeting is what they see; otherwise it is an
+    /// ordinary app from here on.
     func opened() {
         broughtForward = false
-        if background { NSApp.setActivationPolicy(.regular) }
+        guard background else { return }
+        NSApp.setActivationPolicy(.regular)
+        if recording {
+            webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-show-meeting'))", completionHandler: nil)
+        } else {
+            ordinary = true
+        }
     }
 
     /// Closing the window while it asks answers no.

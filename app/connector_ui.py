@@ -47,4 +47,6 @@ def add_routes(app):
 
     @app.post("/api/connector/ask-again")
     def ask_again():
-        return _done(connector.ask_again())
+        if not connector.ask_again():
+            raise HTTPException(507, "Could not be saved")
+        return {"ok": True}

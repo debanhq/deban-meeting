@@ -193,7 +193,7 @@ print(json.dumps([opened, it.is_open(), refused_to_connect(), (config.DATA_DIR /
 """)
         self.assertEqual(out[:4], [False, False, True, False])
         self.assertEqual(out[4], {"open": False, "connection": None, "pair": None, "start": None,
-                                  "stopped": False, "notice": ""})
+                                  "stopped": False, "unsaved": False, "port_busy": False, "notice": ""})
 
     def test_a_running_deban_opens_only_for_a_fresh_private_one_time_file(self):
         out = self.run_app("""
@@ -476,7 +476,7 @@ for round in range(5):
     got.append(status)
     window.post(f"/api/connector/pair/{body['pair_id']}/approve")
     got.append(ask((body["pair_id"], key_from(secret, body, nonce)), "GET", "/v1/status")[0])
-    store.disconnect()
+    store.disconnect(); store.ask_again()
 stop.set()
 for t in threads: t.join(20)
 print(json.dumps([got, sent[0] > 50, state()["stopped"]]))
@@ -816,6 +816,156 @@ print(json.dumps([{k: [v["state"], v["complete"], v["reason"]] for k, v in resul
                                    (("interrupted", "interrupted"), ("stalled", "stalled"), ("error", "error"),
                                     ("quit", "quit"), ("crashed", "unknown"))})
         self.assertEqual(states, ["incomplete"])
+
+
+class FailureTests(Case):
+    def test_a_database_that_cannot_answer_never_keeps_a_meeting_from_ending(self):
+        out = self.run_app("""
+import sqlite3
+who = pair()
+uuid = start(who)
+window.post("/api/meeting/end"); time.sleep(0.3)
+real = db.query_one
+def broken(sql, params=()):
+    if sql.startswith("SELECT uuid FROM meetings WHERE id"):
+        raise sqlite3.OperationalError("disk I/O error")
+    return real(sql, params)
+db.query_one = broken
+results = []
+for how in (lambda: window.post("/api/meeting/end").status_code, lambda: pipeline.shutdown()):
+    assert window.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
+    results.append([how(), pipeline.state])
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [[200, "idle"], [None, "idle"]])
+
+    def test_a_disconnect_that_cannot_be_written_holds_for_this_run_and_says_so(self):
+        out = self.run_app("""
+who = pair()
+told = []
+it._attention = told.append
+real = store.tempfile.mkstemp
+def full(*a, **k): raise OSError(28, "No space left on device")
+store.tempfile.mkstemp = full
+reads = ask(who, "GET", "/v1/status")[0]                       # a full disk does not stop the app working
+status = window.post("/api/connector/disconnect").status_code
+gone = [it.is_open(), refused_to_connect(), store.key(who[0]) is None]
+s = state()
+said = [s["unsaved"], s["notice"], s["connection"], s["stopped"], told[-1]]
+store.reload()                                                 # as after a restart: the file still has it
+back = store.key(who[0]) is not None
+store.tempfile.mkstemp = real
+window.post("/api/connector/disconnect")
+s = state()
+store.reload()
+print(json.dumps([reads, status, gone, said, back, s["unsaved"], store.key(who[0]) is None, store.stopped()]))
+""")
+        self.assertEqual(out, [200, 200, [False, True, True], [True, "revoke_unsaved", None, True, True], True, False, True, True])
+
+    def test_an_allow_that_cannot_be_written_connects_nothing_and_says_so(self):
+        out = self.run_app("""
+it.open()
+told = []
+it._attention = told.append
+secret = secrets.token_bytes(32)
+_, body, nonce = hello(secret, pair_file(secret))
+real = store.tempfile.mkstemp
+def full(*a, **k): raise OSError(28, "No space left on device")
+store.tempfile.mkstemp = full
+del told[:]
+status = window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code
+s = state()
+results = [status, s["connection"], s["notice"], s["pair"], told, pair_status(secret, body["pair_id"])[1]["status"],
+           ask((body["pair_id"], key_from(secret, body, nonce)), "GET", "/v1/status")[0], s["stopped"]]
+store.stop_asking()
+results.append([window.post("/api/connector/ask-again").status_code, state()["stopped"]])
+store.tempfile.mkstemp = real
+results.append([window.post("/api/connector/ask-again").status_code, state()["stopped"]])
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [200, None, "not_saved", None, [], "failed", 401, False, [507, True], [200, False]])
+
+    def test_a_port_taken_by_something_else_is_said_and_asks_nothing(self):
+        out = self.run_app("""
+told = []
+it._attention = told.append
+squatter = socket.socket()
+squatter.bind(("127.0.0.1", PORT)); squatter.listen()
+opened = it.open()
+s = state()
+results = [opened, s["port_busy"], s["pair"], s["start"], told]
+squatter.close()
+results += [it.open(), state()["port_busy"]]
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [False, True, None, None, [], True, False])
+
+
+class WhatTheAppIsToldTests(Case):
+    def test_an_alert_says_that_and_where_but_none_of_its_words(self):
+        out = self.run_app("""
+who = pair()
+uuid = start(who)
+line = say(uuid, "a line")
+for kind in ("RESPOND", "SOMETHING-ELSE ELSEWHERE"):
+    db.insert("interventions", {"meeting_id": number(uuid), "utterance_id": line, "type": kind, "by_speaker": "ELSEWHERE",
+                                "question": "ELSEWHERE", "suggested_answer": "ELSEWHERE", "created_at": db.now()})
+view = ask(who, "GET", "/v1/meeting/" + uuid)[1]
+print(json.dumps([sorted({k for a in view["alerts"] for k in a}), sorted(a["type"] for a in view["alerts"]),
+                  "ELSEWHERE" in json.dumps(view)]))
+""")
+        self.assertEqual(out, [["at", "id", "line", "type"], ["", "RESPOND"], False])
+
+
+class DockTests(Case):
+    def test_the_app_is_told_while_a_meeting_the_plugin_asked_for_records(self):
+        out = self.run_app("""
+from app import shell
+words = []
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+shell.tell_app = words.append
+def heard():
+    said = [w for w in words if w in ("recording", "idle")]
+    del words[:]
+    return said
+who = pair()
+window.post("/api/meeting/start", json={"consent": True}); window.post("/api/meeting/end"); time.sleep(0.3)
+results = [heard()]                                                  # the person's own meeting: nothing
+uuid = start(who); results.append(heard())
+ask(who, "POST", f"/v1/meeting/{uuid}/pause", {}); results.append(heard())      # paused: it stays
+window.post("/api/meeting/resume"); window.post("/api/connector/disconnect"); results.append(heard())  # the app gone: it stays
+window.post("/api/meeting/end"); results.append(heard())
+time.sleep(0.3)
+window.post("/api/connector/ask-again")
+who = pair()
+start(who); heard(); pipeline.end_meeting(cut_off="stalled"); results.append(heard())   # ended for it
+time.sleep(0.3)
+start(who); heard(); pipeline.shutdown(); results.append(heard())                       # quit
+pipeline.quitting = False
+time.sleep(0.3)
+class Broken:
+    def start(self, mid): raise RuntimeError("no capture")
+    def stop(self, mid=None): pass
+server.desktop_capture = Broken()
+it.quiet_until = 0
+request = ask_start(who); window.post(f"/api/connector/start/{request}/confirm"); results.append(heard())   # never began
+time.sleep(0.3)
+class Fine:
+    def start(self, mid): pass
+server.desktop_capture = Fine()
+class BadStop:
+    def __call__(self, mid=None): raise RuntimeError("the capture would not stop")
+it.quiet_until = 0
+start(who); heard(); pipeline.native_capture_stop = BadStop()
+try:
+    pipeline.end_meeting()
+except RuntimeError:
+    pass
+results.append([pipeline.meeting_id, heard()])                        # stopped all the same
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [[], ["recording"], [], [], ["idle"], ["idle"], ["idle"], [], [None, ["idle"]]])
 
 
 class NothingSecretLeavesTests(Case):
