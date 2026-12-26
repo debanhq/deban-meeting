@@ -181,7 +181,7 @@ class Connector:
         self.port = PORT
         self.opened_at = 0.0
         self.port_busy = False  # the port was wanted and could not be had
-        self.indicated = None   # the meeting the Mac app is showing in the Dock
+        self.plugin_meeting = None  # the last one the window agreed to for the plugin
         self._reset()
         self.watching = set()  # meetings of a connection whose lines are still being written
         self._watched_pipeline = None
@@ -252,16 +252,14 @@ class Connector:
 
     def _attention(self, wanted: bool):
         """Asks the Mac app to bring the window forward, or to put it away again."""
-        if os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
-            shell.tell_app("show" if wanted else "hide")
-
-    def _indicate(self, meeting_id):
-        """While a meeting the window did not start is recording, the Mac app shows
-        that Deban is at work, without bringing a window up."""
-        changed = (meeting_id is None) != (self.indicated is None)
-        self.indicated = meeting_id
-        if changed and os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
-            shell.tell_app("recording" if meeting_id else "idle")
+        if os.environ.get("MC_SHELL_WINDOW") != "1" or not shell.from_app():
+            return
+        word = "show" if wanted else "hide"
+        if not wanted:
+            from .pipeline import pipeline
+            if pipeline.meeting_id not in (None, self.plugin_meeting):
+                word = "keep"  # the person's own meeting is running: the window stays with them
+        shell.tell_app(word)
 
     def _expire(self):
         from .pipeline import pipeline
@@ -379,11 +377,8 @@ class Connector:
                 request.update(status="failed", reason=str(result.get("error") or "failed"))
         self._changed()
         if mid:
+            self.plugin_meeting = mid
             self._attention(False)  # on failure the window stays, to show why
-            from .pipeline import pipeline
-            self._indicate(mid)
-            if pipeline.meeting_id != mid:  # it ended while this was being noted
-                self._indicate(None)
         return True
 
     def _start_meeting(self) -> dict:
@@ -429,13 +424,6 @@ class Connector:
             self._watched_pipeline = pipeline
             original = pipeline.end_meeting
 
-            def finish(**how):
-                try:
-                    return original(**how)
-                finally:  # also when something after the recording stopped went wrong
-                    if self.indicated is not None and pipeline.meeting_id != self.indicated:
-                        self._indicate(None)
-
             def end_meeting(expected_mid=None, by_user=False, cut_off=None):
                 # Ending a meeting, or quitting, never depends on this succeeding.
                 uuid = None
@@ -447,10 +435,10 @@ class Connector:
                 except Exception:
                     log.exception("could not tell whose meeting is ending")
                 if not uuid:
-                    return finish(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                    return original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
                 events, _ = bus.subscribe()  # before the end, so its report is not missed
                 self.watching.add(uuid)
-                mid = finish(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                mid = original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
                 if mid is None:
                     bus.unsubscribe(events)
                     self.watching.discard(uuid)
@@ -475,16 +463,17 @@ class Connector:
                 if event.get("type") == "meeting_done" and event.get("meeting_id") == mid:
                     title = event.get("title") or ""
             heard = written.wait(5)
+            lost = pipeline.recordings_lost.get(mid)  # None: written; else whether a copy falls short
             row = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
             if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
-                store.set_verdict(uuid, False, "error")
+                store.set_verdict(uuid, False, "error", recording_lost=lost)
             elif cut_off:
-                store.set_verdict(uuid, False, cut_off)
+                store.set_verdict(uuid, False, cut_off, recording_lost=lost)
             elif quitting:
-                store.set_verdict(uuid, False, "quit")
+                store.set_verdict(uuid, False, "quit", recording_lost=lost)
             else:
-                store.set_verdict(uuid, True)
+                store.set_verdict(uuid, True, recording_lost=lost)
         except Exception as error:
             log.warning("could not note how meeting %s ended: %s", mid, describe(error))
         finally:
@@ -525,6 +514,14 @@ class Connector:
             current = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
         return {"ready": bool(pipeline.can_record), "meeting": current}
 
+    def _recording_failed(self, row) -> bool:
+        """The finished recording could not be written, and no later start has made
+        all of it from the running copy."""
+        how = (store.verdict(row["uuid"]) or {}).get("recording")
+        if how == "copy":
+            return not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (row["id"],))
+        return how == "partial"
+
     def meeting_view(self, connection_id: str, uuid: str, after: int) -> dict:
         from .pipeline import pipeline
         row = self._own_row(connection_id, uuid)
@@ -543,6 +540,7 @@ class Connector:
 
         out = {
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
+            "recording_failed": self._recording_failed(row),  # says nothing about the lines
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],

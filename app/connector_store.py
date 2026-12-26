@@ -224,11 +224,13 @@ def owner_exists(uuid: str) -> bool:
         return uuid in _load()["meetings"]
 
 
-def set_verdict(uuid: str, complete: bool, reason: str = ""):
+def set_verdict(uuid: str, complete: bool, reason: str = "", recording_lost=None):
     with _lock:
         found = _load()["meetings"].get(uuid)
         if found:
             found["verdict"] = {"complete": bool(complete), "reason": reason}
+            if recording_lost is not None:
+                found["verdict"]["recording"] = "partial" if recording_lost else "copy"
             _save()
 
 

@@ -36,7 +36,7 @@ Orca(arguments: ["Deban", "--orca"]).prepare(service: Process(), environment: &p
 let reader = Orca(arguments: ["Deban"])
 var wanted: [[String]] = []
 for chunk in ["log line\\n\\n@deban sh", "ow\\npartial", "\\n@deban hide\\n", "x @deban show\\n@deban shown\\n",
-              "@deban recording\\n@deban idle\\n"] {
+              "@deban recording\\n@deban idle\\n@deban keep\\n"] {
     wanted.append(reader.words(in: Data(chunk.utf8)).map { $0.rawValue })
 }
 
@@ -67,6 +67,7 @@ look(["Deban", "--orca"]) { $0.indicate(true); $0.indicate(true); $0.indicate(fa
 look(["Deban", "--orca"]) { $0.indicate(true); $0.opened(); $0.indicate(false) }  // icon clicked to see it
 look(["Deban", "--orca"]) { $0.opened(); $0.indicate(true); $0.indicate(false) }  // opened by the person
 look(["Deban"]) { $0.indicate(true); $0.indicate(false) }
+look(["Deban", "--orca"]) { $0.hasWindow = { true }; $0.indicate(true); $0.indicate(false) }  // a window up or minimized
 let out: [String: Any] = ["dock": dock, "rows": rows, "activated": activated, "plain": plain, "plugin": plugin,
                           "output": service.standardOutput is Pipe, "wanted": wanted, "heard": [atOnce, later, heard],
                           "relaunch": [Orca(arguments: ["Deban"]).relaunchArguments, Orca(arguments: ["Deban", "--orca"]).relaunchArguments]]
@@ -96,13 +97,14 @@ class MacOrcaTests(unittest.TestCase):
         self.assertEqual(out["plain"], {"MC_SHELL_WINDOW": "1", "KEPT": "x"})
         self.assertEqual(out["plugin"], {"MC_SHELL_WINDOW": "1", "MC_ORCA": "1"})
         self.assertTrue(out["output"])
-        self.assertEqual(out["wanted"], [[], ["show"], ["hide"], [], ["recording", "idle"]])
+        self.assertEqual(out["wanted"], [[], ["show"], ["hide"], [], ["recording", "idle", "keep"]])
         self.assertEqual(out["heard"], [1, 2, 2])
         self.assertEqual(out["dock"], [
             [[], False], [[], True], [["in"], True], [["in", "out"], True],
             [["in", "in", "out"], True],          # looking at a meeting does not make it the person's app
             [["in", "in"], False],                # opening it does, and then it stays in the Dock
             [[], False],
+            [["in"], False],                      # the meeting over, the window still there: stays in the Dock
         ])
         self.assertNotIn("SIGUSR", (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8"))
         self.assertEqual(out["relaunch"], [[], ["--args", "--orca", "--show"]])

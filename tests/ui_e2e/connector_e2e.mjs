@@ -414,18 +414,25 @@ try {
   await say('space-ok')
   await call('/api/meeting/end', { method: 'POST' })
   await until('banner gone', async () => (await page.locator('[data-notice="copy-stopped"]').count()) === 0)
-  // The finished recording cannot be written: said so, not "saved".
+  // The finished recording cannot be written: said so, not "saved", and held until it is closed.
   await say('wav-full')
-  for (const [spoken, reason, words] of [[true, 'not_recorded', '文字记录还在'], [false, 'not_recorded_no_text', '文字记录也可能不完整']]) {
+  for (const [spoken, reason, words] of [[true, 'not_recorded', '文字记录还在'], [false, 'not_recorded_no_text', '文字记录也可能不全']]) {
     await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true,"record":true}' })
     if (spoken) await say('say')
     await call('/api/meeting/end', { method: 'POST' })
-    const banner = page.locator(`[data-notice="ended-early"][data-reason="${reason}"]`)
+    const banner = page.locator(`[data-notice="not-saved"][data-reason="${reason}"]`)
     await banner.waitFor()
     assert.match(await banner.innerText(), new RegExp(words))
     assert.equal(await page.getByText('上一场会议已归档').count(), 0)
+    await page.reload()                       // as for a window that was not on screen
+    await banner.waitFor()
     if (spoken) await page.screenshot({ path: join(out, 'not-recorded.png') })
     await banner.locator('button.ghost').click()
+    await until('closed', async () => (await banner.count()) === 0)
+    await page.reload()
+    await page.locator('.sidenav').waitFor()
+    await pause(800)
+    assert.equal(await page.locator('[data-notice="not-saved"]').count(), 0)
   }
   await say('wav-ok')
   // The Mac app with its first-use guide not done: a running meeting is shown all the same.

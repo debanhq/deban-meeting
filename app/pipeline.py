@@ -2,6 +2,7 @@ import datetime
 import json
 import re
 import logging
+import os
 import queue
 import sys
 import threading
@@ -9,7 +10,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, native_text, partial_audio, upgrade_backup
+from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, native_text, partial_audio, shell, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -193,6 +194,10 @@ class Pipeline:
         self.recorder.changed = lambda: self._pub_state()
         self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
         self.lines_lost = set()       # meetings with something said that could not be written down
+        self.recordings_lost = {}     # meeting -> True if the copy cannot give the whole recording back
+        self.unsaved = None           # the window has yet to be told about one of those
+        self._shell_lock = threading.Lock()
+        self._shell_recording = False  # what the Mac app was last told
 
         self.transcribe_q = queue.Queue()
         self.translate_q = queue.Queue()
@@ -328,6 +333,7 @@ class Pipeline:
         # Before meetings left open are closed: one with sound and no line is kept.
         db.carry_on_if_damaged(lambda: partial_audio.recover(db, self.recorder))
         self.unrecovered_ids = partial_audio.held()
+        db.carry_on_if_damaged(self._bring_back_unsaved)
         db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
         db.carry_on_if_damaged(self.speakers.purge_unnamed)
         try:
@@ -575,6 +581,7 @@ class Pipeline:
                 self._native_record_offset = 0
                 self._native_record_samples = {"sys": 0, "mic": 0}
             self.capture_seen = time.monotonic()
+        self.tell_shell()
         log.info("meeting %s started: participants=%s unknown=%s cap=%s locked=%s",
                  self.meeting_id, participants, unknown, self.cur_max_spk, self.roster_locked)
         self._pub_state()
@@ -632,7 +639,8 @@ class Pipeline:
             self.state = "idle"
             self.meeting_id = None
             buf, self.topic_buffer = self.topic_buffer, []
-            ctx = {"live_since": self.live_since, "started": self.meeting_started,
+            ctx = {"copy_partial": self.cur_record and self.recorder.unprotected,
+                   "live_since": self.live_since, "started": self.meeting_started,
                    "brief": self.cur_brief, "last_topic": self.last_topic,
                    "roster": set(self.roster), "cap": self.cur_max_spk,
                    "by_user": by_user, "cut_off": cut_off, "ended": db.now()}
@@ -646,6 +654,7 @@ class Pipeline:
             self.cur_brief = ""
             self.live_embs = {}
             self.asr.set_glossary(glossary.load())
+        self.tell_shell()
         if self.native_capture_stop:
             self.native_capture_stop(mid)
         self._pub_state()
@@ -704,7 +713,7 @@ class Pipeline:
             seg = self.recorder.save_segment(mid, snap, part=part)
         except Exception:
             log.exception("could not write the recording of meeting %s", mid)
-            ctx["recording_lost"] = True
+            self.recordings_lost[mid] = bool(ctx.get("copy_partial"))
             return earlier
         if not seg:
             return earlier
@@ -725,13 +734,23 @@ class Pipeline:
     def _end_warning(self, mid, ctx, cut_off):
         """What the window says instead of "saved". A recording that could not be
         written comes first, and the text is only promised when all of it is there."""
-        if not ctx.get("recording_lost"):
+        if mid not in self.recordings_lost:
             return cut_off
         try:
             kept = mid not in self.lines_lost and db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
         except Exception:
             kept = False
         return "not_recorded" if kept else "not_recorded_no_text"
+
+    def _say_unsaved(self, mid, ctx, cut_off):
+        """The meeting may have ended with no window on screen, so the warning is kept,
+        in memory and on disk, until the person closes it."""
+        warning = self._end_warning(mid, ctx, cut_off)
+        if mid in self.recordings_lost:
+            self.unsaved = {"meeting_id": mid, "warning": warning, "partial": self.recordings_lost[mid]}
+            partial_audio.note_unsaved(self.unsaved)
+            self._pub_state()
+        return warning
 
     def _archive(self, mid, buf, snap, ctx, transcription_done):
         self.llm.set_meeting_ctx(mid)
@@ -795,8 +814,9 @@ class Pipeline:
                 idle_now = self.state == "idle"
             if idle_now:
                 self.speakers.purge_unnamed()
+            warning = self._say_unsaved(mid, ctx, warning)
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
-                         "warning": self._end_warning(mid, ctx, warning)}, store=False)
+                         "warning": warning}, store=False)
             log.info("meeting %s archived", mid)
             self._translate_summary_later(mid)
         except Exception:
@@ -807,7 +827,7 @@ class Pipeline:
             except Exception:  # a full disk: the window is still told
                 log.exception("could not note the end of meeting %s", mid)
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": "",
-                         "warning": self._end_warning(mid, ctx, warning)}, store=False)
+                         "warning": self._say_unsaved(mid, ctx, warning)}, store=False)
         finally:
             self.llm.set_meeting_ctx(None)
             self.archiving_ids.discard(mid)
@@ -1057,10 +1077,42 @@ class Pipeline:
             self.cur_mic = bool(on)
         self._pub_state()
 
+    def tell_shell(self):
+        """While any meeting records or is paused, the Mac app shows that Deban is at
+        work. Read and said under one lock, so two threads cannot leave the older word last."""
+        if os.environ.get("MC_SHELL_WINDOW") != "1" or not shell.from_app():
+            return
+        with self._shell_lock:
+            running = self.meeting_id is not None
+            if running != self._shell_recording:
+                self._shell_recording = running
+                shell.tell_app("recording" if running else "idle")
+
+    def forget_unsaved(self):
+        """The person closed the warning."""
+        self.unsaved = None
+        partial_audio.note_unsaved(None)
+        self._pub_state()
+
+    def _bring_back_unsaved(self):
+        """A warning nobody has closed, from before this start. Done with when the
+        meeting is gone, or its whole recording could be made from the copy."""
+        note = partial_audio.unsaved_note()
+        if not note:
+            return
+        mid = note["meeting_id"]
+        there = db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,))
+        whole = not note.get("partial") and db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,))
+        if there and not whole:
+            self.unsaved = note
+        else:
+            partial_audio.note_unsaved(None)
+
     def _sound_at_risk(self):
         """What the window says about recordings: the running one has no copy on
-        disk, or an earlier one could not be recovered."""
-        return {"copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
+        disk, an earlier one could not be recovered, or one could not be written."""
+        return {"not_saved": self.unsaved["warning"] if self.unsaved else "",
+                "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
                 "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
 
     @property

@@ -424,6 +424,12 @@ def meeting_end():
     return {"meeting_id": mid, "state": pipeline.state}
 
 
+@app.post("/api/recording-warning/seen")
+def recording_warning_seen():
+    pipeline.forget_unsaved()
+    return {"ok": True}
+
+
 @app.get("/api/transcript")
 def transcript():
     mid = pipeline.meeting_id

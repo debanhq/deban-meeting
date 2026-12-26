@@ -137,6 +137,41 @@ print(json.dumps(told(mid)))
 """)
         self.assertEqual(out, "not_recorded")
 
+    def test_the_warning_is_held_until_it_is_closed_also_across_a_start(self):
+        out = self.run_app(FULL + """
+from app import partial_audio
+real = pipeline.recorder.save_segment
+pipeline.recorder.save_segment = disk_full
+mid = recorded_meeting()
+told(mid)
+def held():
+    return pipeline.snapshot()["not_saved"]
+def next_start():
+    pipeline.unsaved = None
+    pipeline._bring_back_unsaved()
+    return held()
+results = [held(), next_start()]                       # no recording yet: kept
+db.insert("audio_segments", {"meeting_id": mid, "path": "x.wav", "start_off": 0, "duration": 4})
+results += [next_start(), next_start()]                # the copy gave all of it back: done with
+pipeline.unsaved = {"meeting_id": mid, "warning": "not_recorded", "partial": True}
+partial_audio.note_unsaved(pipeline.unsaved)
+results.append(next_start())                           # the copy had stopped: part is missing, kept
+results.append([client.post("/api/recording-warning/seen").status_code, held(), next_start()])
+pipeline.unsaved = {"meeting_id": 999, "warning": "not_recorded", "partial": True}
+partial_audio.note_unsaved(pipeline.unsaved)
+results.append(next_start())                           # the meeting is gone
+def cannot(*a, **k):
+    raise OSError(28, "No space left on device")
+real_open, partial_audio.os.open = partial_audio.os.open, cannot
+mid = recorded_meeting()
+told(mid)
+partial_audio.os.open = real_open
+results.append([held(), partial_audio.unsaved_note()])  # not even the note can be written: held in this run
+print(json.dumps(results))
+""")
+        self.assertEqual(out, ["not_recorded", "not_recorded", "", "", "not_recorded", [200, "", ""], "",
+                               ["not_recorded", None]])
+
     def test_a_line_that_could_not_be_written_is_remembered(self):
         out = self.run_app(ENDED + """
 mid = recorded_meeting()

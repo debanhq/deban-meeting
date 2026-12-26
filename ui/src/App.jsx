@@ -170,7 +170,8 @@ export default function App() {
     setLiveTitle(v)
   }
   const [toast, setToast] = useState('')
-  const [warning, setWarning] = useState(null)  // why the last meeting ended on its own, or what was not saved
+  const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
+  const [notSaved, setNotSaved] = useState('')  // a recording that was not saved: held by the service until closed
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
   const [rosterTick, setRosterTick] = useState(0)
   const [histTick, setHistTick] = useState(0)
@@ -241,6 +242,7 @@ export default function App() {
           }
           if ('undeleted' in ev) setUndeleted(ev.undeleted || 0)
           if ('copy_stopped' in ev) setCopyStopped(!!ev.copy_stopped)
+          if ('not_saved' in ev) setNotSaved(ev.not_saved || '')
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
@@ -261,8 +263,8 @@ export default function App() {
         case 'meeting_done':
           if (ev.warning) {
             // A warning that stays, instead of saying it was saved.
-            // The page saw a stall itself and knows best why; a lost recording matters more than why.
-            setWarning((known) => known === 'stalled' && !ev.warning.startsWith('not_recorded') ? known : ev.warning)
+            // A recording that was not saved has its own banner, from the service's state.
+            if (!ev.warning.startsWith('not_recorded')) setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
             setToast('')
           } else {
             setToast(T('archivedDone'))
@@ -551,9 +553,13 @@ export default function App() {
         </header>
         <main className="view">
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
+          {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
+            {T(`ended_${notSaved}`)}
+            {' '}<button className="ghost" onClick={() => { setNotSaved(''); void post('/recording-warning/seen', {}) }} aria-label={T('close')}><IcX size={13} /></button>
+          </div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {warning !== 'stalled' && !warning.startsWith('not_recorded') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}

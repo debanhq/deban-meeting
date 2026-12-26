@@ -25,6 +25,7 @@ OTHER_DELETIONS = {
     ("models.py", "ensure"),                  # downloaded model files
     ("partial_audio.py", "_remove"),          # folders listed from recording-unfinished/
     ("partial_audio.py", "discard_temps"),    # meeting-<n>[-p<n>].wav.tmp in audio/, by that exact name
+    ("partial_audio.py", "note_unsaved"),     # its own note that a warning is waiting, and that note's temporary file
     ("recorder.py", "save_segment"),          # its own temporary file
     ("server.py", "context_upload"),          # the upload's temporary file
     ("server.py", "import_archive"),          # the upload's temporary file

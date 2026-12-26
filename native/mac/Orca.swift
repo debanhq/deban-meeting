@@ -21,7 +21,7 @@ final class Orca: NSObject {
     /// Anything on this computer can post that notification: passed on this often at most.
     static let every: TimeInterval = 5
     /// The service's words, as app/shell.py writes them after "@deban ".
-    enum Word: String { case show, hide, recording, idle }
+    enum Word: String { case show, hide, keep, recording, idle }
 
     let background: Bool
     private let forceShow: Bool
@@ -100,6 +100,7 @@ final class Orca: NSObject {
         switch word {
         case .show: ask(true)
         case .hide: ask(false)
+        case .keep: asking = false; broughtForward = false  // answered, and the window is the person's now
         case .recording: indicate(true)
         case .idle: indicate(false)
         }
@@ -116,13 +117,18 @@ final class Orca: NSObject {
     /// Out of the Dock, unless the window is up, a meeting records, or the person
     /// has made this an ordinary app.
     func settle() {
-        if background && !recording && !ordinary && window?.isVisible != true { policy(.accessory) }
+        if background && !recording && !ordinary && !hasWindow() { policy(.accessory) }
+    }
+
+    /// On the screen, or waiting minimized in the Dock. A check answers this itself.
+    lazy var hasWindow: () -> Bool = { [weak self] in
+        self?.window?.isVisible == true || self?.window?.isMiniaturized == true
     }
 
     /// With the service gone, an app started for the plugin that the person has not made
     /// theirs, and that has no window, would only keep the next start from doing anything.
     var nothingToStayFor: Bool {
-        background && !ordinary && window?.isVisible != true && window?.isMiniaturized != true
+        background && !ordinary && !hasWindow()
     }
 
     func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {

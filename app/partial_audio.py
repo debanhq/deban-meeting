@@ -212,6 +212,9 @@ def discard_temps(meeting_id=None):
         entries = list(os.scandir(config.DATA_DIR / "audio"))
     except FileNotFoundError:
         return
+    except OSError as error:  # a folder that cannot be read never stops a start
+        log.warning("could not look for half-written recordings: %s", describe(error))
+        return
     for entry in entries:
         match = TEMP.fullmatch(entry.name)
         if match and (meeting_id is None or int(match[1]) == meeting_id) and entry.is_file(follow_symlinks=False):
@@ -219,6 +222,39 @@ def discard_temps(meeting_id=None):
                 os.unlink(entry.path)
             except OSError as error:
                 log.warning("could not delete a half-written recording: %s", describe(error))
+
+
+def _note_path():
+    return config.DATA_DIR / "recording-warning.json"
+
+
+def note_unsaved(note):
+    """Keeps, or with None removes, the warning about a recording that could not be
+    written. Whole or not at all: it is written when the disk is likely full."""
+    path = _note_path()
+    temp = path.with_suffix(".tmp")
+    try:
+        if note is None:
+            path.unlink(missing_ok=True)
+            return
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(note, handle)
+        os.replace(temp, path)
+    except OSError as error:
+        log.warning("could not keep the warning about a recording: %s", describe(error))
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def unsaved_note():
+    try:
+        note = json.loads(_note_path().read_text(encoding="utf-8"))
+        return note if isinstance(note.get("meeting_id"), int) and str(note.get("warning", "")).startswith("not_recorded") else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _samples(path) -> np.ndarray:

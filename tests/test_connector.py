@@ -941,28 +941,39 @@ print(json.dumps([sorted({k for a in view["alerts"] for k in a}), sorted(a["type
         self.assertEqual(out, [["at", "id", "line", "type"], ["", "RESPOND"], False])
 
 
-class DockTests(Case):
-    def test_the_app_is_told_while_a_meeting_the_plugin_asked_for_records(self):
-        out = self.run_app("""
+# Every word the Mac app is told, as it is told.
+TOLD = """
 from app import shell
 words = []
 os.environ["MC_SHELL_WINDOW"] = "1"
 shell.from_app = lambda: True
 shell.tell_app = words.append
 def heard():
-    said = [w for w in words if w in ("recording", "idle")]
+    said = list(words)
     del words[:]
     return said
-who = pair()
-window.post("/api/meeting/start", json={"consent": True}); window.post("/api/meeting/end"); time.sleep(0.3)
-results = [heard()]                                                  # the person's own meeting: nothing
-uuid = start(who); results.append(heard())
-ask(who, "POST", f"/v1/meeting/{uuid}/pause", {}); results.append(heard())      # paused: it stays
+def own_start():
+    assert window.post("/api/meeting/start", json={"consent": True}).json().get("meeting_id")
+def own_end():
+    window.post("/api/meeting/end"); time.sleep(0.3)
+"""
+
+
+class DockTests(Case):
+    def test_the_app_is_told_while_any_meeting_records(self):
+        out = self.run_app(TOLD + """
+results = []
+own_start(); results.append(heard())                                  # the person's own meeting too
+own_end(); results.append(heard())
+who = pair(); heard()
+request = ask_start(who); results.append(heard())
+window.post(f"/api/connector/start/{request}/confirm"); results.append(heard())    # the plugin's: recording, window away
+uuid = request_status_view = ask(who, "GET", "/v1/request/" + request)[1]["meeting"]
+ask(who, "POST", f"/v1/meeting/{uuid}/pause", {}); results.append(heard())         # paused: it stays
 window.post("/api/meeting/resume"); window.post("/api/connector/disconnect"); results.append(heard())  # the app gone: it stays
-window.post("/api/meeting/end"); results.append(heard())
-time.sleep(0.3)
+own_end(); results.append(heard())
 window.post("/api/connector/ask-again")
-who = pair()
+who = pair(); heard()
 start(who); heard(); pipeline.end_meeting(cut_off="stalled"); results.append(heard())   # ended for it
 time.sleep(0.3)
 start(who); heard(); pipeline.shutdown(); results.append(heard())                       # quit
@@ -973,7 +984,7 @@ class Broken:
     def stop(self, mid=None): pass
 server.desktop_capture = Broken()
 it.quiet_until = 0
-request = ask_start(who); window.post(f"/api/connector/start/{request}/confirm"); results.append(heard())   # never began
+request = ask_start(who); heard(); window.post(f"/api/connector/start/{request}/confirm"); results.append(heard())  # never began
 time.sleep(0.3)
 class Fine:
     def start(self, mid): pass
@@ -989,7 +1000,79 @@ except RuntimeError:
 results.append([pipeline.meeting_id, heard()])                        # stopped all the same
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [[], ["recording"], [], [], ["idle"], ["idle"], ["idle"], [], [None, ["idle"]]])
+        self.assertEqual(out, [["recording"], ["idle"], ["show"], ["recording", "hide"], [], ["hide"], ["idle"],
+                               ["idle"], ["idle"], ["recording", "idle"], [None, ["idle"]]])
+
+    def test_a_card_answered_during_the_persons_own_meeting_leaves_the_window(self):
+        out = self.run_app(TOLD + """
+it.open()
+results = []
+for answer in ("approve", "deny", "expire"):
+    if answer != "approve":
+        it.open()
+    secret, pair_id = begin_pairing()
+    own_start(); heard()                              # the card is up, and the person starts a meeting
+    if answer == "expire":
+        it.waiting["expires"] = 0
+        state()
+    else:
+        window.post(f"/api/connector/pair/{pair_id}/{answer}")
+    results.append(heard())
+    own_end(); heard()
+    window.post("/api/connector/disconnect"); window.post("/api/connector/ask-again"); heard()
+    it.quiet_until = 0
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [["keep"], ["keep"], ["keep"]])
+
+    def test_two_threads_cannot_leave_the_older_word_last(self):
+        out = self.run_app(TOLD + """
+def slow(word):
+    if word == "recording":
+        time.sleep(0.5)                               # still being said when the meeting ends
+    words.append(word)
+shell.tell_app = slow
+starting = threading.Thread(target=own_start)
+starting.start()
+for _ in range(200):
+    if pipeline._shell_recording:
+        break
+    time.sleep(0.01)
+pipeline.end_meeting(by_user=True)
+starting.join()
+print(json.dumps(words))
+""")
+        self.assertEqual(out, ["recording", "idle"])
+
+
+class RecordingNotSavedTests(Case):
+    def test_the_plugin_is_told_the_recording_failed_apart_from_whether_the_lines_are_whole(self):
+        out = self.run_app("""
+who = pair()
+def full(*a, **k): raise OSError(28, "No space left on device")
+def view(uuid):
+    v = settled(who, uuid)
+    return [v["state"], v["complete"], v["recording_failed"]]
+uuid = start(who); say(uuid, "x"); pipeline.end_meeting(by_user=True)
+results = [view(uuid)]
+time.sleep(0.3)
+real = pipeline.recorder.save_segment
+pipeline.recorder.save_segment = full
+uuid = start(who); say(uuid, "x"); pipeline.end_meeting(by_user=True)
+results.append(view(uuid))
+db.insert("audio_segments", {"meeting_id": number(uuid), "path": "x.wav", "start_off": 0, "duration": 4})
+results.append(view(uuid))                              # a later start made it from the copy
+time.sleep(0.3)
+uuid = start(who); say(uuid, "x")
+pipeline.recorder.unprotected, pipeline.cur_record = True, True    # no copy was being kept
+pipeline.end_meeting(by_user=True)
+view(uuid)
+db.insert("audio_segments", {"meeting_id": number(uuid), "path": "y.wav", "start_off": 0, "duration": 1})
+results.append(view(uuid))                              # only part came back
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [["final", True, False], ["final", True, True], ["final", True, False],
+                               ["final", True, True]])
 
 
 class NothingSecretLeavesTests(Case):

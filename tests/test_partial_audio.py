@@ -373,6 +373,37 @@ print(json.dumps([deleted, purged, sorted(p.name for p in audio.glob("*tmp*"))])
         kept = ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "meeting-10.wav.tmp", "my-meeting-1.wav.tmp", "notes.tmp"]
         self.assertEqual(out, [kept, kept, ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "my-meeting-1.wav.tmp", "notes.tmp"]])
 
+    @unittest.skipIf(os.name == "nt", "file modes")
+    def test_a_recordings_folder_that_cannot_be_read_never_stops_a_start(self):
+        out = self.run_app("""
+audio = config.DATA_DIR / "audio"
+os.chmod(audio, 0)
+try:
+    boot()
+    partial_audio.discard_temps(1)
+    result = "started"
+except OSError as error:
+    result = type(error).__name__
+finally:
+    os.chmod(audio, 0o700)
+print(json.dumps(result))
+""")
+        self.assertEqual(out, "started")
+
+    def test_a_warning_nobody_closed_comes_back_at_the_next_start(self):
+        with tempfile.TemporaryDirectory() as fresh:
+            data = pathlib.Path(fresh)
+            self.crash(data, """
+mid = begin(); hear(mid, 1.5)
+partial_audio.note_unsaved({"meeting_id": mid, "warning": "not_recorded", "partial": True})
+print("ready-to-die")
+""")
+            out = self.run_app("""
+boot()
+print(json.dumps(pipeline.snapshot()["not_saved"]))
+""", data)
+        self.assertEqual(out, "not_recorded")
+
 
 if __name__ == "__main__":
     unittest.main()
