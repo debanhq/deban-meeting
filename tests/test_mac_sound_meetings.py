@@ -82,6 +82,7 @@ func app(_ name: String, _ computer: Computer) -> (NativeAudioCapture, String) {
     capture.soundHardware = { computer }
     capture.microphoneStatus = { .authorized }
     capture.screenStandIn = { _ in screenLock.lock(); screenTries += 1; screenLock.unlock() }
+    capture.screenGranted = { true }
     return (capture, path)
 }
 
@@ -174,17 +175,62 @@ group.wait()
 out["cases"] = cases
 out["screenTriesUnpressed"] = tries
 
+// A way of recording chosen between meetings holds from the very next one, both ways.
+do {
+    NativeAudioCapture.settings = Memory()
+    let computer = Computer()
+    let (capture, path) = app("chosen", computer)
+    var ways: [String] = []
+    func one() {
+        let taps = computer.both, screens = tries
+        let meeting = Meeting(path)
+        Thread.sleep(forTimeInterval: 1.0)
+        meeting.end()
+        ways.append((computer.both > taps ? "tap" : "") + (tries > screens ? "screen" : ""))
+        Thread.sleep(forTimeInterval: 3.5)  // the app notices the meeting has gone
+    }
+    capture.start()
+    one()
+    capture.useScreenRecording()                      // chosen with no meeting running
+    one()
+    NativeAudioCapture.settings.removeObject(forKey: NativeAudioCapture.switchKey)   // "the new way" in Settings
+    one()
+    one()
+    out["chosen"] = ways
+    capture.stop()
+}
+// The new way chosen while screen recording still waits for its permission.
+do {
+    NativeAudioCapture.settings = Memory()
+    NativeAudioCapture.settings.set("screen", forKey: NativeAudioCapture.switchKey)
+    let computer = Computer()
+    let (capture, path) = app("waiting-for-permission", computer)
+    capture.screenGranted = { false }
+    let screens = tries
+    capture.start()
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.5)
+    let before = [computer.both, tries - screens]
+    NativeAudioCapture.settings.removeObject(forKey: NativeAudioCapture.switchKey)
+    Thread.sleep(forTimeInterval: 2.0)
+    out["leftTheWait"] = [before == [0, 0], computer.both > 0, tries - screens == 0]
+    capture.stop()
+    meeting.end()
+    NativeAudioCapture.settings = Memory()
+}
+
 // The person's press, and only that, leads there.
 let computer = Computer()
 computer.failures = Array(repeating: broke, count: many)
 let (capture, path) = app("pressed", computer)
 capture.start()
 let meeting = Meeting(path)
+let base = tries
 Thread.sleep(forTimeInterval: 1.0)
 let before = tries
 capture.useScreenRecording()
 Thread.sleep(forTimeInterval: 1.0)
-out["pressed"] = [before, tries - before > 0, meeting.words]
+out["pressed"] = [before - base, tries - before > 0, meeting.words]
 capture.stop()
 meeting.end()
 
@@ -227,6 +273,10 @@ class MacSoundMeetingsTests(unittest.TestCase):
         before, began, words = self.out["pressed"]
         self.assertEqual([before, began], [0, True])
         self.assertEqual(words[-1], "screen-chosen")
+
+    def test_a_way_chosen_between_meetings_holds_from_the_next_one(self):
+        self.assertEqual(self.out["chosen"], ["tap", "screen", "tap", "tap"])
+        self.assertEqual(self.out["leftTheWait"], [True, True, True])
 
     def test_a_second_meeting_is_told_about_its_microphone_again(self):
         for name in ("noMicrophone", "zeroMicrophone"):

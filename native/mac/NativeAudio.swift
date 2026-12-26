@@ -27,6 +27,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var soundTiming = TapCapture.Timing()
     var microphoneStatus: () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) }
     var screenStandIn: ((Bool) -> Void)?
+    var screenGranted: () -> Bool = { CGPreflightScreenCaptureAccess() }
     /// Chosen in the window by someone who was offered it, and undone there.
     static var settings = UserDefaults.standard
     static var oldWayChosen: Bool {
@@ -88,9 +89,12 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private func supervise() {
         var failures = 0
         while !isStopping {
-            let tapped = Self.throughTap
-            if !tapped && !waitForPermission() { break }
+            if !waitForPermission() { break }
             guard let fd = waitForReader() else { break }
+            // The way of recording is read once a meeting is here: a choice made since the
+            // last one counts for this one.
+            if !waitForPermission() { Darwin.close(fd); break }
+            let tapped = Self.throughTap
             let id = beginSession(fd)
             if tapped && recordThroughTap(id) {
                 closeSession()
@@ -179,10 +183,12 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         if !done { send(tag: Self.readyTag, rate: 0, payload: Data()) }
     }
 
+    /// Screen recording needs its permission before it can begin. Nothing to wait for
+    /// with the other way, also when that is chosen while this waits.
     private func waitForPermission() -> Bool {
         var logged = false
         while !isStopping {
-            if CGPreflightScreenCaptureAccess() { return true }
+            if Self.throughTap || screenGranted() { return true }
             if !logged {
                 debanLog("Deban native audio waiting for Screen & System Audio Recording permission")
                 logged = true

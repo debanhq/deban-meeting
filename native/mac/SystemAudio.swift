@@ -395,6 +395,7 @@ final class TapCapture {
     private func supervise(_ microphone: Bool, _ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) {
         began = Date()
         var misses = 0  // tries in a row that brought none of the computer's samples
+        var voided = 0  // probes in a row thrown away because the devices changed under them
         var firstMiss = Date()
         func miss() { if misses == 0 { firstMiss = Date() }; misses += 1 }
         /// Not back after several tries over some seconds: no longer just reconnecting.
@@ -459,7 +460,14 @@ final class TapCapture {
                     computerHad()
                     tell(.computerOK, say)
                 } else if now >= check && got, let answer = probeMeanwhile(send, say) {
-                    switch computerHasSound() ? .heard : answer {  // sound that came meanwhile settles it
+                    let result = computerHasSound() ? .heard : answer  // sound that came meanwhile settles it
+                    lock.lock(); let moved = rebuild; lock.unlock()
+                    // Devices changed while it listened: a silence then says nothing about the
+                    // permission, and the next run asks again. Not for ever, should listening
+                    // itself ever set the change off.
+                    if result != .heard && moved && voided < 3 { voided += 1; break }
+                    voided = 0
+                    switch result {
                     case .heard:
                         computerHad()
                         tell(.computerOK, say)

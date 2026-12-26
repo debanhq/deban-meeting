@@ -272,6 +272,21 @@ both = t.after(0.1)
 t.computer.systemLevel = 0.1
 out["computerBackWhileProbing"] = [both, t.after(0.3), t.after(1.6), t.end()]
 
+// The devices change while the probe listens: that silence is no refusal.
+t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.probeTakes = 0.5 }
+untilProbe(t, after: 0)
+t.computer.changed?()
+t.computer.probeAnswer = .heard                                   // the next one, on the settled devices
+_ = t.after(0.5)
+out["changedWhileProbing"] = [t.after(1.2), t.end()]
+t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.probeTakes = 0.3 }
+untilProbe(t, after: 0)
+t.computer.changed?()
+out["changedThenStillSilent"] = [t.after(1.6), t.end()]          // and a real refusal is still found
+t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.probeTakes = 0.2 }
+for n in 0..<5 { untilProbe(t, after: n); t.computer.changed?() } // every probe sets off a change
+out["changedEveryTime"] = [t.after(0.5), t.end()]
+
 // The microphone notice after a switch to screen recording: only real sound takes it down.
 let notice = MicrophoneNotice()
 func takes(_ samples: [Float]) -> Bool { samples.withUnsafeBufferPointer { notice.takesDown($0) } }
@@ -520,6 +535,15 @@ class MacSystemAudioTests(unittest.TestCase):
 
     def test_after_a_switch_the_microphone_notice_stays_until_real_sound_arrives(self):
         self.assertEqual(self.out["notice"], [False, False, False, True, True, False, False, False, False])
+
+    def test_a_silence_heard_while_the_devices_changed_is_thrown_away(self):
+        first, _ = self.out["changedWhileProbing"]
+        self.assertEqual(first["words"], [])
+        self.assertGreaterEqual(first["probes"], 2)          # asked again once the devices had settled
+        first, _ = self.out["changedThenStillSilent"]
+        self.assertEqual(first["words"], ["computer-denied"])
+        first, _ = self.out["changedEveryTime"]
+        self.assertIn("computer-denied", first["words"])     # not thrown away for ever
 
     def test_an_hour_through_the_converter_stays_in_step(self):
         hour = self.out["hour"]
