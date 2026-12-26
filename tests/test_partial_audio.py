@@ -1,5 +1,6 @@
 """The copy on disk of what is being recorded: there when it is needed, gone when
 it is not, and never there for a meeting that does not save recordings."""
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -129,6 +130,17 @@ folder = unfinished / f"meeting-{mid}-0"
 print(json.dumps([oct(p.stat().st_mode & 0o777) for p in (unfinished, folder, folder / "meta.json", folder / "sys.f32", folder / "mic.f32")]))
 """)
         self.assertEqual(out, ["0o700", "0o700", "0o600", "0o600", "0o600"])
+
+    @unittest.skipIf(os.name == "nt", "file modes")
+    def test_only_this_account_can_read_the_finished_recording(self):
+        out = self.run_app("""
+os.umask(0o022)
+mid = begin()
+hear(mid, 1.5)
+end()
+print(json.dumps([oct(recording(mid).stat().st_mode & 0o777), [p.name for p in (config.DATA_DIR / "audio").glob("*.tmp")]]))
+""")
+        self.assertEqual(out, ["0o600", []])
 
     def test_under_a_second_leaves_nothing(self):
         out = self.run_app("""

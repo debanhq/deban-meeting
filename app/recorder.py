@@ -108,7 +108,9 @@ class Recorder:
         # Under another name until it is whole: a file with this name is complete.
         temp = wav.with_name(wav.name + ".tmp")
         try:
-            with wave.open(str(temp), "wb") as w:
+            # Readable by this account alone from the first byte.
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as handle, wave.open(handle, "wb") as w:
                 w.setnchannels(1)
                 w.setsampwidth(2)
                 w.setframerate(SAMPLE_RATE)
