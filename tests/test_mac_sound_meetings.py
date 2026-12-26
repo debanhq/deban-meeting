@@ -219,6 +219,38 @@ do {
     NativeAudioCapture.settings = Memory()
 }
 
+// A meeting that gives up while screen recording waits for its permission: whatever ends
+// the wait afterwards, the permission back or the new way chosen, nothing is captured
+// until there is a meeting again.
+for ending in ["granted", "chosenAway"] {
+    NativeAudioCapture.settings = Memory()
+    NativeAudioCapture.settings.set("screen", forKey: NativeAudioCapture.switchKey)
+    let computer = Computer()
+    let (capture, path) = app("gave-up-\(ending)", computer)
+    let allowing = NSLock()
+    var allowed = true
+    capture.screenGranted = { allowing.lock(); defer { allowing.unlock() }; return allowed }
+    func allow(_ value: Bool) { allowing.lock(); allowed = value; allowing.unlock() }
+    let screens = tries
+    capture.start()
+    Thread.sleep(forTimeInterval: 0.5)                 // waiting for a meeting, the permission there
+    allow(false)
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 0.8)                 // it comes, and waits for the permission
+    meeting.end()                                      // and gives up
+    Thread.sleep(forTimeInterval: 0.2)
+    if ending == "granted" { allow(true) } else { NativeAudioCapture.settings.removeObject(forKey: NativeAudioCapture.switchKey) }
+    Thread.sleep(forTimeInterval: 2.5)
+    let without = [tries - screens, computer.both + computer.alone]
+    let next = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.5)
+    let with = ending == "granted" ? tries - screens > 0 : computer.both > 0
+    out["gaveUp-\(ending)"] = [without == [0, 0], with]
+    capture.stop()
+    next.end()
+    NativeAudioCapture.settings = Memory()
+}
+
 // The person's press, and only that, leads there.
 let computer = Computer()
 computer.failures = Array(repeating: broke, count: many)
@@ -277,6 +309,10 @@ class MacSoundMeetingsTests(unittest.TestCase):
     def test_a_way_chosen_between_meetings_holds_from_the_next_one(self):
         self.assertEqual(self.out["chosen"], ["tap", "screen", "tap", "tap"])
         self.assertEqual(self.out["leftTheWait"], [True, True, True])
+
+    def test_nothing_is_captured_for_a_meeting_that_has_gone(self):
+        for ending in ("granted", "chosenAway"):
+            self.assertEqual(self.out[f"gaveUp-{ending}"], [True, True], ending)  # nothing, then the next one is served
 
     def test_a_second_meeting_is_told_about_its_microphone_again(self):
         for name in ("noMicrophone", "zeroMicrophone"):

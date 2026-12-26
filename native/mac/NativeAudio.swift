@@ -94,6 +94,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             // The way of recording is read once a meeting is here: a choice made since the
             // last one counts for this one.
             if !waitForPermission() { Darwin.close(fd); break }
+            if !meetingStillThere() { Darwin.close(fd); continue }  // it gave up while this waited
             let tapped = Self.throughTap
             let id = beginSession(fd)
             if tapped && recordThroughTap(id) {
@@ -140,6 +141,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         announce()
         let mic = microphoneStatus()
         if mic != .authorized { say(.microphoneMissing) }
+        if !meetingStillThere() { return true }  // nothing is captured for a meeting that has gone
         let capture = TapCapture(hardware: soundHardware(), timing: soundTiming,
                                  unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
                                  answered: { Self.settings.set(true, forKey: Self.askedKey) },
@@ -282,7 +284,17 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
 
+    /// Whether anyone is still at the other end of the pipe: opening it to write fails
+    /// when nobody is. Asked right before either way of recording begins.
+    private func meetingStillThere() -> Bool {
+        let probe = Darwin.open(fifo.path, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+        if probe < 0 { return false }
+        Darwin.close(probe)
+        return true
+    }
+
     private func screenStream(microphone: Bool) -> SCStream? {
+        if !meetingStillThere() { return nil }
         if let screenStandIn { screenStandIn(microphone); return nil }
         return startStream(microphone: microphone)
     }

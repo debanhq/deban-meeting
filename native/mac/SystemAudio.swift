@@ -458,6 +458,7 @@ final class TapCapture {
                 let now = Date()
                 if let heard, now.timeIntervalSince(heard) < timing.again {
                     computerHad()
+                    voided = 0  // it is heard: what was thrown away before counts for nothing now
                     tell(.computerOK, say)
                 } else if now >= check && got, let answer = probeMeanwhile(send, say) {
                     let result = computerHasSound() ? .heard : answer  // sound that came meanwhile settles it

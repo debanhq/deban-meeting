@@ -287,6 +287,18 @@ t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.probeTakes = 0.2 }
 for n in 0..<5 { untilProbe(t, after: n); t.computer.changed?() } // every probe sets off a change
 out["changedEveryTime"] = [t.after(0.5), t.end()]
 
+// Three silences thrown away, then sound: the count starts again.
+t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.probeTakes = 0.3 }
+for n in 0..<3 { untilProbe(t, after: n); t.computer.changed?() }
+_ = t.after(0.5)                                                  // built again after the third
+t.computer.systemLevel = 0.1
+_ = t.after(0.15)
+t.computer.systemLevel = 0
+untilProbe(t, after: 3)
+t.computer.changed?()
+t.computer.probeAnswer = .heard
+out["countStartsAgain"] = [t.after(1.2), t.end()]
+
 // The microphone notice after a switch to screen recording: only real sound takes it down.
 let notice = MicrophoneNotice()
 func takes(_ samples: [Float]) -> Bool { samples.withUnsafeBufferPointer { notice.takesDown($0) } }
@@ -544,6 +556,7 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertEqual(first["words"], ["computer-denied"])
         first, _ = self.out["changedEveryTime"]
         self.assertIn("computer-denied", first["words"])     # not thrown away for ever
+        self.assertEqual(self.out["countStartsAgain"][0]["words"], [])   # sound in between: counted afresh
 
     def test_an_hour_through_the_converter_stays_in_step(self):
         hour = self.out["hour"]
