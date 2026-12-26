@@ -125,9 +125,16 @@ final class Orca: NSObject {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         } else if broughtForward {
-            broughtForward = false
-            window.orderOut(nil)
+            putAway()
         }
+    }
+
+    /// Away again, and the keyboard back to whatever had it: a window taken off the
+    /// screen alone leaves this app in front.
+    private func putAway() {
+        broughtForward = false
+        window?.orderOut(nil)
+        NSApp.hide(nil)
     }
 
     /// The person opened Deban themselves: it is an ordinary app from here on.
@@ -140,7 +147,7 @@ final class Orca: NSObject {
     func windowClosed() {
         guard asking else { return }
         asking = false
-        broughtForward = false
+        if broughtForward { putAway() }
         webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-window-closed'))", completionHandler: nil)
     }
 
