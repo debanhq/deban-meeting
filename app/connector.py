@@ -13,11 +13,14 @@ and nothing it sends counts as consent.
 What the person does in Deban always wins: a pause made there is ended only there,
 and after a no there, nothing is asked again until they turn it back on.
 
-Pairing. One app at a time, one attempt at a time. The app writes a one-time
-secret to a file only this account can read, in one fixed folder, and names the
-file. Each side then proves it holds the secret, Deban first, and the person
-compares four digits. The long-term key is derived from the secret and never
-travels. Every later request and every answer is signed with that key.
+Pairing. One app at a time. The app writes a one-time secret to a file only this
+account can read, in one fixed folder, and asks once: it names the file and proves
+it knows what is in it. A request without that proof changes nothing, so it cannot
+take the place of another or disturb it. With it, Deban proves the same back and
+asks the person, who compares four digits; they depend on a number Deban draws
+after the proof, so every try for chosen digits puts a question on the screen.
+The long-term key is derived from the secret and never travels. Every later
+request and every answer is signed with that key.
 
 Nothing here logs a secret, a key, a signature or anything said in a meeting.
 """
@@ -49,7 +52,6 @@ log = logging.getLogger("server.connector")
 API = 1
 PORT = 47651
 PAIR_SECONDS = 120
-HELLO_SECONDS = 10   # for the app to prove itself after it named its file
 CONFIRM_SECONDS = 120
 QUIET_SECONDS = 60   # after a request that got no yes
 UNAGREED_LIMIT = 2   # such requests in a row, and nothing is asked until turned back on
@@ -120,9 +122,10 @@ def pair_file_waiting() -> bool:
         return False
 
 
-def read_pair_file(name: str) -> bytes:
-    """The secret in the named file, which is deleted as it is read. Anything that
-    is not exactly a fresh private file of this account is refused."""
+def read_pair_file(name: str) -> tuple:
+    """(secret, path) of the named file. Anything that is not exactly a fresh
+    private file of this account is refused. It is left there: only a request that
+    proves it knows the secret uses it up."""
     refused = Refused(403, "pair_file")
     if not isinstance(name, str) or not HEX32.fullmatch(name):
         raise refused
@@ -142,12 +145,11 @@ def read_pair_file(name: str) -> bytes:
             if not _private(info) or info.st_nlink != 1:
                 raise refused
             text = handle.read(100).decode("ascii", "replace").strip()
-        os.unlink(path)  # one use
     except OSError:
         raise refused from None
     if not HEX64.fullmatch(text):
         raise refused
-    return bytes.fromhex(text)
+    return bytes.fromhex(text), path
 
 
 class Refused(Exception):
@@ -182,10 +184,9 @@ class Connector:
         self._watched_pipeline = None
 
     def _reset(self):
-        self.hello = None     # the one pairing begun and not yet proved
         self.waiting = None   # the pairing Deban's window is asking about
         self.result = None    # how the last pairing ended, for the app to read
-        self.used_file = ""   # the one-time file read last, until its pairing is answered
+        self.used = None      # (file, secret) of that pairing, until it is answered
         self.request = None   # the one request to start a meeting
         self.quiet_until = 0.0
         self.notice = ""
@@ -248,8 +249,6 @@ class Connector:
     def _expire(self):
         from .pipeline import pipeline
         now = time.time()
-        if self.hello and now > self.hello["expires"]:
-            self.hello = None
         if self.waiting and now > self.waiting["expires"]:
             self._end_pair(self.waiting, "expired")
             self._not_agreed()
@@ -279,8 +278,7 @@ class Connector:
     def _end_pair(self, pair: dict, status: str):
         self.result = {"id": pair["id"], "status": status, "secret": pair["secret"],
                        "until": time.time() + PAIR_SECONDS}
-        self.hello = self.waiting = None
-        self.used_file = ""
+        self.waiting = self.used = None
 
     def approve_pair(self, pair_id: str) -> bool:
         with self.lock:
@@ -569,23 +567,27 @@ class Connector:
     # --- pairing, asked by anything on this computer ---
 
     def _taken(self):
-        """A one-time file was named a second time: something else has its secret.
-        Whichever came first is not offered, and the person is told."""
-        pair = self.waiting or self.hello
-        if pair:
-            self._end_pair(pair, "taken")
-        self.used_file = ""  # said once
-        self.quiet_until = time.time() + QUIET_SECONDS
+        """A second request proved it knows the same one-time secret: something else
+        has read the file. Neither is offered, the person is told, and nothing new
+        is asked for a while."""
+        self._end_pair(self.waiting, "taken")
         self.notice = "taken"
+        self.quiet_until = time.time() + QUIET_SECONDS
         log.warning("two programs used one pairing file; nothing was connected")
 
-    def pair_hello(self, body: dict) -> dict:
-        _fields(body, required=("nonce", "file"))
-        client_nonce = _text(body, "nonce", HEX32)
-        name = _text(body, "file", HEX32)
+    def pair_request(self, body: dict) -> dict:
+        """The proof comes first. Without it nothing here changes: no file is used
+        up, no place is taken and nobody else's pairing is touched."""
+        _fields(body, required=("nonce", "file", "proof"))
+        client_nonce, name = _text(body, "nonce", HEX32), _text(body, "file", HEX32)
+        proof = _text(body, "proof", HEX64)
+
+        def proves(secret):
+            return hmac.compare_digest(proof, mac(secret, "deban-pair-client", name, client_nonce))
+
         with self.lock:
             self._expire()
-            taken = name == self.used_file
+            taken = bool(self.used) and self.used[0] == name and proves(self.used[1])
             if taken:
                 self._taken()
             else:
@@ -593,35 +595,28 @@ class Connector:
                     raise Refused(409, "already_connected")
                 if store.stopped():
                     raise Refused(403, "turned_off")
-                if time.time() < self.quiet_until or self.hello or self.waiting:
+                if self.waiting:
+                    raise Refused(429, "asking")  # its question is on the screen
+                if time.time() < self.quiet_until:
                     raise Refused(429, "not_now")
-                secret = read_pair_file(name)
-                self.used_file, self.notice = name, ""
+                secret, path = read_pair_file(name)
+                if not proves(secret):
+                    raise Refused(403, "proof")
+                try:
+                    os.unlink(path)  # one use
+                except OSError:
+                    raise Refused(403, "pair_file") from None
                 pair_id, server_nonce = secrets.token_hex(16), secrets.token_hex(16)
-                self.hello = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
-                              "server_nonce": server_nonce, "expires": time.time() + HELLO_SECONDS}
+                self.waiting = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
+                                "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS,
+                                "code": pair_code(secret, pair_id, client_nonce, server_nonce)}
+                self.used, self.notice = (name, secret), ""
+        self._changed()
+        self._attention(True)
         if taken:
-            self._changed()
-            self._attention(True)
             raise Refused(409, "taken")
         return {"pair_id": pair_id, "server_nonce": server_nonce,
                 "proof": mac(secret, "deban-pair-server", pair_id, client_nonce, server_nonce)}
-
-    def pair_confirm(self, body: dict) -> dict:
-        _fields(body, required=("pair_id", "proof"))
-        pair_id, proof = _text(body, "pair_id", HEX32), _text(body, "proof", HEX64)
-        with self.lock:
-            self._expire()
-            pair = self.hello
-            if not pair or pair["id"] != pair_id or not hmac.compare_digest(
-                    proof, mac(pair["secret"], "deban-pair-client", pair_id, pair["client_nonce"], pair["server_nonce"])):
-                raise Refused(403, "proof")
-            pair["code"] = pair_code(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"])
-            pair["expires"] = time.time() + PAIR_SECONDS
-            self.hello, self.waiting = None, pair
-        self._changed()
-        self._attention(True)
-        return {"status": "waiting", "proof": mac(pair["secret"], "deban-pair-result", pair_id, "waiting")}
 
     def pair_status(self, body: dict) -> dict:
         _fields(body, required=("pair_id", "proof"))
@@ -845,8 +840,7 @@ class _Handler(BaseHTTPRequestHandler):
 
             if path == "/v1/hello" and method == "GET":
                 return self._answer(200, {"api": API})
-            pairing = {"/v1/pair": connector.pair_hello, "/v1/pair/confirm": connector.pair_confirm,
-                       "/v1/pair/status": connector.pair_status}.get(path)
+            pairing = {"/v1/pair": connector.pair_request, "/v1/pair/status": connector.pair_status}.get(path)
             if pairing and method == "POST":
                 return self._answer(200, pairing(body))
 

@@ -102,18 +102,14 @@ def pair_file(secret, name=None, mode=0o600, folder=None):
     os.close(fd)
     return name
 
-def hello(secret, **how):
+def hello(secret, file, proof=None):
+    # The one request that asks to pair; a wrong or made-up proof can be given.
     nonce = secrets.token_hex(16)
-    status, body, _, _ = raw("POST", "/v1/pair", {"nonce": nonce, **how})
-    if status != 200:
-        return status, body, nonce
-    assert body["proof"] == hm(secret, "deban-pair-server", body["pair_id"], nonce, body["server_nonce"]), "Deban did not prove first"
+    proof = hm(secret, "deban-pair-client", file, nonce) if proof is None else proof
+    status, body, _, _ = raw("POST", "/v1/pair", {"nonce": nonce, "file": file, "proof": proof})
+    if status == 200:
+        assert body["proof"] == hm(secret, "deban-pair-server", body["pair_id"], nonce, body["server_nonce"]), "Deban did not prove"
     return status, body, nonce
-
-def confirm(secret, body, nonce):
-    status, answer, _, _ = raw("POST", "/v1/pair/confirm", {"pair_id": body["pair_id"], "proof":
-        hm(secret, "deban-pair-client", body["pair_id"], nonce, body["server_nonce"])})
-    return status, answer
 
 def pair_status(secret, pair_id):
     status, answer, _, _ = raw("POST", "/v1/pair/status", {"pair_id": pair_id, "proof": hm(secret, "deban-pair-status", pair_id)})
@@ -128,9 +124,8 @@ def pair():
     it.open()
     it.quiet_until = 0
     secret = secrets.token_bytes(32)
-    status, body, nonce = hello(secret, file=pair_file(secret))
+    status, body, nonce = hello(secret, pair_file(secret))
     assert status == 200, body
-    assert confirm(secret, body, nonce)[1]["status"] == "waiting"
     assert window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code == 200
     assert pair_status(secret, body["pair_id"])[1]["status"] == "approved"
     return body["pair_id"], key_from(secret, body, nonce)
@@ -155,9 +150,8 @@ def state():
 def begin_pairing():
     # Up to the question in the window.
     secret = secrets.token_bytes(32)
-    status, body, nonce = hello(secret, file=pair_file(secret))
+    status, body, nonce = hello(secret, pair_file(secret))
     assert status == 200, body
-    assert confirm(secret, body, nonce)[1]["status"] == "waiting"
     return secret, body["pair_id"]
 
 def ask_start(who):
@@ -357,7 +351,7 @@ it.open()
 secret = secrets.token_bytes(32)
 results = {}
 def tried(name, key="", **how):
-    results[key or name] = hello(secret, file=name)[0]
+    results[key or name] = hello(secret, name)[0]
 outside = pathlib.Path(tempfile.mkdtemp())
 target = pair_file(secret, folder=outside)
 tried("../" + outside.name + "/" + target, key="climbing")
@@ -382,17 +376,20 @@ os.getuid = lambda: real() + 1; tried(name, key="someone_elses"); os.getuid = re
 door.PAIR_DIR = pairs.parent / "no-such-folder"; tried(name, key="no_folder"); door.PAIR_DIR = pairs
 linked_dir = pathlib.Path(tempfile.mkdtemp()) / "d"; os.symlink(pairs, linked_dir)
 door.PAIR_DIR = linked_dir; tried(name, key="linked_folder"); door.PAIR_DIR = pairs
+results["wrong_proof"] = hello(secret, name, proof="0" * 64)[0]
+results["left_there"] = (pairs / name).exists()
 tried(name, key="good")
 results["gone"] = not (pairs / name).exists()
-results["used_up"] = hello(secret, file=name)[0]
-results["both"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32, "manual": True})[0]
-results["claims"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32, "approved": True})[0]
-results["no_file"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "manual": True})[0]
+asked = {"nonce": "0" * 32, "file": "0" * 32, "proof": "0" * 64}
+results["claims"] = raw("POST", "/v1/pair", {**asked, "approved": True})[0]
+results["no_proof"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32})[0]
+results["no_file"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "proof": "0" * 64})[0]
+results["used_up"] = hello(secret, name)[0]
 print(json.dumps([results, state()["connection"], state()["pair"], stranger.post("/api/connector/manual-code").status_code]))
 """)
         results, connection, asked, manual = out
-        expected = {"good": 200, "used_up": 409, "gone": True, "target_kept": True, "both": 400, "claims": 400, "no_file": 400,
-                    "climbing": 400, "absolute": 400, "bad_name": 400}  # not a name at all
+        expected = {"good": 200, "used_up": 409, "gone": True, "target_kept": True, "left_there": True, "claims": 400,
+                    "no_proof": 400, "no_file": 400, "climbing": 400, "absolute": 400, "bad_name": 400}  # not a name at all
         for name, value in results.items():
             self.assertEqual(value, expected.get(name, 403), name)
         self.assertEqual((connection, asked), (None, None))
@@ -402,18 +399,19 @@ print(json.dumps([results, state()["connection"], state()["pair"], stranger.post
         out = self.run_app("""
 it.open()
 secret = secrets.token_bytes(32)
-_, body, nonce = hello(secret, file=pair_file(secret))
-wrong = confirm(secrets.token_bytes(32), body, nonce)[0]
-status, answer = confirm(secret, body, nonce)
+name = pair_file(secret)
+wrong = hello(secrets.token_bytes(32), name)[0]             # names the file, does not know it
+untouched = [(pairs / name).exists(), state()["pair"]]
+status, body, nonce = hello(secret, name)
 code = int(hm(secret, "deban-pair-code", body["pair_id"], nonce, body["server_nonce"])[:8], 16) % 10000
 shown = state()["pair"]["code"] == "%04d" % code
 before = raw("GET", "/v1/status", headers=sign(body["pair_id"], key_from(secret, body, nonce), "GET", "/v1/status"))[0]
 outsider = [stranger.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code,
             raw("POST", f"/api/connector/pair/{body['pair_id']}/approve", {})[0],
-            raw("POST", f"/v1/pair/{body['pair_id']}/approve", {})[0]]
-print(json.dumps([wrong, status, answer["status"], shown, before, outsider, state()["connection"]]))
+            raw("POST", "/v1/pair/confirm", {})[0]]                # the old second step is gone
+print(json.dumps([wrong, untouched, status, shown, before, outsider, state()["connection"]]))
 """)
-        self.assertEqual(out, [403, 200, "waiting", True, 401, [401, 404, 401], None])
+        self.assertEqual(out, [403, [True, None], 200, True, 401, [401, 404, 401], None])
 
     def test_after_dont_allow_nothing_is_asked_until_turned_back_on(self):
         out = self.run_app("""
@@ -425,7 +423,7 @@ late = window.post(f"/api/connector/pair/{pair_id}/approve").status_code
 def again():
     s = secrets.token_bytes(32)
     name = pair_file(s)
-    status, body, _ = hello(s, file=name)
+    status, body, _ = hello(s, name)
     return [status, body.get("error"), (pairs / name).exists()]
 it.quiet_until = 0
 now = again()
@@ -441,55 +439,114 @@ print(json.dumps([denied, told, late, now, ordinary, restarted, stopped, outside
         no = [403, "turned_off", True]              # the file is not even read
         self.assertEqual(out, [200, "denied", 409, no, False, no, True, 401, 200, False])
 
-    def test_one_attempt_at_a_time_and_one_app_at_a_time(self):
+    def test_one_question_at_a_time_and_one_app_at_a_time(self):
         out = self.run_app("""
 it.open()
-door.HELLO_SECONDS = 0.5
 def other():
     s = secrets.token_bytes(32)
     name = pair_file(s)
-    status, body, _ = hello(s, file=name)
+    status, body, _ = hello(s, name)
     return [status, body.get("error"), (pairs / name).exists()]
-one = secrets.token_bytes(32)
-_, first, n1 = hello(one, file=pair_file(one))
-results = [other()]
-time.sleep(0.8)                                     # it never proved itself: the place is free again
-results.append(confirm(one, first, n1)[0])
-door.HELLO_SECONDS = 10
 secret, pair_id = begin_pairing()
-results.append(other())
+shown = state()["pair"]["code"]
+results = [other(), state()["pair"]["code"] == shown]      # the question up stays the same one
 window.post(f"/api/connector/pair/{pair_id}/approve")
 results.append(other())
-kept = store.key(pair_id) is not None
-print(json.dumps([results, kept]))
+print(json.dumps([results, store.key(pair_id) is not None]))
 """)
-        busy, kept_file = [429, "not_now", True], True
-        self.assertEqual(out, [[busy, 403, busy, [409, "already_connected", kept_file]], True])
+        self.assertEqual(out, [[[429, "asking", True], True, [409, "already_connected", True]], True])
 
-    def test_a_one_time_file_named_twice_connects_nobody_and_says_so(self):
+    def test_requests_that_prove_nothing_cannot_keep_the_app_from_pairing(self):
+        out = self.run_app("""
+it.open()
+stop, sent = threading.Event(), [0]
+def flood():
+    # Its own files, again and again, and a proof it made up.
+    while not stop.is_set():
+        s = secrets.token_bytes(32)
+        hello(s, pair_file(s), proof=secrets.token_hex(32))
+        sent[0] += 1
+threads = [threading.Thread(target=flood, daemon=True) for _ in range(4)]
+for t in threads: t.start()
+time.sleep(0.5)
+got = []
+for round in range(5):
+    secret = secrets.token_bytes(32)
+    status, body, nonce = hello(secret, pair_file(secret))
+    got.append(status)
+    window.post(f"/api/connector/pair/{body['pair_id']}/approve")
+    got.append(ask((body["pair_id"], key_from(secret, body, nonce)), "GET", "/v1/status")[0])
+    store.disconnect()
+stop.set()
+for t in threads: t.join(20)
+print(json.dumps([got, sent[0] > 50, state()["stopped"]]))
+""")
+        self.assertEqual(out, [[200] * 10, True, False])
+
+    def test_naming_the_apps_file_over_and_over_does_not_stop_its_pairing(self):
+        out = self.run_app("""
+it.open()
+secret = secrets.token_bytes(32)
+name = pair_file(secret)
+stop, sent = threading.Event(), [0]
+def replay():
+    # Knows the name of the file, not what is in it.
+    while not stop.is_set():
+        hello(secret, name, proof=secrets.token_hex(32))
+        sent[0] += 1
+threading.Thread(target=replay, daemon=True).start()
+time.sleep(0.3)
+status, body, nonce = hello(secret, name)                  # the plugin
+before = sent[0]
+time.sleep(0.5)
+after = sent[0]
+s = state()
+approved = window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code
+stop.set()
+works = ask((body["pair_id"], key_from(secret, body, nonce)), "GET", "/v1/status")[0]
+print(json.dumps([status, after - before > 10, s["pair"] is not None, s["notice"], s["stopped"], approved, works]))
+""")
+        self.assertEqual(out, [200, True, True, "", False, 200, 200])
+
+    def test_a_one_time_file_proved_twice_connects_nobody_and_says_so(self):
         out = self.run_app("""
 it.open()
 told = []
 it._attention = told.append
-def named_twice(confirmed):
+def proved_twice():
     it.quiet_until = 0
     secret = secrets.token_bytes(32)
     name = pair_file(secret)
-    # Something else reads the file and is first: with its own proof, or without one.
-    _, theirs, nonce = hello(secret, file=name)
-    if confirmed:
-        confirm(secret, theirs, nonce)
+    _, theirs, _ = hello(secret, name)             # something else has read the file and is first
     del told[:]
-    status, body, _ = hello(secret, file=name)      # the plugin, a moment later
+    status, body, _ = hello(secret, name)          # the plugin, a moment later
     s = state()
     approve = window.post(f"/api/connector/pair/{theirs['pair_id']}/approve").status_code
     code, answer = pair_status(secret, theirs["pair_id"])
-    return [status, body["error"], s["pair"], s["notice"], approve, answer["status"], told, s["stopped"],
-            confirm(secret, theirs, nonce)[0]]
-print(json.dumps([named_twice(True), named_twice(False), state()["connection"]]))
+    return [status, body["error"], s["pair"], s["notice"], approve, answer["status"], told, s["stopped"]]
+print(json.dumps([proved_twice(), proved_twice(), state()["connection"]]))
 """)
-        said = [409, "taken", None, "taken", 409, "taken", [True], False, 403]
+        said = [409, "taken", None, "taken", 409, "taken", [True], False]
         self.assertEqual(out, [said, said, None])
+
+    def test_every_try_for_chosen_digits_puts_a_question_on_the_screen(self):
+        out = self.run_app("""
+it.open()
+def attempt():
+    s = secrets.token_bytes(32)
+    name = pair_file(s)
+    status, body, nonce = hello(s, name)
+    if status != 200:
+        return body["error"]
+    digits = "%04d" % (int(hm(s, "deban-pair-code", body["pair_id"], nonce, body["server_nonce"])[:8], 16) % 10000)
+    card = state()["pair"]["code"] == digits
+    hello(s, name)              # not the digits wanted: withdrawn the only way there is
+    return [card, state()["notice"]]
+results = [attempt(), attempt()]
+it.quiet_until = 0
+print(json.dumps(results + [attempt()]))
+""")
+        self.assertEqual(out, [[True, "taken"], "not_now", [True, "taken"]])
 
     def test_unanswered_twice_or_a_closed_window_stops_the_questions(self):
         out = self.run_app("""
@@ -504,7 +561,7 @@ def unanswered():
     return [late, pair_status(secret, pair_id)[1]["status"], state()["stopped"]]
 first = unanswered()
 s = secrets.token_bytes(32)
-quiet = hello(s, file=pair_file(s))[0]
+quiet = hello(s, pair_file(s))[0]
 second = unanswered()
 window.post("/api/connector/ask-again")
 secret, pair_id = begin_pairing()
@@ -767,8 +824,7 @@ class NothingSecretLeavesTests(Case):
 from app import exporter
 it.open()
 secret = secrets.token_bytes(32)
-_, body, nonce = hello(secret, file=pair_file(secret))
-confirm(secret, body, nonce)
+_, body, nonce = hello(secret, pair_file(secret))
 window.post(f"/api/connector/pair/{body['pair_id']}/approve")
 who = (body["pair_id"], key_from(secret, body, nonce))
 uuid = start(who)

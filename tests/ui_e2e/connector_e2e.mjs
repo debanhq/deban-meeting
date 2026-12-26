@@ -81,19 +81,21 @@ try {
     chmodSync(join(pairs, name), 0o600)
     return { secret, name }
   }
-  const sayHello = async () => {
-    const { secret, name } = oneTimeFile()
+  const askToPair = async (secret, name) => {
     const nonce = randomBytes(16).toString('hex')
-    const r = await door('/v1/pair', { method: 'POST', body: JSON.stringify({ nonce, file: name }) })
+    const r = await door('/v1/pair', { method: 'POST', body: JSON.stringify({ nonce, file: name, proof: hm(secret, 'deban-pair-client', name, nonce) }) })
     const hello = JSON.parse(r.text)
     const proof = (label) => hm(secret, label, hello.pair_id, nonce, hello.server_nonce)
-    return { status: r.status, hello, proof, name }
+    return { status: r.status, hello, proof, secret, name }
+  }
+  const sayHello = async () => {
+    const { secret, name } = oneTimeFile()
+    return askToPair(secret, name)
   }
   const begin = async () => {
     const h = await sayHello()
     assert.equal(h.status, 200)
     assert.equal(h.hello.proof, h.proof('deban-pair-server'))
-    await door('/v1/pair/confirm', { method: 'POST', body: JSON.stringify({ pair_id: h.hello.pair_id, proof: h.proof('deban-pair-client') }) })
     await dialog('connector-pair').waitFor()
     return h
   }
@@ -139,8 +141,7 @@ try {
 
   // A one-time file named twice: said on a card that does not vouch for the asker either.
   const first_ = await sayHello()
-  const again = await door('/v1/pair', { method: 'POST', body: JSON.stringify({ nonce: randomBytes(16).toString('hex'), file: first_.name }) })
-  assert.equal(JSON.parse(again.text).error, 'taken')
+  assert.equal((await askToPair(first_.secret, first_.name)).hello.error, 'taken')
   await ready('taken').waitFor()
   assert.equal(await dialog('taken').locator('.connector-from').textContent(), '连接请求')
   await settled()
