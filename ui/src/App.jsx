@@ -408,7 +408,12 @@ export default function App() {
     },
     mic: async (on) => {
       const active = capture.current
-      if (!active) return
+      if (!active) {
+        // In the app the service holds the sound, also for a meeting this window
+        // did not start: a connected app's, or one from before a reload.
+        if (window.__DEBAN_DESKTOP__ === true) await post('/meeting/mic', { on })
+        return
+      }
       try {
         if (on) await active.enableMic(() => void post('/meeting/mic', { on: false }))
         else active.disableMic()
