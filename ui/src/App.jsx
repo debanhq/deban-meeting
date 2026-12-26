@@ -488,7 +488,8 @@ export default function App() {
     </div></div>
   )
   if (desktopOnboarding === null) return null
-  if (desktopOnboarding) return <DesktopOnboarding onDone={async () => {
+  // A meeting that is running is shown, with its End button, even before the first-use guide is done.
+  if (desktopOnboarding && mode === 'idle') return <DesktopOnboarding onDone={async () => {
     const result = await post('/desktop/onboarding', {})
     if (result?.completed) setDesktopOnboarding(false)
   }} />

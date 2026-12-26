@@ -414,6 +414,15 @@ try {
   await say('space-ok')
   await call('/api/meeting/end', { method: 'POST' })
   await until('banner gone', async () => (await page.locator('[data-notice="copy-stopped"]').count()) === 0)
+  // The Mac app with its first-use guide not done: a running meeting is shown all the same.
+  await page.addInitScript(() => { window.__DEBAN_DESKTOP__ = true })
+  await page.route('**/api/desktop/onboarding*', (route) => route.fulfill({ json: { completed: false } }))
+  await page.reload()
+  await page.locator('.onboard').waitFor()
+  await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true}' })
+  await page.locator('button.end-btn').waitFor()
+  await call('/api/meeting/end', { method: 'POST' })
+  await page.locator('.onboard').waitFor()
   assert.deepEqual(errors, [])
   console.log('connector e2e passed')
 } finally {
