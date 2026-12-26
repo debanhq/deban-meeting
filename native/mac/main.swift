@@ -114,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window.contentView = webview
             window.delegate = self
             window.center()
-            let shows = orca.showsWindow(screenAllowed: launchedWithScreenCapture,
+            // Screen recording is asked for only when it is how the computer's sound is taken.
+            let shows = orca.showsWindow(screenAllowed: NativeAudioCapture.throughTap || launchedWithScreenCapture,
                                          micAsked: AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined)
             orca.attach(window, webview, showing: shows)
             if shows {
@@ -207,7 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               message.frameInfo.request.url?.scheme == "http",
               message.frameInfo.securityOrigin.host == "127.0.0.1",
               message.frameInfo.securityOrigin.port == Int(port),
-              let action = message.body as? String, ["status", "screen", "screenSettings", "mic", "micSettings", "onboardingDone"].contains(action) else {
+              let action = message.body as? String,
+              ["status", "screen", "screenSettings", "computer", "useScreenAudio", "mic", "micSettings", "onboardingDone"].contains(action) else {
             replyHandler(nil, "Invalid request"); return
         }
         if action == "onboardingDone" {
@@ -215,9 +217,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             replyHandler(permissionState(), nil)
             return
         }
-        if action == "status" || action == "screen" || action == "screenSettings" {
+        let throughTap = NativeAudioCapture.throughTap
+        if !throughTap && (action == "status" || action == "screen" || action == "screenSettings") {
             onboardingActive = true
             watchForScreenCaptureGrant()
+        }
+        if action == "useScreenAudio" {
+            // Only for someone who gave screen recording already: this never asks for it.
+            if CGPreflightScreenCaptureAccess() { capture?.useScreenRecording() }
+            replyHandler(permissionState(), nil)
+            return
+        }
+        if action == "computer" {
+            DispatchQueue.global(qos: .userInitiated).async {
+                if throughTap, #available(macOS 14.2, *), let heard = computerSoundAllowed(SystemAudioHardware()) {
+                    UserDefaults.standard.set(heard, forKey: NativeAudioCapture.heardKey)
+                }
+                DispatchQueue.main.async { replyHandler(self.permissionState(), nil) }
+            }
+            return
         }
         if action == "screenSettings" || action == "micSettings" {
             let pane = action == "screenSettings" ? "Privacy_ScreenCapture" : "Privacy_Microphone"
@@ -229,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         if action == "screen" {
+            if throughTap { replyHandler(permissionState(), nil); return }  // never asked for in this way
             DispatchQueue.main.async {
                 if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
                 replyHandler(self.permissionState(), nil)
@@ -270,8 +289,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func permissionState() -> [String: Any] {
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        return ["screen": CGPreflightScreenCaptureAccess(), "mic": mic == .authorized,
-                "micDenied": mic == .denied || mic == .restricted]
+        var state: [String: Any] = ["mic": mic == .authorized, "micDenied": mic == .denied || mic == .restricted]
+        if NativeAudioCapture.throughTap {
+            // There is no asking macOS about this one: what the last try found, if there was one.
+            state["screen"] = NSNull()
+            state["computer"] = UserDefaults.standard.object(forKey: NativeAudioCapture.heardKey) as? Bool ?? NSNull()
+            state["screenGranted"] = CGPreflightScreenCaptureAccess()
+        } else {
+            state["screen"] = CGPreflightScreenCaptureAccess()
+        }
+        return state
     }
 
     // ScreenCaptureKit can retain the pre-grant TCC state until the process
@@ -340,6 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         if let fifo { try? FileManager.default.removeItem(at: fifo) }
     }
 }
+
+if CommandLine.arguments.contains(ProbeTone.flag) { ProbeTone.run() }  // the helper only plays, and leaves
 
 let instanceLock: SingleInstanceLock
 do {

@@ -15,6 +15,7 @@ class DesktopCapture:
 
     def start(self, meeting_id):
         source = create_source(mic_wanted=lambda: self.pipeline.cur_mic)
+        source.note = lambda word: self.pipeline.sound_note(meeting_id, word)
         stop = threading.Event()
         with self._lock:
             if self._active is not None:

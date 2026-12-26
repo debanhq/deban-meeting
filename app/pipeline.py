@@ -196,6 +196,10 @@ class Pipeline:
         self.lines_lost = set()       # meetings with something said that could not be written down
         self.recordings_lost = {}     # meeting -> True if the copy cannot give the whole recording back
         self.unsaved = None           # the window has yet to be told about one of those
+        self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
+        self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
+        self.screen_instead = False   # the two-permission way broke: recorded through screen recording
+        self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
         self._shell_lock = threading.Lock()
         self._shell_recording = False  # what the Mac app was last told
 
@@ -566,6 +570,8 @@ class Pipeline:
             self.meeting_rules = []
             self.state = "recording"
             self.capture_seen = None  # a slow start is not audio that stopped coming
+            self.sound_now = {"computer": "", "microphone": ""}
+            self.screen_instead = False
             self.vads = {channel: ChannelVAD(channel, self._on_segment, lambda: self.state == "recording")
                          for channel in ("sys", "mic")}
             bus.clear_history()
@@ -1077,6 +1083,41 @@ class Pipeline:
             self.cur_mic = bool(on)
         self._pub_state()
 
+    COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost")
+
+    def sound_note(self, mid, word):
+        """A word from the capture about sound that is missing or back. What was missed
+        stays on the meeting's record: it is never shown as whole."""
+        with self.lock:
+            if mid != self.meeting_id:
+                return
+            gaps = self.sound_gaps.setdefault(mid, set())
+            kind = word[len("computer-"):] if word.startswith("computer-") else None
+            if kind in self.COMPUTER_GAPS:
+                self.sound_now["computer"] = kind
+                gaps.add(kind)
+            elif word == "computer-ok":
+                self.sound_now["computer"] = ""
+                gaps.discard("unsure")  # it was only quiet
+            elif word == "mic-missing":
+                if not self.cur_mic:
+                    return  # the person turned it off: nothing is missing that was wanted
+                self.sound_now["microphone"] = "missing"
+                gaps.add("microphone")
+            elif word in ("screen-instead", "screen-chosen"):
+                self.sound_now["computer"] = ""
+                self.screen_instead = word == "screen-instead"
+            else:
+                return
+            missing = sorted({"microphone" if gap == "microphone" else "computer" for gap in gaps})
+        try:
+            db.execute("UPDATE meetings SET missing_audio=? WHERE id=?", (",".join(missing), mid))
+        except Exception:
+            log.exception("could not note the missing sound of meeting %s", mid)
+        self._pub_state()
+        if self.sound_trouble:
+            self.sound_trouble(mid, word)
+
     def tell_shell(self):
         """While any meeting records or is paused, the Mac app shows that Deban is at
         work. Read and said under one lock, so two threads cannot leave the older word last."""
@@ -1111,7 +1152,10 @@ class Pipeline:
     def _sound_at_risk(self):
         """What the window says about recordings: the running one has no copy on
         disk, an earlier one could not be recovered, or one could not be written."""
+        running = self.state != "idle"
         return {"not_saved": self.unsaved["warning"] if self.unsaved else "",
+                "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
+                "screen_instead": running and self.screen_instead,
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
                 "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
 

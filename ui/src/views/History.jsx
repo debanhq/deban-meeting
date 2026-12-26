@@ -284,6 +284,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
           <div className={'hist-item' + (sel === m.id ? ' on' : '')} key={m.id} onClick={() => setSel(m.id)}>
             <div className="t" title={[...(m.me ? [m.me.name || T('me')] : []), ...(m.participants || [])].join('、')}>{m.starred ? <span className="fav">★ </span> : null}{m.title || `#${m.id}`}
               {m.status === 'live' ? <span className="arch-badge">{T('archBadge')}</span> : null}
+              {(m.missing_audio || '').split(',').filter(Boolean).map((part) => <span className="arch-badge" data-missing={part} key={part}>{T(`missing_${part}`)}</span>)}
             </div>
             <div className="s">
               {new Date(m.started_at * 1000).toLocaleString()}{m.duration ? ` · ${fmtDur(m.duration)}` : ''} · {m.utterances}{T('utt')}
@@ -366,6 +367,9 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             {d.meeting.status === 'live' && (
               <div className="arch-banner">{T('archDetailHint')}</div>
             )}
+            {(d.meeting.missing_audio || '').split(',').filter(Boolean).map((part) => (
+              <div className="arch-banner" data-missing={part} key={part}>{T(`missing_${part}`)}</div>
+            ))}
             {roster && (roster.me || roster.participants.length > 0 || (roster.anons || []).length > 0 || roster.unknown > 0) && (
               <div className="attached-row" style={{ marginBottom: 8 }}>
                 <span className="rb-title" style={{ marginBottom: 0, alignSelf: 'center' }}>{T('participants')}</span>

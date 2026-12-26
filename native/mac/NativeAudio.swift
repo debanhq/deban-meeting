@@ -11,7 +11,24 @@ func debanLog(_ message: String) {
 }
 
 final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
-    private enum EndReason: String { case readerLeft = "backend closed the channel", streamStopped = "stream stopped", microphoneChanged = "microphone permission changed" }
+    private enum EndReason: String { case readerLeft = "backend closed the channel", streamStopped = "stream stopped", microphoneChanged = "microphone permission changed",
+                                          screenInstead = "going on through screen recording" }
+
+    // One switch for how the computer's sound is taken: "tap" needs the system audio
+    // permission alone; "screen" is screen recording, as before. The app's Info.plist
+    // gives the default; `defaults write app.deban.desktop DebanSystemAudio screen`,
+    // or the same as a launch argument, overrides it.
+    static let switchKey = "DebanSystemAudio"
+    static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
+    static var throughTap: Bool {
+        let chosen = UserDefaults.standard.string(forKey: switchKey)
+            ?? Bundle.main.object(forInfoDictionaryKey: switchKey) as? String
+        if chosen == "screen" { return false }
+        if #available(macOS 14.2, *) { return true }
+        return false
+    }
+    private static let wordTag = UInt8(ascii: "N")
+    private var announced = false
 
     private static let readyTag = UInt8(ascii: "R")
     private static let heartbeatTag = UInt8(ascii: "H")
@@ -57,8 +74,17 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func supervise() {
         var failures = 0
-        while waitForPermission(), let fd = waitForReader() {
+        while !isStopping {
+            let tapped = Self.throughTap
+            if !tapped && !waitForPermission() { break }
+            guard let fd = waitForReader() else { break }
             let id = beginSession(fd)
+            if tapped && recordThroughTap(id) {
+                closeSession()
+                failures = 0
+                pause(1)
+                continue
+            }
             let mic = AVCaptureDevice.authorizationStatus(for: .audio)
             var micOn = mic == .authorized
             var stream = startStream(microphone: micOn)
@@ -88,6 +114,53 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         closeSession()
+    }
+
+    /// The two-permission way, for one session. False: this session goes on through
+    /// screen recording, because this way broke or the person chose it.
+    private func recordThroughTap(_ id: Int) -> Bool {
+        lock.lock(); ready = true; lock.unlock()
+        announce()
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if mic != .authorized { say(.microphoneMissing) }
+        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { CGPreflightScreenCaptureAccess() })
+        capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
+            send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
+        }, say: { [self] word in
+            if word == .computerOK { UserDefaults.standard.set(true, forKey: Self.heardKey) }
+            if word == .computerDenied { UserDefaults.standard.set(false, forKey: Self.heardKey) }
+            say(word)
+        }, screenInstead: { [self] in finish(id, .screenInstead) })
+        waitForSessionEnd(id, mic: mic)
+        capture.stop()
+        lock.lock()
+        let switching = !stopping && id == session && endReason == .screenInstead
+        if switching {
+            sessionEnded = false
+            endReason = nil
+            ready = false
+        }
+        lock.unlock()
+        if switching { say(Self.throughTap ? .screenInstead : .screenChosen) }
+        return !switching
+    }
+
+    /// The person chose, in the window, to have the computer's sound recorded as
+    /// before. Kept for later meetings; the running one goes over at once.
+    func useScreenRecording() {
+        UserDefaults.standard.set("screen", forKey: Self.switchKey)
+        lock.lock(); let id = session; lock.unlock()
+        finish(id, .screenInstead)
+    }
+
+    private func say(_ word: SoundWord) {
+        debanLog("Deban system audio: \(word.rawValue)")
+        send(tag: Self.wordTag, rate: 0, payload: Data(word.rawValue.utf8))
+    }
+
+    private func announce() {
+        lock.lock(); let done = announced; announced = true; lock.unlock()
+        if !done { send(tag: Self.readyTag, rate: 0, payload: Data()) }
     }
 
     private func waitForPermission() -> Bool {
@@ -123,6 +196,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         sessionEnded = stopping
         endReason = nil
         ready = false
+        announced = false
         pendingBytes = 0
         droppingFrames = false
         announcedSources.removeAll()
@@ -131,7 +205,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func markReady(_ stream: SCStream) {
         lock.lock(); activeStream = stream; lock.unlock()
-        send(tag: Self.readyTag, rate: 0, payload: Data())
+        announce()
         lock.lock(); ready = true; lock.unlock()
     }
 

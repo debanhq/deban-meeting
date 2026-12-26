@@ -182,6 +182,7 @@ class Connector:
         self.opened_at = 0.0
         self.port_busy = False  # the port was wanted and could not be had
         self.plugin_meeting = None  # the last one the window agreed to for the plugin
+        self.shown_for_sound = None  # the meeting whose missing sound has brought the window up
         self._reset()
         self.watching = set()  # meetings of a connection whose lines are still being written
         self._watched_pipeline = None
@@ -260,6 +261,15 @@ class Connector:
             if pipeline.meeting_id not in (None, self.plugin_meeting):
                 word = "keep"  # the person's own meeting is running: the window stays with them
         shell.tell_app(word)
+
+    def sound_trouble(self, meeting_id, word):
+        """The computer's sound is not being recorded in a meeting with no window on
+        screen: the person has to act, so the window comes, once."""
+        if word not in ("computer-denied", "computer-lost") or meeting_id != self.plugin_meeting:
+            return
+        if meeting_id != self.shown_for_sound:
+            self.shown_for_sound = meeting_id
+            self._attention(True)
 
     def _expire(self):
         from .pipeline import pipeline
@@ -424,6 +434,7 @@ class Connector:
                 return
             self._watched_pipeline = pipeline
             original = pipeline.end_meeting
+            pipeline.sound_trouble = self.sound_trouble
 
             def end_meeting(expected_mid=None, by_user=False, cut_off=None):
                 # Ending a meeting, or quitting, never depends on this succeeding.
@@ -465,7 +476,7 @@ class Connector:
                     title = event.get("title") or ""
             heard = written.wait(5)
             lost = pipeline.recordings_lost.get(mid)  # None: written; else whether a copy falls short
-            row = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))
+            row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
             if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
                 store.set_verdict(uuid, False, "error", recording_lost=lost)
@@ -473,6 +484,9 @@ class Connector:
                 store.set_verdict(uuid, False, cut_off, recording_lost=lost)
             elif quitting:
                 store.set_verdict(uuid, False, "quit", recording_lost=lost)
+            elif row["missing_audio"]:  # written down to the last line, of the sound there was
+                reason = "no_computer_sound" if "computer" in row["missing_audio"] else "no_microphone"
+                store.set_verdict(uuid, False, reason, recording_lost=lost)
             else:
                 store.set_verdict(uuid, True, recording_lost=lost)
         except Exception as error:
@@ -542,6 +556,7 @@ class Connector:
         out = {
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
             "recording_failed": self._recording_failed(row),  # says nothing about the lines
+            "missing_audio": [part for part in (row["missing_audio"] or "").split(",") if part],
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],

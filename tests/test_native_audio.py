@@ -54,6 +54,59 @@ print(json.dumps({'channel': channel, 'samples': samples.tolist(), 'eof': source
         import json
         self.assertEqual(json.loads(result.stdout), {'channel': 'sys', 'samples': [0.25, -0.5], 'eof': True})
 
+    def test_mac_words_about_missing_sound_are_passed_on_and_are_not_sound(self):
+        code = '''
+import io, json
+from types import SimpleNamespace
+import numpy as np
+from app.audio.mac import MacAudioSource
+
+def frame(tag, payload=b'', rate=16000):
+    return tag.encode() + rate.to_bytes(4, 'little') + len(payload).to_bytes(4, 'little') + payload
+source, said = MacAudioSource(), []
+source.proc = SimpleNamespace(stdout=io.BytesIO(frame('N', b'computer-denied', 0) + frame('M', np.array([0.5], dtype=np.float32).tobytes())
+                                               + frame('N', b'computer-ok', 0)))
+source.note = said.append
+channel, samples = source.read()
+print(json.dumps([channel, samples.tolist(), source.read(), said]))
+'''
+        with tempfile.TemporaryDirectory() as data_dir:
+            result = subprocess.run([sys.executable, '-c', code], cwd=ROOT,
+                                    env={**os.environ, 'MC_DATA_DIR': data_dir},
+                                    capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), ['mic', [0.5], None, ['computer-denied', 'computer-ok']])
+
+    def test_the_two_channels_stay_together_over_hours_on_a_clock_that_drifts(self):
+        """Both arrive from one device on one clock; the recording's own timeline is the
+        computer's. Two made-up hours with that clock 200 parts in a million off either way."""
+        import threading
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import numpy as np
+        from app.pipeline import Pipeline
+
+        block = np.zeros(1600, dtype=np.float32)
+        for drift in (-200e-6, 200e-6):
+            count = {"sys": 0, "mic": 0}
+            recorder = SimpleNamespace(feed=lambda channel, samples: count.__setitem__(channel, count[channel] + len(samples)))
+            vad = SimpleNamespace(feed=lambda samples: None)
+            pipeline = SimpleNamespace(lock=threading.Lock(), meeting_id=1, state="recording", cur_record=True, cur_mic=True,
+                                       recorder=recorder, vads={"sys": vad, "mic": vad}, _native_record_anchor=0.0,
+                                       _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0})
+            now = 0.0
+            for _ in range(72_000):  # two hours in blocks of a tenth of a second of the device's time
+                now += 0.1 * (1 + drift)
+                with patch('app.pipeline.time.monotonic', return_value=now):
+                    for channel in ("sys", "mic"):
+                        Pipeline.receive_native_audio(pipeline, 1, channel, block)
+            apart = abs(count["sys"] - count["mic"]) / 16000
+            behind = now - count["sys"] / 16000
+            self.assertLess(apart, 0.3, drift)
+            if drift > 0:   # a slow device is padded, never more than a quarter of a second behind
+                self.assertLess(abs(behind), 0.36)
+            else:           # a fast one is not cut: it runs ahead by its own drift, as it always has
+                self.assertAlmostEqual(behind, -2 * 3600 * 200e-6, delta=0.1)
+
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO required')
     def test_mac_waits_for_fifo_writer(self):
         code = """

@@ -123,6 +123,9 @@ export default function App() {
   const [undeleted, setUndeleted] = useState(0)
   const [copyStopped, setCopyStopped] = useState(false)  // no backup copy of this meeting's sound
   const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
+  const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
+  const [screenInstead, setScreenInstead] = useState(false)
+  const [screenGranted, setScreenGranted] = useState(false)  // someone who gave screen recording before
   const showAiNotice = () => api('/consent', { quiet: true }).then((state) => { if (state?.ai) return aiNotice(state.ai) })
   // A connection saved before this notice existed: show it once the app is open.
   useEffect(() => { if (desktopOnboarding === false) showAiNotice() }, [desktopOnboarding])
@@ -243,6 +246,8 @@ export default function App() {
           if ('undeleted' in ev) setUndeleted(ev.undeleted || 0)
           if ('copy_stopped' in ev) setCopyStopped(!!ev.copy_stopped)
           if ('not_saved' in ev) setNotSaved(ev.not_saved || '')
+          if ('sound' in ev) setSound(ev.sound || { computer: '', microphone: '' })
+          if ('screen_instead' in ev) setScreenInstead(!!ev.screen_instead)
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
@@ -450,6 +455,11 @@ export default function App() {
   }
 
   useEffect(() => {
+    if (!sound.computer || !macBridge()) return
+    macBridge().postMessage('status').then((value) => setScreenGranted(!!value?.screenGranted)).catch(() => {})
+  }, [sound.computer])
+
+  useEffect(() => {
     const closeCapture = () => {
       capture.current?.close()
       const mid = startMeetingRef.current
@@ -570,6 +580,17 @@ export default function App() {
           {undeleted > 0 && <div className="live-notice" role="status" data-notice="undeleted">{T('undeletedBanner', undeleted)}</div>}
           {copyStopped && <div className="live-notice warn" role="status" data-notice="copy-stopped">{T('copyStoppedBanner')}</div>}
           {unrecovered > 0 && <div className="live-notice warn" role="status" data-notice="unrecovered">{T('unrecoveredBanner', unrecovered)}</div>}
+          {sound.computer && <div className="live-notice warn" role="alert" data-notice="computer-sound" data-reason={sound.computer}>
+            {T(`sound_computer_${sound.computer}`)}
+            {sound.computer !== 'waiting' && sound.computer !== 'lost' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {/* Only for someone who gave screen recording already, and only by their own press. */}
+            {screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
+          </div>}
+          {sound.microphone && <div className="live-notice warn" role="alert" data-notice="microphone-sound">
+            {T('sound_microphone')}
+            {macBridge() && <>{' '}<button onClick={() => macBridge().postMessage('micSettings').catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+          </div>}
+          {screenInstead && <div className="live-notice warn" role="status" data-notice="screen-instead">{T('sound_screen_instead')}</div>}
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}

@@ -1080,6 +1080,64 @@ print(json.dumps(results))
                                ["final", True, True]])
 
 
+class MissingSoundTests(Case):
+    def test_a_meeting_without_the_computers_sound_is_never_whole_and_says_so(self):
+        out = self.run_app(TOLD + """
+who = pair()
+def view(uuid):
+    v = settled(who, uuid)
+    return [v["state"], v["complete"], v["reason"], v["missing_audio"]]
+results = []
+for words in (["computer-waiting", "computer-ok"], ["computer-denied"], ["computer-unsure", "computer-ok"],
+              ["mic-missing"], []):
+    uuid = start(who); say(uuid, "x")
+    for word in words:
+        pipeline.sound_note(number(uuid), word)
+    running = ask(who, "GET", "/v1/meeting/" + uuid)[1]["missing_audio"]
+    shown = [pipeline.snapshot()["sound"]["computer"], pipeline.snapshot()["sound"]["microphone"]]
+    pipeline.end_meeting(by_user=True)
+    listed = [m for m in window.get("/api/history").json() if m["id"] == number(uuid)][0]["missing_audio"]
+    results.append([running, shown, view(uuid), listed])
+    time.sleep(0.3)
+pipeline.sound_note(number(uuid), "computer-denied")          # about a meeting that has ended: nothing
+results.append(db.query_one("SELECT missing_audio FROM meetings WHERE id=?", (number(uuid),))["missing_audio"])
+print(json.dumps(results))
+""")
+        gone = ["incomplete", False, "no_computer_sound", ["computer"]]
+        self.assertEqual(out, [
+            [["computer"], ["", ""], gone, "computer"],          # part of it was missed while macOS asked
+            [["computer"], ["denied", ""], gone, "computer"],
+            [[], ["", ""], ["final", True, None, []], ""],       # it was only quiet
+            [["microphone"], ["", "missing"], ["incomplete", False, "no_microphone", ["microphone"]], "microphone"],
+            [[], ["", ""], ["final", True, None, []], ""],
+            ""])
+
+    def test_the_window_comes_once_for_a_plugin_meeting_that_cannot_hear_the_computer(self):
+        out = self.run_app(TOLD + """
+results = []
+who = pair()
+uuid = start(who); heard()
+for word in ("computer-waiting", "computer-unsure", "computer-denied", "computer-denied", "computer-lost"):
+    pipeline.sound_note(number(uuid), word)
+results.append([w for w in heard() if w == "show"])
+pipeline.end_meeting(by_user=True); time.sleep(0.3); heard()
+own_start(); heard()                                          # the person's own: the window is theirs already
+pipeline.sound_note(pipeline.meeting_id, "computer-denied")
+results.append([w for w in heard() if w == "show"])
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [["show"], []])
+
+    def test_a_microphone_the_person_turned_off_is_not_missing(self):
+        out = self.run_app("""
+mid = window.post("/api/meeting/start", json={"consent": True, "mic": False}).json()["meeting_id"]
+pipeline.sound_note(mid, "mic-missing")
+print(json.dumps([pipeline.snapshot()["sound"]["microphone"],
+                  db.query_one("SELECT missing_audio FROM meetings WHERE id=?", (mid,))["missing_audio"]]))
+""")
+        self.assertEqual(out, ["", ""])
+
+
 class NothingSecretLeavesTests(Case):
     def test_keys_secrets_and_words_are_not_in_logs_backups_or_exports(self):
         out = self.run_app("""

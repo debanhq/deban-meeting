@@ -86,6 +86,8 @@ def app_says():
             squatter.close()
         elif word in ("disk-full", "disk-ok"):
             store.tempfile.mkstemp = full if word == "disk-full" else mkstemp
+        elif word.startswith("sound "):  # the capture's word about sound that is missing or back
+            pipeline.sound_note(pipeline.meeting_id, word.split()[1])
         elif word in ("wav-full", "wav-ok"):  # the finished recording cannot be written
             pipeline.recorder.save_segment = full if word == "wav-full" else save_segment
         elif word in ("low-space", "space-ok"):

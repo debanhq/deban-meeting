@@ -304,7 +304,9 @@ def _open():
                 "ALTER TABLE interventions ADD COLUMN lane TEXT DEFAULT ''",
                 "ALTER TABLE speakers ADD COLUMN note TEXT DEFAULT ''",
                 "ALTER TABLE speakers ADD COLUMN grp TEXT DEFAULT ''",
-                "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''"):
+                "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''",
+                # "computer", "microphone" or both: sound that was not recorded, for all or part of a meeting
+                "ALTER TABLE meetings ADD COLUMN missing_audio TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception:

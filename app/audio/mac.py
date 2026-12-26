@@ -7,6 +7,7 @@ import numpy as np
 from .base import AudioSource, SAMPLE_RATE
 TAGS = {ord('S'): 'sys', ord('M'): 'mic'}
 READY = ord('R')
+WORD = ord('N')  # what of the sound is missing, or is back
 READY_TIMEOUT = 30
 STALL_TIMEOUT = 10
 
@@ -17,6 +18,7 @@ class MacAudioSource(AudioSource):
         self._fd = None
         self._awaiting_ready = False
         self._closing = threading.Lock()
+        self.note = None  # told the app's words about missing sound
 
     def start(self):
         fifo = os.environ.get('MC_AUDIO_FIFO')
@@ -80,6 +82,10 @@ class MacAudioSource(AudioSource):
             tag, rate, payload = frame
             if tag == READY:
                 raise RuntimeError('native audio capture restarted')
+            if tag == WORD:
+                if self.note:
+                    self.note(payload.decode('ascii', 'replace'))
+                continue
             if tag not in TAGS:
                 continue
             samples = np.frombuffer(payload, dtype=np.float32)

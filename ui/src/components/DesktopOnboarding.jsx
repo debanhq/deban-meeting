@@ -66,10 +66,13 @@ export default function DesktopOnboarding({ onDone }) {
   }
   const screenRelevant = perm && perm.screen !== null
   const screenOk = !!perm?.screen
+  const computerRelevant = perm && perm.computer !== undefined  // the Mac app, taking system audio alone
+  const computerOk = perm?.computer === true
+  const before = screenRelevant || computerRelevant ? 1 : 0
   const micOk = !!perm?.mic
   const readyValues = Object.values(models?.ready || {})
   const modelOk = readyValues.length > 0 && readyValues.every(Boolean)
-  const allOk = (!screenRelevant || screenOk) && names.length > 0 && modelOk
+  const allOk = (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && names.length > 0 && modelOk
   const pct = models?.total ? Math.min(100, Math.round(models.done / models.total * 100)) : 0
   const mb = n => `${Math.round((n || 0) / 1e6)} MB`
   return <div className="onboard"><div className="ob-card">
@@ -82,13 +85,22 @@ export default function DesktopOnboarding({ onDone }) {
       </button>
       {screenRequested && <div className="ob-hint" role="status">{T('desktopScreenRequested')}</div>}
     </Step>}
-    <Step n={screenRelevant ? 2 : 1} ok={micOk} optional title={T('desktopMic')} desc={T('desktopMicHint')}>
+    {computerRelevant && <Step n={1} ok={computerOk} title={T('desktopComputer')} desc={T('desktopComputerHint')}>
+      {perm.computer === false
+        ? <>
+            <button className="primary" disabled={!!busy} onClick={() => request('screenSettings')}>{T('desktopOpenSettings')}</button>
+            {' '}<button disabled={!!busy} onClick={() => request('computer')}>{busy === 'computer' ? T('obWaiting') : T('desktopTryAgain')}</button>
+            <div className="ob-hint" role="status">{T('desktopComputerDenied')}</div>
+          </>
+        : <button className="primary" disabled={!!busy} onClick={() => request('computer')}>{busy === 'computer' ? T('obWaiting') : T('desktopAllow')}</button>}
+    </Step>}
+    <Step n={before + 1} ok={micOk} optional title={T('desktopMic')} desc={T('desktopMicHint')}>
       <button disabled={!!busy} onClick={() => request(bridge && perm?.micDenied ? 'micSettings' : 'mic')}>
         {busy ? T('obWaiting') : (bridge && perm?.micDenied) || micSettingsOpened ? T('desktopOpenSettings') : T('desktopAllow')}
       </button>
       {micSettingsOpened && <div className="ob-hint" role="status">{T('desktopWindowsMicSettings')}</div>}
     </Step>
-    <Step n={screenRelevant ? 3 : 2} title={T('myNames')} desc={T('onboardNamesDesc')}>
+    <Step n={before + 2} title={T('myNames')} desc={T('onboardNamesDesc')}>
       <div className="ob-name-list chip-select">{names.map(name => <span className="chip on" key={name}>{name}
         <button className="chip-x" aria-label={`${T('obRemove')} ${name}`} onClick={() => saveNames(names.filter(n => n !== name))}>✕</button>
       </span>)}</div>
@@ -96,7 +108,7 @@ export default function DesktopOnboarding({ onDone }) {
         onChange={e => setNameInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !isImeKey(e)) { e.preventDefault(); addName() } }} />
         <button onClick={addName} disabled={!nameInput.trim()}>{T('add')}</button></div>
     </Step>
-    <Step n={screenRelevant ? 4 : 3} ok={modelOk} title={T('obModel')} desc={T('obModelDesc')}>
+    <Step n={before + 3} ok={modelOk} title={T('obModel')} desc={T('obModelDesc')}>
       <div className="ob-model"><div className="ob-bar"><div className="ob-bar-in" style={{ width: `${pct}%` }} /></div>
         <div className="hint">{models?.error || models?.asr_error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
         {(models?.error || models?.asr_error) && <button onClick={() => post('/models/prepare', {})}>{T('fatalRetry')}</button>}

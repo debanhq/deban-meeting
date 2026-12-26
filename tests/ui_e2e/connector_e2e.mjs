@@ -444,6 +444,73 @@ try {
   await page.locator('button.end-btn').waitFor()
   await call('/api/meeting/end', { method: 'POST' })
   await page.locator('.onboard').waitFor()
+
+  // The computer's sound through the system audio permission: what the window says
+  // when it is not being recorded. The Mac app's bridge is made up.
+  const mac = await context.newPage()
+  mac.on('pageerror', (e) => errors.push(e.message))
+  await mac.addInitScript(() => {
+    window.__asked = []
+    window.__state = { mic: false, micDenied: false, screen: null, computer: null, screenGranted: true }
+    window.webkit = { messageHandlers: { debanPermissions: { postMessage: async (what) => {
+      window.__asked.push(what)
+      if (what === 'computer') window.__state.computer = window.__answer === true
+      return { ...window.__state }
+    } } } }
+  })
+  await mac.goto(`${BASE}/`)
+  const micMeeting = () => call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true,"mic":true}' })
+  await mac.locator('.sidenav').waitFor()
+  await micMeeting()
+  const computer = mac.locator('[data-notice="computer-sound"]')
+  await say('sound computer-waiting')
+  await computer.waitFor()
+  assert.match(await computer.innerText(), /请先回答系统的询问/)
+  assert.equal(await computer.locator('button', { hasText: '打开系统设置' }).count(), 0)
+  await computer.locator('[data-action="old-way"]').waitFor()          // screen recording was given before
+  await say('sound computer-denied')
+  assert.match(await computer.innerText(), /现在只录麦克风/)
+  await mac.screenshot({ path: join(out, 'computer-denied.png') })
+  const pressed = () => mac.evaluate(() => window.__asked.filter((w) => w !== 'status'))
+  assert.deepEqual(await pressed(), [])                                 // nothing is pressed for the person
+  await computer.locator('button', { hasText: '打开系统设置' }).click()
+  await computer.locator('[data-action="old-way"]').click()
+  await until('pressed', async () => (await pressed()).includes('useScreenAudio'))
+  await say('sound screen-chosen')
+  await until('no longer missing', async () => (await computer.count()) === 0)
+  await say('sound mic-missing')
+  await mac.locator('[data-notice="microphone-sound"]').waitFor()
+  await say('sound screen-instead')
+  await mac.locator('[data-notice="screen-instead"]').waitFor()
+  await call('/api/meeting/end', { method: 'POST' })
+  await until('gone with the meeting', async () => (await mac.locator('[data-notice="microphone-sound"], [data-notice="screen-instead"]').count()) === 0)
+  await mac.locator('.sidenav nav .navlink').nth(1).click()
+  await mac.locator('.hist-item [data-missing="computer"]').first().waitFor()
+  await mac.locator('.hist-item [data-missing="microphone"]').first().waitFor()
+  // Someone who never gave screen recording is not offered it.
+  await mac.addInitScript(() => { window.__state.screenGranted = false })
+  await mac.reload()
+  await mac.locator('.sidenav').waitFor()
+  await micMeeting()
+  await say('sound computer-denied')
+  await computer.waitFor()
+  await pause(500)
+  assert.equal(await computer.locator('[data-action="old-way"]').count(), 0)
+  await call('/api/meeting/end', { method: 'POST' })
+  // The first-use guide: the system audio step, refused then allowed.
+  await mac.addInitScript(() => { window.__DEBAN_DESKTOP__ = true })
+  await mac.route('**/api/desktop/onboarding*', (route) => route.fulfill({ json: { completed: false } }))
+  await mac.reload()
+  const step = mac.locator('.ob-step', { hasText: '系统声音' })
+  await step.locator('button', { hasText: '设置权限' }).click()
+  await step.locator('button', { hasText: '打开系统设置' }).waitFor()
+  assert.match(await step.innerText(), /没有允许/)
+  await mac.screenshot({ path: join(out, 'guide-computer.png') })
+  await mac.evaluate(() => { window.__answer = true })
+  await step.locator('button', { hasText: '再试一次' }).click()
+  await until('allowed', async () => (await mac.locator('.ob-step.ok', { hasText: '系统声音' }).count()) === 1)
+  assert.equal((await mac.evaluate(() => window.__asked)).includes('screen'), false)   // screen recording is never asked for
+  await mac.close()
   assert.deepEqual(errors, [])
   console.log('connector e2e passed')
 } finally {
