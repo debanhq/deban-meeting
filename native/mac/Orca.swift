@@ -40,6 +40,7 @@ final class Orca: NSObject {
     private var broughtForward = false     // and was not up before it
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
     private var ordinary = false           // started by the plugin, then opened by the person
+    var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
 
     init(arguments: [String]) {
         background = arguments.contains(Self.flag)
@@ -109,13 +110,19 @@ final class Orca: NSObject {
     func indicate(_ on: Bool) {
         guard background, on != recording else { return }
         recording = on
-        if on { NSApp.setActivationPolicy(.regular) } else { settle() }
+        if on { policy(.regular) } else { settle() }
     }
 
     /// Out of the Dock, unless the window is up, a meeting records, or the person
     /// has made this an ordinary app.
     func settle() {
-        if background && !recording && !ordinary && window?.isVisible != true { NSApp.setActivationPolicy(.accessory) }
+        if background && !recording && !ordinary && window?.isVisible != true { policy(.accessory) }
+    }
+
+    /// With the service gone, an app started for the plugin that the person has not made
+    /// theirs, and that has no window, would only keep the next start from doing anything.
+    var nothingToStayFor: Bool {
+        background && !ordinary && window?.isVisible != true && window?.isMiniaturized != true
     }
 
     func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {
@@ -123,7 +130,7 @@ final class Orca: NSObject {
         self.webview = webview
         if background && showing {
             ordinary = true
-            NSApp.setActivationPolicy(.regular)
+            policy(.regular)
             NSApp.unhide(nil)
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openForPlugin), name: Self.asked,
@@ -174,7 +181,7 @@ final class Orca: NSObject {
     func opened() {
         broughtForward = false
         guard background else { return }
-        NSApp.setActivationPolicy(.regular)
+        policy(.regular)
         if recording {
             webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-show-meeting'))", completionHandler: nil)
         } else {

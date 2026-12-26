@@ -204,8 +204,10 @@ class Connector:
 
     def asked_for(self):
         """The plugin started Deban again while it was running. Anything on this
-        computer could say so; only the plugin's one-time file opens the port."""
-        if pair_file_waiting():
+        computer could say so. With a connection the port belongs open, so it is tried
+        again (something else may have held it); without one, only the plugin's
+        one-time file opens it."""
+        if store.connected() or pair_file_waiting():
             self.open()
 
     def open(self) -> bool:

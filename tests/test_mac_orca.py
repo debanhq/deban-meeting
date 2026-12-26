@@ -50,7 +50,24 @@ let atOnce = heard
 RunLoop.main.run(until: Date().addingTimeInterval(Orca.every + 1))
 let later = heard
 RunLoop.main.run(until: Date().addingTimeInterval(Orca.every + 1))
-let out: [String: Any] = ["rows": rows, "activated": activated, "plain": plain, "plugin": plugin,
+
+// The Dock icon, and whether there is anything to stay for once the service is gone.
+var dock: [Any] = []
+func look(_ arguments: [String], _ steps: (Orca) -> Void) {
+    let orca = Orca(arguments: arguments)
+    var said: [String] = []
+    orca.policy = { said.append($0 == .regular ? "in" : "out") }
+    steps(orca)
+    dock.append([said, orca.nothingToStayFor] as [Any])
+}
+look(["Deban"]) { _ in }                                                          // started by the person
+look(["Deban", "--orca"]) { _ in }                                                // quietly, nothing yet
+look(["Deban", "--orca"]) { $0.indicate(true) }                                   // a meeting records
+look(["Deban", "--orca"]) { $0.indicate(true); $0.indicate(true); $0.indicate(false) }
+look(["Deban", "--orca"]) { $0.indicate(true); $0.opened(); $0.indicate(false) }  // icon clicked to see it
+look(["Deban", "--orca"]) { $0.opened(); $0.indicate(true); $0.indicate(false) }  // opened by the person
+look(["Deban"]) { $0.indicate(true); $0.indicate(false) }
+let out: [String: Any] = ["dock": dock, "rows": rows, "activated": activated, "plain": plain, "plugin": plugin,
                           "output": service.standardOutput is Pipe, "wanted": wanted, "heard": [atOnce, later, heard],
                           "relaunch": [Orca(arguments: ["Deban"]).relaunchArguments, Orca(arguments: ["Deban", "--orca"]).relaunchArguments]]
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
@@ -81,6 +98,12 @@ class MacOrcaTests(unittest.TestCase):
         self.assertTrue(out["output"])
         self.assertEqual(out["wanted"], [[], ["show"], ["hide"], [], ["recording", "idle"]])
         self.assertEqual(out["heard"], [1, 2, 2])
+        self.assertEqual(out["dock"], [
+            [[], False], [[], True], [["in"], True], [["in", "out"], True],
+            [["in", "in", "out"], True],          # looking at a meeting does not make it the person's app
+            [["in", "in"], False],                # opening it does, and then it stays in the Dock
+            [[], False],
+        ])
         self.assertNotIn("SIGUSR", (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8"))
         self.assertEqual(out["relaunch"], [[], ["--args", "--orca", "--show"]])
 

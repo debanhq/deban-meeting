@@ -12,6 +12,7 @@ final class QuitAfterSaving {
     private let line = Pipe()
     private let statusKey: String  // reads only what decides the question
     private var quitting = false
+    var underway: Bool { quitting }
     private var answered = false
     /// A service that never finishes must not hold up logging out for ever.
     static let patience: TimeInterval = 300

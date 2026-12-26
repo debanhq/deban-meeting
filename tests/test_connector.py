@@ -900,6 +900,26 @@ print(json.dumps(results))
 """)
         self.assertEqual(out, [False, True, None, None, [], True, False])
 
+    def test_with_a_connection_the_next_start_of_the_plugin_tries_the_port_again(self):
+        out = self.run_app("""
+it.open()
+who = pair()
+it.close()
+squatter = socket.socket()
+squatter.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)          # past the pairing just closed
+squatter.bind(("127.0.0.1", PORT)); squatter.listen()
+it.asked_for()
+results = [it.is_open(), state()["port_busy"], list(pairs.iterdir())]    # no one-time file
+squatter.close()
+it.asked_for()
+results += [it.is_open(), state()["port_busy"], ask(who, "GET", "/v1/status")[0]]
+window.post("/api/connector/disconnect")
+it.asked_for()
+results += [it.is_open(), refused_to_connect()]                          # no connection: as before
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [False, True, [], True, False, 200, False, True])
+
 
 class WhatTheAppIsToldTests(Case):
     def test_an_alert_says_that_and_where_but_none_of_its_words(self):

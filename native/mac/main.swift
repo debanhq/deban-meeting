@@ -172,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.prepare(service: process, environment: &env)
         quitting = QuitAfterSaving(service: process, environment: &env, statusKey: statusKey)
         process.environment = env
-        process.terminationHandler = { [orca] _ in DispatchQueue.main.async { orca.indicate(false) } }
+        process.terminationHandler = { [weak self] _ in QuitAfterSaving.onMain { self?.serviceEnded() } }
         try process.run()
         backend = process
         try quitting?.send([launchCode, instanceValue, statusKey])
@@ -180,7 +180,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func waitForBackend(attempt: Int) {
-        guard backend?.isRunning == true else { fail("The local service stopped unexpectedly."); return }
+        guard backend?.isRunning == true else {
+            if !orca.nothingToStayFor { fail("The local service stopped unexpectedly.") }  // else it just quits
+            return
+        }
         guard attempt < 150 else { fail("The local service did not start in time."); return }
         let url = URL(string: "http://127.0.0.1:\(port)/health")!
         var request = URLRequest(url: url)
@@ -295,6 +298,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         do { try reopen.run() } catch { NSLog("Deban reopen helper failed: %@", error.localizedDescription) }
     }
 
+    private func serviceEnded() {
+        orca.indicate(false)
+        leaveIfServiceGone()
+    }
+
+    /// Nothing is removed on the way out: what was recording is finished at the next start.
+    private func leaveIfServiceGone() {
+        guard let backend, !backend.isRunning, quitting?.underway != true, orca.nothingToStayFor else { return }
+        NSApp.terminate(nil)
+    }
+
     private func fail(_ message: String) {
         let alert = NSAlert()
         alert.messageText = "Deban"
@@ -307,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.windowClosed()
         sender.orderOut(nil)
         orca.settle()
+        leaveIfServiceGone()
         return false
     }
 
