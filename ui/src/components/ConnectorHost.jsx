@@ -141,7 +141,8 @@ export default function ConnectorHost() {
   }
   return (
     <div className="connector-card" role="dialog" aria-labelledby="connector-title" data-consent={dialog.kind} data-armed={armed} onKeyDown={escape}>
-      <div className="connector-from">{CT('conAppName')}</div>
+      {/* At pairing nothing shows yet that it is the plugin that asks. */}
+      <div className="connector-from">{CT(dialog.kind === 'connector-pair' ? 'conPairFrom' : 'conAppName')}</div>
       <div className="m-title" id="connector-title">{w.title}</div>
       {w.body.map((text, i) => (
         <Fragment key={i}>
