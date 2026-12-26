@@ -9,12 +9,17 @@ back a connection that was revoked.
 The key is the same one the other side holds. No public-key signing library comes
 with Deban, and one was not added for this.
 
-Meetings are remembered by their uuid, never by row number, so a database put
-back from a copy cannot hand one connection another meeting.
+Only one app can be connected at a time; a new one is possible after the old one
+is disconnected. Meetings are remembered by their uuid, never by row number, so a
+database put back from a copy cannot hand the app another meeting.
+
+Also remembered: that the person said no in Deban. Until they turn it back on in
+Settings, nothing a connected app does brings up a question again.
 """
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -60,11 +65,17 @@ def _load():
             data = {}
         if not isinstance(data, dict):
             data = {}
-        connections = {key: value for key, value in (data.get("connections") or {}).items()
-                       if isinstance(value, dict) and isinstance(value.get("key"), str)}
-        meetings = {key: value for key, value in (data.get("meetings") or {}).items()
-                    if isinstance(value, dict) and value.get("connection") in connections}
-        _state = {"connections": connections, "meetings": meetings}
+        connection = data.get("connection")
+        if not (isinstance(connection, dict) and isinstance(connection.get("id"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", str(connection.get("key")))):
+            connection = None
+        meetings = data.get("meetings") if connection else None
+        refusals = data.get("refusals")
+        _state = {"connection": connection,
+                  "meetings": {key: value for key, value in meetings.items() if isinstance(value, dict)}
+                  if isinstance(meetings, dict) else {},
+                  "stopped": data.get("stopped") is True,
+                  "refusals": refusals if isinstance(refusals, int) else 0}
     return _state
 
 
@@ -89,65 +100,89 @@ def reload():
 
 def connected() -> bool:
     with _lock:
-        return bool(_load()["connections"])
+        return bool(_load()["connection"])
 
 
-def connections() -> list:
-    """For the window's list. Never the keys."""
+def connection():
+    """For the window. Never the key."""
     with _lock:
-        return [{"id": cid, "created_at": c.get("created_at"), "last_used": c.get("last_used")}
-                for cid, c in sorted(_load()["connections"].items(), key=lambda item: item[1].get("created_at") or 0)]
+        found = _load()["connection"]
+        return {"created_at": found.get("created_at"), "last_used": found.get("last_used")} if found else None
 
 
 def key(connection_id: str):
     with _lock:
-        found = _load()["connections"].get(connection_id)
-        return bytes.fromhex(found["key"]) if found else None
+        found = _load()["connection"]
+        return bytes.fromhex(found["key"]) if found and found["id"] == connection_id else None
 
 
-def add(connection_id: str, secret: bytes):
+def connect(connection_id: str, secret: bytes):
     with _lock:
-        _load()["connections"][connection_id] = {"key": secret.hex(), "created_at": time.time(), "last_used": None}
+        _load().update(connection={"id": connection_id, "key": secret.hex(), "created_at": time.time(),
+                                   "last_used": None}, meetings={}, refusals=0)
         _save()
 
 
-def used(connection_id: str):
-    """When it was last used, for the list. Written at most once a minute."""
+def used():
+    """When it was last used, for Settings. Written at most once a minute."""
     with _lock:
-        found = _load()["connections"].get(connection_id)
+        found = _load()["connection"]
         if found and time.time() - (found.get("last_used") or 0) > 60:
             found["last_used"] = time.time()
             _save()
 
 
-def revoke(connection_id: str) -> bool:
+def disconnect():
     """The key and everything that said which meetings were its own."""
     with _lock:
-        state = _load()
-        if state["connections"].pop(connection_id, None) is None:
-            return False
-        state["meetings"] = {uuid: m for uuid, m in state["meetings"].items() if m["connection"] != connection_id}
+        _load().update(connection=None, meetings={})
         _save()
-        return True
+
+
+def stopped() -> bool:
+    with _lock:
+        return _load()["stopped"]
+
+
+def stop_asking():
+    with _lock:
+        _load()["stopped"] = True
+        _save()
+
+
+def ask_again():
+    with _lock:
+        _load().update(stopped=False, refusals=0)
+        _save()
+
+
+def not_agreed(limit: int):
+    """A request to start ended without a yes. So many in a row stop the questions."""
+    with _lock:
+        state = _load()
+        state["refusals"] += 1
+        if state["refusals"] >= limit:
+            state["stopped"] = True
+        _save()
+
+
+def agreed():
+    with _lock:
+        if _load()["refusals"]:
+            _load()["refusals"] = 0
+            _save()
 
 
 def own(uuid: str, connection_id: str):
     with _lock:
-        state = _load()
-        if connection_id in state["connections"]:
-            state["meetings"][uuid] = {"connection": connection_id, "verdict": None}
+        if key(connection_id) is not None:
+            _load()["meetings"][uuid] = {"verdict": None}
             _save()
 
 
 def owns(connection_id: str, uuid: str) -> bool:
     with _lock:
-        found = _load()["meetings"].get(uuid)
-        return bool(found) and found["connection"] == connection_id
-
-
-def owned(connection_id: str) -> list:
-    with _lock:
-        return [uuid for uuid, m in _load()["meetings"].items() if m["connection"] == connection_id]
+        return key(connection_id) is not None and uuid in _load()["meetings"]
 
 
 def owner_exists(uuid: str) -> bool:

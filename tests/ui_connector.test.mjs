@@ -49,6 +49,12 @@ test('a first meeting asks the other questions first, and dismissing any one can
   }
 })
 
+test('the third button disconnects, and confirms nothing', async () => {
+  const x = io(settled, { 'connector-start': { ok: false, disconnect: true } })
+  await answerStart(x, 'r4')
+  assert.deepEqual(posts(x), ['/connector/disconnect'])
+})
+
 test('without the consent state nothing is confirmed', async () => {
   const x = io(null, { 'connector-start': { ok: true } })
   await answerStart(x, 'r3')
@@ -74,4 +80,13 @@ test('every word the dialogs and the list use exists', () => {
     const source = readFileSync(new URL(`../ui/src/components/${file}`, import.meta.url), 'utf8')
     for (const [, key] of source.matchAll(/CT\('(\w+)'/g)) assert.ok(CONNECTOR_STRINGS.en[key], `${file}: ${key}`)
   }
+})
+
+// What the card must be, read from its source; the clicks are in ui_e2e.
+test('the card has no backdrop, waits before its buttons work, and puts "don\'t allow" first', () => {
+  const source = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
+  assert.ok(!source.includes('-backdrop'))
+  assert.match(source, /const ARM_MS = 1000/)
+  assert.equal(source.match(/<button /g).length, source.match(/disabled=\{!armed\}/g).length)
+  assert.ok(source.indexOf('ref={safe}') < source.indexOf('answer-yes'))
 })

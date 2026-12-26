@@ -1,10 +1,14 @@
 """The desktop app's side of this process: being told to quit, and waiting for an
 earlier run to finish writing.
 
-The app keeps a pipe open to this process (MC_PARENT_PIPE). A line on it means the
-app is quitting; the pipe closing means the app is gone, however it went."""
+The app keeps a pipe open to this process (MC_PARENT_PIPE). The line "orca" means
+the plugin asked for Deban while it was running; any other line means the app is
+quitting; the pipe closing means the app is gone, however it went. The other way,
+the Mac app reads this process's output for the two words it is told with
+(tell_app). Only the app and what it started hold either end."""
 import html
 import json
+import logging
 import os
 import socketserver
 import sys
@@ -44,7 +48,7 @@ def read_line():
         line += byte
 
 
-def _wait_for_line_or_close():
+def _read_some():
     if sys.platform == "win32":
         # A thread blocked reading the pipe can stall the loading of DLLs, so look instead.
         import ctypes
@@ -52,10 +56,33 @@ def _wait_for_line_or_close():
         from ctypes import wintypes
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(0))
         waiting = wintypes.DWORD()
-        while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None) and not waiting.value:
+        while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None):
+            if waiting.value:
+                return os.read(0, min(waiting.value, 64))
             time.sleep(0.2)
-    else:
-        os.read(0, 16)  # not sys.stdin: a thread inside its lock can abort the exit
+        return b""
+    return os.read(0, 64)  # not sys.stdin: a thread inside its lock can abort the exit
+
+
+def _lines():
+    """What the app sends, a line at a time, until it is gone."""
+    pending = b""
+    while True:
+        chunk = _read_some()
+        if not chunk:
+            return
+        *whole, pending = (pending + chunk).split(b"\n")
+        yield from whole
+        if len(pending) > 64:
+            return  # no word of the app's is that long
+
+
+def tell_app(word):
+    """One word to the Mac app, on a line of its own."""
+    try:
+        os.write(1, b"\n@deban " + word.encode("ascii") + b"\n")
+    except OSError:
+        pass  # the app is gone, and the other pipe says so too
 
 
 def _language():
@@ -67,10 +94,16 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
-def when_told_to_quit(then):
+def when_told_to_quit(then, asked_for_the_plugin=lambda: None):
     def watch():
         try:
-            _wait_for_line_or_close()
+            for line in _lines():
+                if line.strip() != b"orca":
+                    break
+                try:
+                    asked_for_the_plugin()
+                except Exception:  # never a reason to quit
+                    logging.getLogger("server.shell").exception("the plugin's request could not be taken")
         finally:
             then()
     threading.Thread(target=watch, daemon=True, name="shell-pipe").start()

@@ -1,8 +1,7 @@
 """The real local service with the desktop capture stood in, for connector_e2e.mjs.
-SIGUSR1 is what starting Deban for the plugin does: the port for apps opens."""
+A line "orca" on its input is the app saying the plugin asked for Deban."""
 import os
 import pathlib
-import signal
 import sys
 import threading
 
@@ -51,8 +50,16 @@ threading.Thread(target=recognise, daemon=True).start()
 config.ensure_dirs()
 door.PAIR_DIR = os.environ["E2E_PAIR_DIR"]
 connector.port = int(os.environ["E2E_CONNECTOR_PORT"])
-door.COOLDOWN_SECONDS = 2  # the pause after a refusal, shortened
-signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=connector.open, daemon=True).start())
+door.QUIET_SECONDS = 1  # the pause after a "no", shortened
+
+
+def app_says():
+    for line in sys.stdin:
+        if line.strip() == "orca":
+            connector.asked_for()
+
+
+threading.Thread(target=app_says, daemon=True).start()
 
 for name in ("E2E_CODE_SCRIPT", "E2E_CODE_BROWSER"):
     access.add_code(os.environ[name])

@@ -27,10 +27,30 @@ for arguments in [["Deban"], ["Deban", "--orca"], ["Deban", "--orca", "--show"],
 var activated = 0
 Orca.handOver(arguments: ["Deban"]) { activated += 1 }
 var plain: [String: String] = ["MC_ORCA": "1", "KEPT": "x"]
-Orca(arguments: ["Deban"]).prepare(environment: &plain)
+let service = Process()
+Orca(arguments: ["Deban"]).prepare(service: service, environment: &plain)
 var plugin: [String: String] = [:]
-Orca(arguments: ["Deban", "--orca"]).prepare(environment: &plugin)
+Orca(arguments: ["Deban", "--orca"]).prepare(service: Process(), environment: &plugin)
+
+// The service's output: the two words, among whatever else it writes.
+let reader = Orca(arguments: ["Deban"])
+var wanted: [[Bool]] = []
+for chunk in ["log line\\n\\n@deban sh", "ow\\npartial", "\\n@deban hide\\n", "x @deban show\\n@deban shown\\n"] {
+    wanted.append(reader.words(in: Data(chunk.utf8)))
+}
+
+// Said by anything, as often as it likes: the service hears it once, then once more.
+let other = Orca(arguments: ["Deban"])
+var heard = 0
+other.openForPlugin()                  // before the service runs: kept
+other.tell = { word in if word == "orca" { heard += 1 } }
+for _ in 0..<200 { other.openForPlugin() }
+let atOnce = heard
+RunLoop.main.run(until: Date().addingTimeInterval(Orca.every + 1))
+let later = heard
+RunLoop.main.run(until: Date().addingTimeInterval(Orca.every + 1))
 let out: [String: Any] = ["rows": rows, "activated": activated, "plain": plain, "plugin": plugin,
+                          "output": service.standardOutput is Pipe, "wanted": wanted, "heard": [atOnce, later, heard],
                           "relaunch": [Orca(arguments: ["Deban"]).relaunchArguments, Orca(arguments: ["Deban", "--orca"]).relaunchArguments]]
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
 """
@@ -55,8 +75,12 @@ class MacOrcaTests(unittest.TestCase):
         self.assertEqual(out["rows"][4:8], [[True, False], [True, True], [True, True], [True, True]])
         self.assertEqual(out["rows"][8:12], [[True, True]] * 4)          # restarted while setting up
         self.assertEqual(out["activated"], 1)
-        self.assertEqual(out["plain"], {"MC_CONNECTOR_SIGNAL": "1", "KEPT": "x"})
-        self.assertEqual(out["plugin"], {"MC_CONNECTOR_SIGNAL": "1", "MC_ORCA": "1"})
+        self.assertEqual(out["plain"], {"MC_SHELL_WINDOW": "1", "KEPT": "x"})
+        self.assertEqual(out["plugin"], {"MC_SHELL_WINDOW": "1", "MC_ORCA": "1"})
+        self.assertTrue(out["output"])
+        self.assertEqual(out["wanted"], [[], [True], [False], []])
+        self.assertEqual(out["heard"], [1, 2, 2])
+        self.assertNotIn("SIGUSR", (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8"))
         self.assertEqual(out["relaunch"], [[], ["--args", "--orca", "--show"]])
 
 

@@ -14,6 +14,7 @@ export async function answerStart(io, id) {
   if (state.ai && await aiNotice(io, state.ai) === null) return no()
   if (state.voiceprint === 'undecided' && await voiceprintChoice(io) === null) return no()
   const answer = await io.ask('connector-start')
+  if (answer?.disconnect) return io.post('/connector/disconnect', {})
   if (answer?.ok !== true) return no()
   return io.post(`/connector/start/${id}/confirm`, {})
 }

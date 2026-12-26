@@ -41,13 +41,10 @@ def add_routes(app):
         connector.window_closed()
         return {"ok": True}
 
-    @app.post("/api/connector/manual-code")
-    def manual_code():
-        code = connector.new_manual_code()
-        if code is None:
-            raise HTTPException(409, "Not open")
-        return code
+    @app.post("/api/connector/disconnect")
+    def disconnect():
+        return _done(connector.disconnect())
 
-    @app.delete("/api/connector/connections/{connection_id}")
-    def revoke(connection_id: str):
-        return _done(connector.revoke(connection_id))
+    @app.post("/api/connector/ask-again")
+    def ask_again():
+        return _done(connector.ask_again())

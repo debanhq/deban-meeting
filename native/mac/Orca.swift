@@ -7,20 +7,31 @@ import WebKit
 /// until there is something to answer in it. Without the flag nothing here changes
 /// how Deban starts, shows or closes.
 ///
-/// The service asks for the window with SIGUSR1 and hands it back with SIGUSR2.
-/// The app tells a running service that the plugin wants it with SIGUSR1.
+/// The app and its service speak over pipes only the two of them hold: the service
+/// asks for the window and hands it back with a line on its output, and the app
+/// tells a running service that the plugin wants it with a line on its input.
+/// No signals: anything on this computer could send those.
 final class Orca: NSObject {
     static let flag = "--orca"
     static let showFlag = "--show"  // after a restart in the middle of setting up
     static let asked = Notification.Name("app.deban.desktop.open-for-orca")
+    /// Anything on this computer can post that notification: passed on this often at most.
+    static let every: TimeInterval = 5
+    static let show = "@deban show", hide = "@deban hide"  // as app/shell.py writes them
 
     let background: Bool
     private let forceShow: Bool
     private weak var window: NSWindow?
     private weak var webview: WKWebView?
-    private var sources: [DispatchSourceSignal] = []
-    private var service: pid_t = 0
+    private let output = Pipe()           // the service's
+    private var unread = Data()
+    /// Sends a word to the service; set once it is running.
+    var tell: ((String) -> Void)? {
+        didSet { if wantedBeforeReady { wantedBeforeReady = false; openForPlugin() } }
+    }
     private var wantedBeforeReady = false
+    private var told = Date.distantPast
+    private var toldAgain = false          // one is waiting its turn
     private(set) var asking = false        // the window is up with a question
     private var broughtForward = false     // and was not up before it
 
@@ -41,13 +52,41 @@ final class Orca: NSObject {
         background ? ["--args", Self.flag, Self.showFlag] : []
     }
 
-    /// What the service is told, set before it starts. An early signal is ignored
-    /// by it, and by this app, rather than ending either.
-    func prepare(environment: inout [String: String]) {
-        signal(SIGUSR1, SIG_IGN)
-        signal(SIGUSR2, SIG_IGN)
-        environment["MC_CONNECTOR_SIGNAL"] = "1"
+    /// What the service is told, set before it starts, and its output to read.
+    func prepare(service: Process, environment: inout [String: String]) {
+        environment["MC_SHELL_WINDOW"] = "1"
         environment["MC_ORCA"] = background ? "1" : nil
+        service.standardOutput = output
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            guard let self else { return }
+            for wanted in self.words(in: data) {
+                DispatchQueue.main.async { self.ask(wanted) }
+            }
+        }
+    }
+
+    /// The window's two words in what the service wrote. Everything else goes on to
+    /// where it went before.
+    func words(in data: Data) -> [Bool] {
+        unread.append(data)
+        var wanted: [Bool] = []
+        while let end = unread.firstIndex(of: 10) {
+            let line = Data(unread[unread.startIndex..<end])
+            unread = Data(unread[unread.index(after: end)...])
+            switch String(data: line, encoding: .utf8) {
+            case Self.show: wanted.append(true)
+            case Self.hide: wanted.append(false)
+            case "": break
+            default: try? FileHandle.standardError.write(contentsOf: line + Data([10]))
+            }
+        }
+        if unread.count > 65536 {
+            try? FileHandle.standardError.write(contentsOf: unread)
+            unread = Data()
+        }
+        return wanted
     }
 
     func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {
@@ -57,26 +96,24 @@ final class Orca: NSObject {
             NSApp.setActivationPolicy(.regular)
             NSApp.unhide(nil)
         }
-        for (number, wanted) in [(SIGUSR1, true), (SIGUSR2, false)] {
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { [weak self] in self?.ask(wanted) }
-            source.resume()
-            sources.append(source)
-        }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openForPlugin), name: Self.asked,
                                                             object: nil, suspensionBehavior: .deliverImmediately)
     }
 
-    /// The service answers: it can be told now.
-    func serviceReady(pid: pid_t) {
-        service = pid
-        if wantedBeforeReady { openForPlugin() }
-    }
-
-    @objc private func openForPlugin() {
-        guard service > 1 else { wantedBeforeReady = true; return }
-        kill(service, SIGUSR1)
+    /// Another copy was started for the plugin.
+    @objc func openForPlugin() {
+        guard let tell else { wantedBeforeReady = true; return }
+        let wait = Self.every - Date().timeIntervalSince(told)
+        if wait <= 0 {
+            told = Date()
+            tell("orca")
+        } else if !toldAgain {  // however many arrive, one more, later
+            toldAgain = true
+            Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+                self?.toldAgain = false
+                self?.openForPlugin()
+            }
+        }
     }
 
     private func ask(_ wanted: Bool) {

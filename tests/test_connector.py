@@ -126,7 +126,7 @@ def key_from(secret, body, nonce):
 
 def pair():
     it.open()
-    it.cooldown_until = 0
+    it.quiet_until = 0
     secret = secrets.token_bytes(32)
     status, body, nonce = hello(secret, file=pair_file(secret))
     assert status == 200, body
@@ -148,6 +148,24 @@ def number(uuid):
 
 def say(uuid, text, speaker=0):
     return db.insert("utterances", {"meeting_id": number(uuid), "speaker_id": speaker, "start_time": 1.0, "ts": time.time(), "text": text})
+
+def state():
+    return window.get("/api/connector/state").json()
+
+def begin_pairing():
+    # Up to the question in the window.
+    secret = secrets.token_bytes(32)
+    status, body, nonce = hello(secret, file=pair_file(secret))
+    assert status == 200, body
+    assert confirm(secret, body, nonce)[1]["status"] == "waiting"
+    return secret, body["pair_id"]
+
+def ask_start(who):
+    status, body = ask(who, "POST", "/v1/meeting/start", {})
+    return body.get("request") or (status, body["error"])
+
+def request_status(who, request):
+    return ask(who, "GET", "/v1/request/" + request)[1]["status"]
 
 def settled(who, uuid):
     for _ in range(200):
@@ -176,56 +194,63 @@ class WhenItIsOpenTests(Case):
     def test_shut_for_someone_who_never_connected_and_writes_nothing(self):
         out = self.run_app("""
 opened = it.start_if_wanted(background=False)
-print(json.dumps([opened, it.is_open(), refused_to_connect(), (config.DATA_DIR / "connector").exists(),
-                  window.get("/api/connector/state").json()]))
+it.asked_for()                                     # anyone can say "the plugin asked"
+print(json.dumps([opened, it.is_open(), refused_to_connect(), (config.DATA_DIR / "connector").exists(), state()]))
 """)
         self.assertEqual(out[:4], [False, False, True, False])
-        self.assertEqual(out[4], {"open": False, "connections": [], "pair": None, "start": None,
-                                  "manual": None, "notice": ""})
+        self.assertEqual(out[4], {"open": False, "connection": None, "pair": None, "start": None,
+                                  "stopped": False, "notice": ""})
 
-    def test_open_in_the_background_start_and_while_connected_then_shut_at_the_last_revoke(self):
+    def test_a_running_deban_opens_only_for_a_fresh_private_one_time_file(self):
+        out = self.run_app("""
+def tried():
+    it.asked_for()
+    was = it.is_open()
+    it.close()
+    for entry in pairs.iterdir():
+        entry.rmdir() if entry.is_dir() else entry.unlink()
+    return was
+results = {"nothing": tried()}
+(pairs / "readme").write_text("x"); results["other_name"] = tried()
+(pairs / secrets.token_hex(16)).mkdir(); results["folder"] = tried()
+pair_file(b"x" * 32, mode=0o644); results["readable_by_others"] = tried()
+name = pair_file(b"x" * 32); os.utime(pairs / name, (time.time() - 600,) * 2); results["stale"] = tried()
+os.symlink("/etc/hosts", pairs / secrets.token_hex(16)); results["link"] = tried()
+pair_file(b"x" * 32); results["fresh"] = tried()
+print(json.dumps(results))
+""")
+        self.assertEqual(out, {"nothing": False, "other_name": False, "folder": False, "readable_by_others": False,
+                               "stale": False, "link": False, "fresh": True})
+
+    def test_open_while_connected_then_shut_when_disconnected(self):
         out = self.run_app("""
 a = it.start_if_wanted(background=True)
-first, second = pair(), pair()
+who = pair()
 it.close(); store.reload()
 b = it.start_if_wanted(background=False)          # an earlier connection: open without the plugin asking
-assert window.delete("/api/connector/connections/" + first[0]).status_code == 200
-still = it.is_open()
-after_one = ask(first, "GET", "/v1/status")[0], ask(second, "GET", "/v1/status")[0]
-assert window.delete("/api/connector/connections/" + second[0]).status_code == 200
+assert window.post("/api/connector/disconnect").status_code == 200
 shut = [it.is_open(), refused_to_connect()]
 it.close(); store.reload()
-print(json.dumps([a, b, still, after_one, shut, it.start_if_wanted(background=False)]))
+print(json.dumps([a, b, shut, it.start_if_wanted(background=False), state()["connection"], state()["stopped"]]))
 """)
-        self.assertEqual(out, [True, True, True, [401, 200], [False, True], False])
-
-    def test_an_app_can_disconnect_itself(self):
-        out = self.run_app("""
-who = pair()
-status = ask(who, "DELETE", "/v1/connection")[0]
-for _ in range(100):
-    if not it.is_open():
-        break
-    time.sleep(0.05)
-print(json.dumps([status, store.connections(), it.is_open()]))
-""")
-        self.assertEqual(out, [200, [], False])
+        self.assertEqual(out, [True, True, [False, True], False, None, True])
 
 
 class RefusedRequestTests(Case):
     def test_unsigned_wrongly_signed_replayed_stale_and_revoked(self):
         out = self.run_app("""
-who, other = pair(), pair()
+who = pair()
 cid, key = who
-addresses = [("GET", "/v1/status"), ("GET", "/v1/meetings"), ("GET", "/v1/meeting/" + "0" * 32),
-             ("GET", "/v1/request/" + "0" * 32), ("POST", "/v1/meeting/start"),
-             ("POST", "/v1/meeting/" + "0" * 32 + "/end"), ("DELETE", "/v1/connection")]
+other = (secrets.token_hex(16), secrets.token_bytes(32))
+nowhere = "/v1/meeting/" + "0" * 32
+addresses = [("GET", "/v1/status"), ("GET", nowhere), ("GET", "/v1/request/" + "0" * 32),
+             ("POST", "/v1/meeting/start"), ("POST", nowhere + "/end")]
 unsigned = sorted({raw(m, p, {} if m == "POST" else None)[0] for m, p in addresses})
 results = {}
 results["other_key"] = raw("GET", "/v1/status", headers=sign(cid, other[1], "GET", "/v1/status"))[0]
 results["other_id"] = raw("GET", "/v1/status", headers=sign(other[0], key, "GET", "/v1/status"))[0]
-results["other_path"] = raw("GET", "/v1/meetings", headers=sign(cid, key, "GET", "/v1/status"))[0]
-results["other_method"] = raw("DELETE", "/v1/connection", headers=sign(cid, key, "GET", "/v1/connection"))[0]
+results["other_path"] = raw("GET", nowhere, headers=sign(cid, key, "GET", "/v1/status"))[0]
+results["other_method"] = raw("POST", "/v1/status", {}, sign(cid, key, "GET", "/v1/status", b"{}"))[0]
 results["other_body"] = raw("POST", "/v1/meeting/start", b'{"a":1}', sign(cid, key, "POST", "/v1/meeting/start", b"{}"))[0]
 results["other_query"] = raw("GET", "/v1/status?x=1", headers=sign(cid, key, "GET", "/v1/status"))[0]
 once = sign(cid, key, "GET", "/v1/status")
@@ -235,17 +260,15 @@ results["old"] = raw("GET", "/v1/status", headers=sign(cid, key, "GET", "/v1/sta
 results["future"] = raw("GET", "/v1/status", headers=sign(cid, key, "GET", "/v1/status", when=int(time.time()) + 90))[1]["error"]
 before_open = int(it.opened_at) - 2
 results["before_open"] = raw("GET", "/v1/status", headers=sign(cid, key, "GET", "/v1/status", when=before_open))[1]["error"]
-it.revoke(cid)
+store.disconnect()      # the key is gone even while the port is still there
 results["revoked"] = raw("GET", "/v1/status", headers=sign(cid, key, "GET", "/v1/status"))[0]
-results["window"] = it.is_open()
 print(json.dumps([unsigned, results, pipeline.state, Capture.started]))
 """)
         unsigned, results, state, captured = out
         self.assertEqual(unsigned, [401])
         self.assertEqual(results, {"other_key": 401, "other_id": 401, "other_path": 401, "other_method": 401,
                                    "other_body": 401, "other_query": 401, "first": 200, "replayed": "replayed",
-                                   "old": "stale", "future": "stale", "before_open": "stale", "revoked": 401,
-                                   "window": True})
+                                   "old": "stale", "future": "stale", "before_open": "stale", "revoked": 401})
         self.assertEqual((state, captured), ("idle", []))
 
     def test_web_pages_other_hosts_preflights_and_oversized_requests(self):
@@ -257,7 +280,7 @@ def signed(**extra):
 web = [raw("GET", "/v1/status", headers=signed(**h))[0] for h in (
     {"Origin": "https://example.com"}, {"Origin": "null"}, {"Origin": f"http://127.0.0.1:{PORT}"},
     {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-origin"}, {"sec-fetch-site": "none"})]
-web.append(raw("POST", "/v1/pair", {"nonce": "0" * 32, "manual": True}, {"Origin": "https://example.com"})[0])
+web.append(raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32}, {"Origin": "https://example.com"})[0])
 hosts = [raw("GET", "/v1/status", headers=signed(), host=h)[0] for h in
          (f"localhost:{PORT}", "127.0.0.1", f"evil.example:{PORT}", f"127.0.0.1.evil.example:{PORT}", "127.0.0.1:1")]
 hosts.append(raw("GET", "/v1/status", headers={**signed(), "host": "evil.example"})[0])  # two of them
@@ -275,15 +298,19 @@ big = [raw("POST", "/v1/pair", b"x" * (17 * 1024))[0],
 elsewhere = [raw(m, p, headers=signed())[0] for m, p in
              (("GET", "/api/status"), ("GET", "/api/history"), ("GET", "/"), ("POST", "/api/meeting/start"),
               ("GET", "http://127.0.0.1/v1/status"))]
-print(json.dumps([web, hosts, preflight[0], plain_preflight[0], cors, big, elsewhere, raw("GET", "/v1/status", headers=signed())[0]]))
+gone = [ask(who, "GET", "/v1/meetings")[0], ask(who, "POST", "/v1/request/" + "0" * 32 + "/cancel", {})[0],
+        raw("DELETE", "/v1/connection", headers=sign(cid, key, "DELETE", "/v1/connection"))[0]]
+print(json.dumps([web, hosts, preflight[0], plain_preflight[0], cors, big, elsewhere, raw("GET", "/v1/status", headers=signed())[0],
+                  gone, state()["connection"] is not None]))
 """)
-        web, hosts, preflight, plain, cors, big, elsewhere, fine = out
+        web, hosts, preflight, plain, cors, big, elsewhere, fine, gone, connected = out
         self.assertEqual(web, [403] * 7)
         self.assertEqual(hosts, [421] * 6)
         self.assertEqual((preflight, plain, cors), (405, 405, []))
         self.assertEqual(big, [413, 413, 431, 400, 413, 400, 405])
         self.assertNotIn(200, elsewhere)
         self.assertEqual(fine, 200)
+        self.assertEqual((gone, connected), ([404, 404, 405], True))  # addresses the plugin has no use for
 
     def test_slow_strangers_cannot_keep_the_connected_app_out(self):
         out = self.run_app("""
@@ -356,18 +383,20 @@ door.PAIR_DIR = pairs.parent / "no-such-folder"; tried(name, key="no_folder"); d
 linked_dir = pathlib.Path(tempfile.mkdtemp()) / "d"; os.symlink(pairs, linked_dir)
 door.PAIR_DIR = linked_dir; tried(name, key="linked_folder"); door.PAIR_DIR = pairs
 tried(name, key="good")
-results["used_up"] = hello(secret, file=name)[0]
 results["gone"] = not (pairs / name).exists()
+results["used_up"] = hello(secret, file=name)[0]
 results["both"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32, "manual": True})[0]
-results["claims"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "manual": True, "approved": True})[0]
-results["no_code"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "manual": True})[0]
-print(json.dumps([results, store.connections(), it.window_state()["pair"]]))
+results["claims"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "file": "0" * 32, "approved": True})[0]
+results["no_file"] = raw("POST", "/v1/pair", {"nonce": "0" * 32, "manual": True})[0]
+print(json.dumps([results, state()["connection"], state()["pair"], stranger.post("/api/connector/manual-code").status_code]))
 """)
-        results, connections, asked = out
-        good = {"good": 200, "used_up": 403, "gone": True, "target_kept": True, "both": 400, "claims": 400, "no_code": 403}
+        results, connection, asked, manual = out
+        expected = {"good": 200, "used_up": 409, "gone": True, "target_kept": True, "both": 400, "claims": 400, "no_file": 400,
+                    "climbing": 400, "absolute": 400, "bad_name": 400}  # not a name at all
         for name, value in results.items():
-            self.assertEqual(value, good.get(name, 403), name)
-        self.assertEqual((connections, asked), ([], None))
+            self.assertEqual(value, expected.get(name, 403), name)
+        self.assertEqual((connection, asked), (None, None))
+        self.assertIn(manual, (401, 404, 405))  # the way in by a copied code is gone
 
     def test_nothing_is_connected_without_the_click_or_the_proof(self):
         out = self.run_app("""
@@ -376,72 +405,114 @@ secret = secrets.token_bytes(32)
 _, body, nonce = hello(secret, file=pair_file(secret))
 wrong = confirm(secrets.token_bytes(32), body, nonce)[0]
 status, answer = confirm(secret, body, nonce)
-state = window.get("/api/connector/state").json()
 code = int(hm(secret, "deban-pair-code", body["pair_id"], nonce, body["server_nonce"])[:8], 16) % 10000
+shown = state()["pair"]["code"] == "%04d" % code
 before = raw("GET", "/v1/status", headers=sign(body["pair_id"], key_from(secret, body, nonce), "GET", "/v1/status"))[0]
 outsider = [stranger.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code,
             raw("POST", f"/api/connector/pair/{body['pair_id']}/approve", {})[0],
             raw("POST", f"/v1/pair/{body['pair_id']}/approve", {})[0]]
-denied = window.post(f"/api/connector/pair/{body['pair_id']}/deny").status_code
-told = pair_status(secret, body["pair_id"])[1]["status"]
-late = window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code
-cooling = hello(secret, file=pair_file(secret))[0]
-print(json.dumps([wrong, status, answer["status"], state["pair"]["code"] == "%04d" % code, before, outsider, denied, told, late, cooling, store.connections()]))
+print(json.dumps([wrong, status, answer["status"], shown, before, outsider, state()["connection"]]))
 """)
-        self.assertEqual(out, [403, 200, "waiting", True, 401, [401, 404, 401], 200, "denied", 409, 429, []])
+        self.assertEqual(out, [403, 200, "waiting", True, 401, [401, 404, 401], None])
 
-    def test_two_at_once_connect_neither(self):
+    def test_after_dont_allow_nothing_is_asked_until_turned_back_on(self):
         out = self.run_app("""
 it.open()
-one, two = secrets.token_bytes(32), secrets.token_bytes(32)
+secret, pair_id = begin_pairing()
+denied = window.post(f"/api/connector/pair/{pair_id}/deny").status_code
+told = pair_status(secret, pair_id)[1]["status"]
+late = window.post(f"/api/connector/pair/{pair_id}/approve").status_code
+def again():
+    s = secrets.token_bytes(32)
+    name = pair_file(s)
+    status, body, _ = hello(s, file=name)
+    return [status, body.get("error"), (pairs / name).exists()]
+it.quiet_until = 0
+now = again()
+it.close(); store.reload()                          # Deban is restarted
+ordinary = it.start_if_wanted(background=False)
+it.start_if_wanted(background=True)
+restarted = again()
+stopped = state()["stopped"]
+outsider = stranger.post("/api/connector/ask-again").status_code
+window.post("/api/connector/ask-again")
+print(json.dumps([denied, told, late, now, ordinary, restarted, stopped, outsider, again()[0], state()["stopped"]]))
+""")
+        no = [403, "turned_off", True]              # the file is not even read
+        self.assertEqual(out, [200, "denied", 409, no, False, no, True, 401, 200, False])
+
+    def test_one_attempt_at_a_time_and_one_app_at_a_time(self):
+        out = self.run_app("""
+it.open()
+door.HELLO_SECONDS = 0.5
+def other():
+    s = secrets.token_bytes(32)
+    name = pair_file(s)
+    status, body, _ = hello(s, file=name)
+    return [status, body.get("error"), (pairs / name).exists()]
+one = secrets.token_bytes(32)
 _, first, n1 = hello(one, file=pair_file(one))
-_, second, n2 = hello(two, file=pair_file(two))
-a = confirm(one, first, n1)[1]["status"]
-b = confirm(two, second, n2)[1]["status"]
-state = window.get("/api/connector/state").json()
-approved = [window.post(f"/api/connector/pair/{p['pair_id']}/approve").status_code for p in (first, second)]
-told = [pair_status(one, first["pair_id"])[1]["status"], pair_status(two, second["pair_id"])[1]["status"]]
-print(json.dumps([a, b, state["pair"], state["notice"], approved, told, store.connections()]))
+results = [other()]
+time.sleep(0.8)                                     # it never proved itself: the place is free again
+results.append(confirm(one, first, n1)[0])
+door.HELLO_SECONDS = 10
+secret, pair_id = begin_pairing()
+results.append(other())
+window.post(f"/api/connector/pair/{pair_id}/approve")
+results.append(other())
+kept = store.key(pair_id) is not None
+print(json.dumps([results, kept]))
 """)
-        self.assertEqual(out, ["waiting", "denied", None, "competing", [409, 409], ["denied", "denied"], []])
+        busy, kept_file = [429, "not_now", True], True
+        self.assertEqual(out, [[busy, 403, busy, [409, "already_connected", kept_file]], True])
 
-    def test_a_question_left_unanswered_runs_out_and_closing_the_window_is_no(self):
+    def test_a_one_time_file_named_twice_connects_nobody_and_says_so(self):
         out = self.run_app("""
 it.open()
-door.PAIR_SECONDS = 0.5
-secret = secrets.token_bytes(32)
-_, body, nonce = hello(secret, file=pair_file(secret))
-confirm(secret, body, nonce)
-time.sleep(0.8)
-late = window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code
-door.PAIR_SECONDS = 120
-told = pair_status(secret, body["pair_id"])[1]["status"]
-it.cooldown_until = 0
-_, body, nonce = hello(secret, file=pair_file(secret))
-confirm(secret, body, nonce)
+told = []
+it._attention = told.append
+def named_twice(confirmed):
+    it.quiet_until = 0
+    secret = secrets.token_bytes(32)
+    name = pair_file(secret)
+    # Something else reads the file and is first: with its own proof, or without one.
+    _, theirs, nonce = hello(secret, file=name)
+    if confirmed:
+        confirm(secret, theirs, nonce)
+    del told[:]
+    status, body, _ = hello(secret, file=name)      # the plugin, a moment later
+    s = state()
+    approve = window.post(f"/api/connector/pair/{theirs['pair_id']}/approve").status_code
+    code, answer = pair_status(secret, theirs["pair_id"])
+    return [status, body["error"], s["pair"], s["notice"], approve, answer["status"], told, s["stopped"],
+            confirm(secret, theirs, nonce)[0]]
+print(json.dumps([named_twice(True), named_twice(False), state()["connection"]]))
+""")
+        said = [409, "taken", None, "taken", 409, "taken", [True], False, 403]
+        self.assertEqual(out, [said, said, None])
+
+    def test_unanswered_twice_or_a_closed_window_stops_the_questions(self):
+        out = self.run_app("""
+it.open()
+def unanswered():
+    it.quiet_until = 0
+    door.PAIR_SECONDS = 0.5
+    secret, pair_id = begin_pairing()
+    time.sleep(0.8)
+    late = window.post(f"/api/connector/pair/{pair_id}/approve").status_code
+    door.PAIR_SECONDS = 120
+    return [late, pair_status(secret, pair_id)[1]["status"], state()["stopped"]]
+first = unanswered()
+s = secrets.token_bytes(32)
+quiet = hello(s, file=pair_file(s))[0]
+second = unanswered()
+window.post("/api/connector/ask-again")
+secret, pair_id = begin_pairing()
 window.post("/api/connector/window-closed")
-closed = [pair_status(secret, body["pair_id"])[1]["status"], window.post(f"/api/connector/pair/{body['pair_id']}/approve").status_code]
-print(json.dumps([late, told, closed, store.connections()]))
+closed = [pair_status(secret, pair_id)[1]["status"], window.post(f"/api/connector/pair/{pair_id}/approve").status_code, state()["stopped"]]
+print(json.dumps([first, quiet, second, closed, state()["connection"]]))
 """)
-        self.assertEqual(out, [409, "expired", ["denied", 409], []])
-
-    def test_a_code_from_the_window_works_once(self):
-        out = self.run_app("""
-import base64
-it.open()
-assert stranger.post("/api/connector/manual-code").status_code == 401
-code = window.post("/api/connector/manual-code").json()["code"]
-secret = base64.urlsafe_b64decode(code + "=" * (-len(code) % 4))
-wrong = secrets.token_bytes(32)
-_, body, nonce = hello(secret, manual=True)
-guess = confirm(wrong, body, nonce)[0]
-status, answer = confirm(secret, body, nonce)
-who = (body["pair_id"], key_from(secret, body, nonce))
-works = ask(who, "GET", "/v1/status")[0]
-again = hello(secret, manual=True)[0]
-print(json.dumps([len(secret), guess, answer["status"], works, again, window.get("/api/connector/state").json()["manual"]]))
-""")
-        self.assertEqual(out, [32, 403, "approved", 200, 403, None])
+        self.assertEqual(out, [[409, "expired", False], 429, [409, "expired", True], ["denied", 409, True], None])
 
 
 class ConsentTests(Case):
@@ -461,62 +532,129 @@ outsiders = [stranger.post(f"/api/connector/start/{asked['request']}/confirm").s
              ask(who, "POST", f"/v1/request/{asked['request']}/confirm", {})[0]]
 cancelled = window.post(f"/api/connector/start/{asked['request']}/cancel").status_code
 late = window.post(f"/api/connector/start/{asked['request']}/confirm").status_code
-told = ask(who, "GET", "/v1/request/" + asked["request"])[1]["status"]
-# Closing the window, running out of time and withdrawing are all no.
-_, asked = ask(who, "POST", "/v1/meeting/start", {})
-window.post("/api/connector/window-closed")
-closed = [ask(who, "GET", "/v1/request/" + asked["request"])[1]["status"], window.post(f"/api/connector/start/{asked['request']}/confirm").status_code]
-door.CONFIRM_SECONDS = 0.3
-_, asked = ask(who, "POST", "/v1/meeting/start", {})
-time.sleep(0.6)
-expired = [window.post(f"/api/connector/start/{asked['request']}/confirm").status_code, ask(who, "GET", "/v1/request/" + asked["request"])[1]["status"]]
-door.CONFIRM_SECONDS = 120
-_, asked = ask(who, "POST", "/v1/meeting/start", {})
-withdrawn = [ask(who, "POST", f"/v1/request/{asked['request']}/cancel", {})[1]["status"], window.post(f"/api/connector/start/{asked['request']}/confirm").status_code]
-_, asked = ask(who, "POST", "/v1/meeting/start", {})
-it.revoke(who[0])
-revoked = window.post(f"/api/connector/start/{asked['request']}/confirm").status_code
-print(json.dumps([claims, pending_after_claims, status, waiting, second, outsiders, cancelled, late, told, closed, expired, withdrawn, revoked,
+told = request_status(who, asked["request"])
+print(json.dumps([claims, pending_after_claims, status, waiting, second, outsiders, cancelled, late, told,
                   pipeline.state, Capture.started, db.query_one("SELECT COUNT(*) c FROM meetings")["c"]]))
 """)
-        self.assertEqual(out, [[400] * 5, None, 200, ["idle", 0, 0], "busy", [401, 404, 404], 200, 409, "denied",
-                               ["denied", 409], [409, "expired"], ["denied", 409], 409, "idle", [], 0])
+        self.assertEqual(out, [[400] * 5, None, 200, ["idle", 0, 0], "not_now", [401, 404, 404], 200, 409, "denied",
+                               "idle", [], 0])
 
-    def test_one_yes_starts_one_meeting(self):
+    def test_two_requests_without_a_yes_and_nothing_more_is_asked(self):
         out = self.run_app("""
 who = pair()
-uuid = start(who)
-request = next(iter(it.requests))
-again = window.post(f"/api/connector/start/{request}/confirm").status_code
-busy = ask(who, "POST", "/v1/meeting/start", {})[1]["error"]
-print(json.dumps([pipeline.state, len(Capture.started), again, busy, ask(who, "GET", "/v1/status")[1]["meeting"] == uuid]))
+def refuse(how):
+    it.quiet_until = 0
+    request = ask_start(who)
+    if how == "no":
+        window.post(f"/api/connector/start/{request}/cancel")
+    elif how == "closed":
+        window.post("/api/connector/window-closed")
+    else:
+        time.sleep(0.6)
+    late = window.post(f"/api/connector/start/{request}/confirm").status_code
+    return [request_status(who, request), late, state()["stopped"]]
+results = [refuse("no"), ask_start(who), refuse("closed"), ask_start(who), state()["start"]]
+it.quiet_until = 0
+results.append(ask_start(who))
+it.close(); store.reload(); it.start_if_wanted(background=False)      # Deban is restarted
+results.append(ask_start(who))
+still_reads = ask(who, "GET", "/v1/status")[0]
+window.post("/api/connector/ask-again")
+door.CONFIRM_SECONDS = 0.3
+results += [refuse("left"), refuse("left")]
+window.post("/api/connector/ask-again"); door.CONFIRM_SECONDS = 120
+# A yes in between starts the count again.
+refuse("no"); it.quiet_until = 0
+start(who); window.post("/api/meeting/end")
+results.append(refuse("no"))
+print(json.dumps([results, still_reads, len(Capture.started)]))
 """)
-        self.assertEqual(out, ["recording", 1, 409, "busy", True])
+        results, reads, captures = out
+        off = [403, "turned_off"]
+        self.assertEqual(results, [["denied", 409, False], [409, "not_now"], ["denied", 409, True], off, None, off, off,
+                                   ["expired", 409, False], ["expired", 409, True], ["denied", 409, False]])
+        self.assertEqual((reads, captures), (200, 1))
+
+    def test_the_persons_own_meeting_and_disconnecting_end_a_waiting_request(self):
+        out = self.run_app("""
+who = pair()
+request = ask_start(who)
+window.post("/api/meeting/start", json={"consent": True})
+asked = state()["start"]
+late = window.post(f"/api/connector/start/{request}/confirm").status_code
+told = request_status(who, request)
+window.post("/api/meeting/end")
+time.sleep(0.3)
+request = ask_start(who)                                # not counted, and no pause after it
+window.post("/api/connector/disconnect")
+late2 = window.post(f"/api/connector/start/{request}/confirm").status_code
+print(json.dumps([asked, late, told, len(request), late2, state()["start"], len(Capture.started), pipeline.state]))
+""")
+        self.assertEqual(out, [None, 409, "cancelled", 32, 409, None, 1, "idle"])
+
+    def test_one_yes_starts_one_meeting_with_the_saved_settings(self):
+        out = self.run_app("""
+who = pair()
+config.update({"record_audio": True, "translate_default": False, "mic_enabled": False})
+uuid = start(who)
+again = window.post(f"/api/connector/start/{it.request['id']}/confirm").status_code
+busy = ask(who, "POST", "/v1/meeting/start", {})[1]["error"]
+used = [pipeline.cur_record, pipeline.cur_translate, pipeline.cur_mic]
+print(json.dumps([pipeline.state, len(Capture.started), again, busy, used, ask(who, "GET", "/v1/status")[1]["meeting"] == uuid]))
+""")
+        self.assertEqual(out, ["recording", 1, 409, "not_now", [True, False, False], True])
 
 
 class OwnMeetingsOnlyTests(Case):
     def test_another_meeting_looks_like_no_meeting(self):
         out = self.run_app("""
-mine, theirs = pair(), pair()
-# One started in Deban's window, one by the other connection.
+# One of an app connected earlier, one started in Deban's window.
+earlier = pair()
+old_uuid = start(earlier)
+say(old_uuid, "EARLIERSECRET")
+window.post("/api/meeting/end")
+time.sleep(0.3)
+window.post("/api/connector/disconnect"); window.post("/api/connector/ask-again")
+mine = pair()
 assert window.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
 window_uuid = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))["uuid"]
 db.insert("utterances", {"meeting_id": pipeline.meeting_id, "speaker_id": 0, "start_time": 1, "ts": time.time(), "text": "WINDOWSECRET"})
 while_window = ask(mine, "GET", "/v1/status")[1]
-reach = [ask(mine, "GET", "/v1/meeting/" + window_uuid)[0]] + [ask(mine, "POST", f"/v1/meeting/{window_uuid}/{a}", {})[0] for a in ("pause", "resume", "end")]
-still = pipeline.state
-window.post("/api/meeting/end")
-other_uuid = start(theirs)
-say(other_uuid, "THEIRSECRET")
-while_theirs = ask(mine, "GET", "/v1/status")[1]
-reach += [ask(mine, "GET", "/v1/meeting/" + other_uuid)[0]] + [ask(mine, "POST", f"/v1/meeting/{other_uuid}/{a}", {})[0] for a in ("pause", "end")]
-listed = ask(mine, "GET", "/v1/meetings")[1]["meetings"]
-own_list = [m["id"] == other_uuid for m in ask(theirs, "GET", "/v1/meetings")[1]["meetings"]]
+start_refused = ask(mine, "POST", "/v1/meeting/start", {})
+reach = []
+for uuid in (window_uuid, old_uuid):
+    reach.append(ask(mine, "GET", "/v1/meeting/" + uuid)[0])
+    reach += [ask(mine, "POST", f"/v1/meeting/{uuid}/{a}", {})[0] for a in ("pause", "resume", "end")]
 numbers = ask(mine, "GET", "/v1/meeting/1")[0]
-ask(theirs, "POST", f"/v1/meeting/{other_uuid}/end", {})
-print(json.dumps([while_window["busy"], while_window["meeting"], reach, still, while_theirs["meeting"], while_theirs["request"], listed, own_list, numbers]))
+print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
-        self.assertEqual(out, [True, None, [404] * 7, "recording", None, None, [], [True], 404])
+        self.assertEqual(out, [{"ready": True, "meeting": None}, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
+
+    def test_a_pause_made_in_deban_is_ended_only_there(self):
+        out = self.run_app("""
+who = pair()
+uuid = start(who)
+def app_does(action):
+    status, body = ask(who, "POST", f"/v1/meeting/{uuid}/{action}", {})
+    return body.get("state") or body["error"]
+def person(action):
+    window.post(f"/api/meeting/{action}")
+def seen():
+    return [pipeline.state, ask(who, "GET", "/v1/meeting/" + uuid)[1]["reason"]]
+results = []
+results += [app_does("pause"), seen(), app_does("resume")]                      # its own pause
+person("pause"); results += [seen(), app_does("resume"), pipeline.state]        # the person's
+results += [app_does("pause"), app_does("resume"), pipeline.state]              # pausing again does not take it over
+person("resume"); results += [app_does("pause"), app_does("resume")]
+results += [app_does("pause")]; person("pause"); results += [app_does("resume")]  # pressed in Deban: now theirs
+results += [app_does("end")]
+print(json.dumps(results))
+""")
+        theirs = ["paused", "paused_in_deban"]
+        self.assertEqual(out[:-1], ["paused", ["paused", None], "recording", theirs, "paused_in_deban", "paused",
+                                    "paused", "paused_in_deban", "paused", "paused", "recording", "paused",
+                                    "paused_in_deban"])
+        self.assertIn(out[-1], ("finishing", "final"))
 
     def test_lines_names_pages_and_controls_of_its_own_meeting(self):
         out = self.run_app("""
@@ -609,9 +747,10 @@ uuid = start(who); say(uuid, "x")
 pipeline.state, pipeline.meeting_id = "idle", None
 pipeline._close_left_open([])
 results["crashed"] = ask(who, "GET", "/v1/meeting/" + uuid)[1]
+ids = [row["uuid"] for row in db.query("SELECT uuid FROM meetings")]
 store.reload()  # what is remembered is on disk
-again = {m["id"]: m["state"] for m in ask(who, "GET", "/v1/meetings")[1]["meetings"]}
-print(json.dumps([{k: [v["state"], v["complete"], v["reason"]] for k, v in results.items()}, sorted(set(again.values()))]))
+again = [ask(who, "GET", "/v1/meeting/" + uuid)[1]["state"] for uuid in ids]
+print(json.dumps([{k: [v["state"], v["complete"], v["reason"]] for k, v in results.items()}, sorted(set(again))]))
 """)
         results, states = out
         self.assertEqual(results, {name: ["incomplete", False, reason] for name, reason in
@@ -652,7 +791,7 @@ with zipfile.ZipFile(archive) as z:
     names = z.namelist()
 in_copies = sum(s in backup or s in packed for s in secrets_[:3])
 copies = [str(p.relative_to(config.DATA_DIR)) for p in config.DATA_DIR.rglob("*") if p.is_file() and who[1].hex().encode() in p.read_bytes()]
-it.revoke(who[0])
+it.disconnect()
 left = who[1].hex().encode() in path.read_bytes()
 print(json.dumps([modes, len(in_log), "port for connected apps is open" in logged.getvalue(), in_copies,
                   [n for n in names if "connector" in n], copies, left, list(pairs.iterdir()) == []]))

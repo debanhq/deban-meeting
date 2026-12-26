@@ -570,20 +570,28 @@ class Pipeline:
         bus.publish({"type": "reset"}, store=False)
         return self.meeting_id
 
-    def pause(self):
+    # Who paused. A pause made in the window is ended only there; a connected app
+    # ends only one it made itself. The window's press on a pause already there
+    # makes it the window's.
+    paused_by_app = False
+
+    def pause(self, by_app=False):
         with self.lock:
+            if not by_app:
+                self.paused_by_app = False
             if self.state != "recording":
                 return
             for vad in self.vads.values():
                 vad.flush()
             self.state = "paused"
+            self.paused_by_app = by_app
             self._pause_started = time.time()
         self._pub_state()
 
-    def resume(self):
+    def resume(self, by_app=False):
         with self.lock:
-            if self.state != "paused":
-                return
+            if self.state != "paused" or (by_app and not self.paused_by_app):
+                return False
             gap = time.time() - (self._pause_started or time.time())
             if self.meeting_started:
                 self.meeting_started += gap
@@ -596,6 +604,7 @@ class Pipeline:
                 self._native_record_offset = max(self._native_record_samples.values())
                 self._native_record_anchor = time.monotonic()
         self._pub_state()
+        return True
 
     def end_meeting(self, expected_mid=None, by_user=False, cut_off=None):
         with self.lock:

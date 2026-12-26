@@ -45,6 +45,12 @@ final class QuitAfterSaving {
         try line.fileHandleForWriting.write(contentsOf: Data(lines.map { $0 + "\n" }.joined().utf8))
     }
 
+    /// A word to the running service, any word but the one that ends it.
+    func tell(_ word: String) {
+        guard !quitting, service.isRunning else { return }
+        try? line.fileHandleForWriting.write(contentsOf: Data("\(word)\n".utf8))
+    }
+
     func shouldTerminate(port: UInt16) -> NSApplication.TerminateReply {
         if quitting { return .terminateLater }
         guard service.isRunning else { return .terminateNow }

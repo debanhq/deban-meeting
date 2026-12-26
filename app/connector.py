@@ -1,34 +1,36 @@
 """The door for a connected app: the Deban plugin in Orca.
 
 It is a second listener on 127.0.0.1, apart from the window's own service, with
-its own few addresses. It is shut unless Deban was started in the background for
-the plugin, or an app is already connected, and it shuts again the moment the
-last connection is revoked.
+its own few addresses. It is shut unless the plugin started Deban, or an app is
+already connected, or the plugin asked for a running Deban and left its one-time
+file; disconnecting shuts it.
 
-What a connected app can do: ask for a meeting to start (someone still has to
+What the connected app can do: ask for a meeting to start (someone still has to
 agree in Deban's window), and pause, end and read the meetings it started. It has
 no way to reach other meetings, recordings, exports, settings or stored keys,
 and nothing it sends counts as consent.
 
-Pairing. A one-time secret reaches both sides outside this port: the app writes it
-to a file only this account can read, in one fixed folder, and names the file; or
-the person copies a code from Deban's window into the app. Each side then proves
-it holds the secret, Deban first. The long-term key is derived from it and never
+What the person does in Deban always wins: a pause made there is ended only there,
+and after a no there, nothing is asked again until they turn it back on.
+
+Pairing. One app at a time, one attempt at a time. The app writes a one-time
+secret to a file only this account can read, in one fixed folder, and names the
+file. Each side then proves it holds the secret, Deban first, and the person
+compares four digits. The long-term key is derived from the secret and never
 travels. Every later request and every answer is signed with that key.
 
 Nothing here logs a secret, a key, a signature or anything said in a meeting.
 """
-import base64
 import collections
 import hashlib
 import hmac
+import itertools
 import json
 import logging
 import os
 import pathlib
 import re
 import secrets
-import signal
 import socket
 import socketserver
 import stat
@@ -47,16 +49,16 @@ log = logging.getLogger("server.connector")
 API = 1
 PORT = 47651
 PAIR_SECONDS = 120
+HELLO_SECONDS = 10   # for the app to prove itself after it named its file
 CONFIRM_SECONDS = 120
-COOLDOWN_SECONDS = 60
-COMPETING_COOLDOWN_SECONDS = 10
+QUIET_SECONDS = 60   # after a request that got no yes
+UNAGREED_LIMIT = 2   # such requests in a row, and nothing is asked until turned back on
 SKEW_SECONDS = 60
 MAX_BODY = 16 * 1024
 MAX_HEADERS = 8 * 1024
 MAX_CONNECTIONS = 16
 DEADLINE_SECONDS = 5.0  # for a whole request to arrive, however it trickles
 MAX_NONCES = 2000
-MAX_HELLOS = 8
 PAGE_LINES = 500
 
 HEX32 = re.compile(r"[0-9a-f]{32}")
@@ -101,6 +103,23 @@ def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
     return mac(key, "deban1-response", nonce, str(status), hashlib.sha256(body).hexdigest())
 
 
+def _private(info) -> bool:
+    """A plain file of this account that nobody else can read, written just now."""
+    if not stat.S_ISREG(info.st_mode) or not -5 <= time.time() - info.st_mtime <= PAIR_SECONDS:
+        return False
+    return os.name != "posix" or (info.st_uid == os.getuid() and not info.st_mode & 0o077)
+
+
+def pair_file_waiting() -> bool:
+    """Whether the app has a one-time file out for Deban to read."""
+    try:
+        with os.scandir(pair_dir()) as entries:
+            return any(HEX32.fullmatch(entry.name) and _private(entry.stat(follow_symlinks=False))
+                       for entry in itertools.islice(entries, 200))
+    except OSError:
+        return False
+
+
 def read_pair_file(name: str) -> bytes:
     """The secret in the named file, which is deleted as it is read. Anything that
     is not exactly a fresh private file of this account is refused."""
@@ -120,10 +139,7 @@ def read_pair_file(name: str) -> bytes:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as handle:
             info = os.fstat(handle.fileno())
-            age = time.time() - info.st_mtime
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not -5 <= age <= PAIR_SECONDS:
-                raise refused
-            if posix and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+            if not _private(info) or info.st_nlink != 1:
                 raise refused
             text = handle.read(100).decode("ascii", "replace").strip()
         os.unlink(path)  # one use
@@ -166,15 +182,14 @@ class Connector:
         self._watched_pipeline = None
 
     def _reset(self):
-        self.hellos = collections.OrderedDict()  # pair_id -> what was said so far
-        self.waiting = None    # the pairing Deban's window is asking about
-        self.results = {}      # pair_id -> how it ended, for the app to read
-        self.manual = None     # the code shown in the window
-        self.start_request = None
-        self.requests = collections.OrderedDict()
-        self.cooldown_until = 0.0
+        self.hello = None     # the one pairing begun and not yet proved
+        self.waiting = None   # the pairing Deban's window is asking about
+        self.result = None    # how the last pairing ended, for the app to read
+        self.used_file = ""   # the one-time file read last, until its pairing is answered
+        self.request = None   # the one request to start a meeting
+        self.quiet_until = 0.0
         self.notice = ""
-        self.nonces = collections.defaultdict(dict)
+        self.nonces = {}
 
     # --- open and shut ---
 
@@ -182,6 +197,12 @@ class Connector:
         if background or store.connected():
             return self.open()
         return False
+
+    def asked_for(self):
+        """The plugin started Deban again while it was running. Anything on this
+        computer could say so; only the plugin's one-time file opens the port."""
+        if pair_file_waiting():
+            self.open()
 
     def open(self) -> bool:
         with self.lock:
@@ -221,66 +242,54 @@ class Connector:
 
     def _attention(self, wanted: bool):
         """Asks the Mac app to bring the window forward, or to put it away again."""
-        if os.environ.get("MC_CONNECTOR_SIGNAL") != "1" or not shell.from_app() or not hasattr(signal, "SIGUSR1"):
-            return
-        parent = os.getppid()
-        if parent > 1:
-            try:
-                os.kill(parent, signal.SIGUSR1 if wanted else signal.SIGUSR2)
-            except OSError as error:
-                log.warning("the app could not be told: %s", describe(error))
+        if os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
+            shell.tell_app("show" if wanted else "hide")
 
     def _expire(self):
+        from .pipeline import pipeline
         now = time.time()
+        if self.hello and now > self.hello["expires"]:
+            self.hello = None
         if self.waiting and now > self.waiting["expires"]:
             self._end_pair(self.waiting, "expired")
-            self.waiting = None
+            self._not_agreed()
             self._attention(False)
-        if self.manual and now > self.manual["expires"]:
-            self.manual = None
-        if self.start_request and self.start_request["status"] == "waiting" and now > self.start_request["expires"]:
-            self.start_request["status"] = "expired"
-            self._attention(False)
-        for pair_id, hello in list(self.hellos.items()):
-            if now > hello["expires"]:
-                del self.hellos[pair_id]
+        request = self.request
+        if request and request["status"] == "waiting":
+            if pipeline.state != "idle":
+                request["status"] = "cancelled"  # the person began a meeting of their own
+            elif now > request["expires"]:
+                request["status"] = "expired"
+                self._not_agreed()
+                self._attention(False)
 
     def window_state(self) -> dict:
         with self.lock:
             self._expire()
-            start = self.start_request
+            request = self.request
             return {
                 "open": self.is_open(),
-                "connections": store.connections(),
+                "connection": store.connection(),
                 "pair": {"id": self.waiting["id"], "code": self.waiting["code"]} if self.waiting else None,
-                "start": {"id": start["id"]} if start and start["status"] == "waiting" else None,
-                "manual": ({"code": self.manual["code"], "expires_in": int(self.manual["expires"] - time.time())}
-                           if self.manual else None),
+                "start": {"id": request["id"]} if request and request["status"] == "waiting" else None,
+                "stopped": store.stopped(),
                 "notice": self.notice,
             }
 
-    def new_manual_code(self):
-        with self.lock:
-            if not self.is_open():
-                return None
-            secret = secrets.token_bytes(32)
-            self.manual = {"secret": secret, "code": base64.urlsafe_b64encode(secret).decode().rstrip("="),
-                           "expires": time.time() + PAIR_SECONDS}
-        self._changed()
-        return {"code": self.manual["code"], "expires_in": PAIR_SECONDS}
-
     def _end_pair(self, pair: dict, status: str):
-        self.results[pair["id"]] = {"status": status, "secret": pair["secret"], "until": time.time() + PAIR_SECONDS}
+        self.result = {"id": pair["id"], "status": status, "secret": pair["secret"],
+                       "until": time.time() + PAIR_SECONDS}
+        self.hello = self.waiting = None
+        self.used_file = ""
 
     def approve_pair(self, pair_id: str) -> bool:
         with self.lock:
             self._expire()
             pair = self.waiting
-            if not pair or pair["id"] != pair_id or not self.is_open():
+            if not pair or pair["id"] != pair_id or not self.is_open() or store.connected():
                 return False
-            store.add(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
+            store.connect(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
             self._end_pair(pair, "approved")
-            self.waiting = None
             log.info("an app was connected")
         self._changed()
         self._attention(False)
@@ -292,26 +301,30 @@ class Connector:
             if not pair or pair["id"] != pair_id:
                 return False
             self._end_pair(pair, "denied")
-            self.waiting = None
-            self.cooldown_until = time.time() + COOLDOWN_SECONDS
+            store.stop_asking()
             log.info("a connection was not allowed")
         self._changed()
         self._attention(False)
         return True
 
-    def revoke(self, connection_id: str) -> bool:
+    def disconnect(self) -> bool:
+        """The person's, from Deban's window: the app is out, and stays out until
+        they turn the questions back on."""
         with self.lock:
-            if not store.revoke(connection_id):
-                return False
-            self.nonces.pop(connection_id, None)
-            if self.start_request and self.start_request["connection"] == connection_id:
-                self.start_request["status"] = "cancelled"
-            last = not store.connected()
-        log.info("a connection was revoked")
-        if last:
-            self.close()
-        else:
-            self._changed()
+            if self.request and self.request["status"] == "waiting":
+                self.request["status"] = "denied"
+            store.disconnect()
+            store.stop_asking()
+            log.info("the connected app was disconnected")
+        self.close()
+        self._attention(False)
+        return True
+
+    def ask_again(self) -> bool:
+        with self.lock:
+            store.ask_again()
+            self.quiet_until = 0.0
+        self._changed()
         return True
 
     def confirm_start(self, request_id: str) -> bool:
@@ -319,11 +332,12 @@ class Connector:
         it needs the window's token, which no connected app has."""
         with self.lock:
             self._expire()
-            request = self.start_request
+            request = self.request
             if (not request or request["id"] != request_id or request["status"] != "waiting"
                     or store.key(request["connection"]) is None):
                 return False
             request["status"] = "starting"
+            store.agreed()
         self._watch_ends()
         try:
             result = self._start_meeting()
@@ -347,14 +361,20 @@ class Connector:
     def _start_meeting(self) -> dict:
         from . import server
         # The one place consent is set for a connection: here, after the window.
+        # Everything else is left out, so the saved settings apply.
         return server.meeting_start(server.StartIn(consent=True))
+
+    def _not_agreed(self):
+        self.quiet_until = time.time() + QUIET_SECONDS
+        store.not_agreed(UNAGREED_LIMIT)
 
     def cancel_start(self, request_id: str) -> bool:
         with self.lock:
-            request = self.start_request
+            request = self.request
             if not request or request["id"] != request_id or request["status"] != "waiting":
                 return False
             request["status"] = "denied"
+            self._not_agreed()
         self._changed()
         self._attention(False)
         return True
@@ -367,7 +387,7 @@ class Connector:
         if state["start"]:
             self.cancel_start(state["start"]["id"])
         with self.lock:
-            self.manual, self.notice = None, ""
+            self.notice = ""
 
     # --- when a connection's meeting ends ---
 
@@ -437,7 +457,8 @@ class Connector:
         """(state, reason). Only "final" says the lines are all there and settled."""
         from .pipeline import pipeline
         if pipeline.meeting_id == row["id"] and pipeline.state in ("recording", "paused"):
-            return pipeline.state, None
+            in_deban = pipeline.state == "paused" and not pipeline.paused_by_app
+            return pipeline.state, "paused_in_deban" if in_deban else None
         if row["uuid"] in self.watching or row["id"] in pipeline.archiving_ids:
             return "finishing", None
         verdict = store.verdict(row["uuid"])
@@ -453,29 +474,15 @@ class Connector:
         return row
 
     def status(self, connection_id: str) -> dict:
+        """Nothing here says whether a meeting that is not the app's is running."""
         from .pipeline import pipeline
         with self.lock:
             self._expire()
-            request = self.start_request
         current = None
         if pipeline.meeting_id and pipeline.state != "idle":
             row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))
             current = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
-        pending = request and request["status"] in ("waiting", "starting")
-        return {"api": API, "version": APP_VERSION, "ready": bool(pipeline.can_record),
-                "loading": bool(pipeline.asr_loading), "busy": pipeline.state != "idle" or bool(pending),
-                "meeting": current,
-                "request": request["id"] if pending and request["connection"] == connection_id else None}
-
-    def meeting_list(self, connection_id: str) -> dict:
-        out = []
-        for uuid in store.owned(connection_id):
-            row = db.query_one("SELECT * FROM meetings WHERE uuid=?", (uuid,))
-            if row:
-                state, reason = self._state_of(row)
-                out.append({"id": uuid, "title": row["title"], "started_at": row["started_at"],
-                            "ended_at": row["ended_at"], "state": state, "reason": reason})
-        return {"meetings": sorted(out, key=lambda m: m["started_at"], reverse=True)[:100]}
+        return {"ready": bool(pipeline.can_record), "meeting": current}
 
     def meeting_view(self, connection_id: str, uuid: str, after: int) -> dict:
         from .pipeline import pipeline
@@ -521,31 +528,29 @@ class Connector:
             self._expire()
             if not server.DESKTOP_NATIVE_AUDIO:
                 raise Refused(409, "unsupported")  # a browser would have to be asked to share its sound
+            if store.stopped():
+                raise Refused(403, "turned_off")
             if not pipeline.can_record:
                 raise Refused(409, "not_ready")
-            if pipeline.state != "idle" or (self.start_request
-                                            and self.start_request["status"] in ("waiting", "starting")):
-                raise Refused(409, "busy")
-            request = {"id": secrets.token_hex(16), "connection": connection_id, "status": "waiting",
-                       "expires": time.time() + CONFIRM_SECONDS}
-            self.start_request = request
-            self.requests[request["id"]] = request
-            while len(self.requests) > 20:
-                self.requests.popitem(last=False)
+            # One answer for every other reason, another meeting among them.
+            if (pipeline.state != "idle" or time.time() < self.quiet_until
+                    or (self.request and self.request["status"] in ("waiting", "starting"))):
+                raise Refused(409, "not_now")
+            self.request = {"id": secrets.token_hex(16), "connection": connection_id, "status": "waiting",
+                            "expires": time.time() + CONFIRM_SECONDS}
+            request_id = self.request["id"]
         self._changed()
         self._attention(True)
-        return {"request": request["id"], "status": "waiting", "expires_in": CONFIRM_SECONDS}
+        return {"request": request_id, "status": "waiting", "expires_in": CONFIRM_SECONDS}
 
-    def request_view(self, connection_id: str, request_id: str, cancel=False) -> dict:
+    def request_view(self, connection_id: str, request_id: str) -> dict:
         with self.lock:
             self._expire()
-            request = self.requests.get(request_id)
-            if not request or request["connection"] != connection_id:
+            request = self.request
+            if not request or request["id"] != request_id or request["connection"] != connection_id:
                 raise Refused(404, "not_found")
-        if cancel:
-            self.cancel_start(request_id)
-        return {"request": request_id, "status": request["status"], "meeting": request.get("meeting"),
-                "reason": request.get("reason")}
+            return {"request": request_id, "status": request["status"], "meeting": request.get("meeting"),
+                    "reason": request.get("reason")}
 
     def control(self, connection_id: str, uuid: str, action: str) -> dict:
         from .pipeline import pipeline
@@ -553,86 +558,80 @@ class Connector:
         if pipeline.meeting_id != row["id"] or pipeline.state == "idle":
             raise Refused(409, "not_running")
         if action == "pause":
-            pipeline.pause()
+            pipeline.pause(by_app=True)
         elif action == "resume":
-            pipeline.resume()
+            if not pipeline.resume(by_app=True) and pipeline.state == "paused":
+                raise Refused(409, "paused_in_deban")
         else:
             pipeline.end_meeting(expected_mid=row["id"], by_user=True)
         return {"state": self._state_of(db.query_one("SELECT * FROM meetings WHERE id=?", (row["id"],)))[0]}
 
     # --- pairing, asked by anything on this computer ---
 
+    def _taken(self):
+        """A one-time file was named a second time: something else has its secret.
+        Whichever came first is not offered, and the person is told."""
+        pair = self.waiting or self.hello
+        if pair:
+            self._end_pair(pair, "taken")
+        self.used_file = ""  # said once
+        self.quiet_until = time.time() + QUIET_SECONDS
+        self.notice = "taken"
+        log.warning("two programs used one pairing file; nothing was connected")
+
     def pair_hello(self, body: dict) -> dict:
-        _fields(body, required=("nonce",), optional=("file", "manual"))
+        _fields(body, required=("nonce", "file"))
         client_nonce = _text(body, "nonce", HEX32)
-        if ("file" in body) == ("manual" in body) or body.get("manual") not in (None, True):
-            raise Refused(400, "fields")
+        name = _text(body, "file", HEX32)
         with self.lock:
             self._expire()
-            if time.time() < self.cooldown_until:
-                raise Refused(429, "cooling_down")
-            if "file" in body:
-                secret, manual = read_pair_file(body["file"]), False
-            elif self.manual:
-                secret, manual = self.manual["secret"], True
+            taken = name == self.used_file
+            if taken:
+                self._taken()
             else:
-                raise Refused(403, "no_code")
-            pair_id, server_nonce = secrets.token_hex(16), secrets.token_hex(16)
-            self.hellos[pair_id] = {"id": pair_id, "secret": secret, "manual": manual, "client_nonce": client_nonce,
-                                    "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS}
-            while len(self.hellos) > MAX_HELLOS:
-                self.hellos.popitem(last=False)
+                if store.connected():
+                    raise Refused(409, "already_connected")
+                if store.stopped():
+                    raise Refused(403, "turned_off")
+                if time.time() < self.quiet_until or self.hello or self.waiting:
+                    raise Refused(429, "not_now")
+                secret = read_pair_file(name)
+                self.used_file, self.notice = name, ""
+                pair_id, server_nonce = secrets.token_hex(16), secrets.token_hex(16)
+                self.hello = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
+                              "server_nonce": server_nonce, "expires": time.time() + HELLO_SECONDS}
+        if taken:
+            self._changed()
+            self._attention(True)
+            raise Refused(409, "taken")
         return {"pair_id": pair_id, "server_nonce": server_nonce,
                 "proof": mac(secret, "deban-pair-server", pair_id, client_nonce, server_nonce)}
 
     def pair_confirm(self, body: dict) -> dict:
         _fields(body, required=("pair_id", "proof"))
         pair_id, proof = _text(body, "pair_id", HEX32), _text(body, "proof", HEX64)
-        competing = False
         with self.lock:
             self._expire()
-            pair = self.hellos.get(pair_id)
-            if not pair or not hmac.compare_digest(proof, mac(pair["secret"], "deban-pair-client", pair_id,
-                                                              pair["client_nonce"], pair["server_nonce"])):
+            pair = self.hello
+            if not pair or pair["id"] != pair_id or not hmac.compare_digest(
+                    proof, mac(pair["secret"], "deban-pair-client", pair_id, pair["client_nonce"], pair["server_nonce"])):
                 raise Refused(403, "proof")
-            del self.hellos[pair_id]
-            if pair["manual"]:
-                # The person fetched the code from the window: that was the agreement.
-                if not self.manual or self.manual["secret"] != pair["secret"]:
-                    raise Refused(403, "no_code")
-                self.manual = None
-                store.add(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
-                self._end_pair(pair, "approved")
-                status = "approved"
-                log.info("an app was connected with a code from the window")
-            elif self.waiting:
-                # Two at once: which is the person's cannot be told, so neither is offered.
-                self._end_pair(self.waiting, "denied")
-                self._end_pair(pair, "denied")
-                self.waiting = None
-                self.cooldown_until = time.time() + COMPETING_COOLDOWN_SECONDS
-                self.notice, status, competing = "competing", "denied", True
-                log.warning("two apps asked to connect at once; neither was offered")
-            else:
-                pair["code"] = pair_code(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"])
-                pair["expires"] = time.time() + PAIR_SECONDS
-                self.waiting, self.notice, status = pair, "", "waiting"
+            pair["code"] = pair_code(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"])
+            pair["expires"] = time.time() + PAIR_SECONDS
+            self.hello, self.waiting = None, pair
         self._changed()
-        if status == "waiting":  # after a collision the window stays, to say why
-            self._attention(True)
-        return {"status": status, "proof": mac(pair["secret"], "deban-pair-result", pair_id, status)}
+        self._attention(True)
+        return {"status": "waiting", "proof": mac(pair["secret"], "deban-pair-result", pair_id, "waiting")}
 
     def pair_status(self, body: dict) -> dict:
         _fields(body, required=("pair_id", "proof"))
         pair_id, proof = _text(body, "pair_id", HEX32), _text(body, "proof", HEX64)
         with self.lock:
             self._expire()
-            now = time.time()
-            self.results = {k: v for k, v in self.results.items() if v["until"] > now}
             if self.waiting and self.waiting["id"] == pair_id:
                 secret, status = self.waiting["secret"], "waiting"
-            elif pair_id in self.results:
-                secret, status = self.results[pair_id]["secret"], self.results[pair_id]["status"]
+            elif self.result and self.result["id"] == pair_id and self.result["until"] > time.time():
+                secret, status = self.result["secret"], self.result["status"]
             else:
                 raise Refused(404, "not_found")
         if not hmac.compare_digest(proof, mac(secret, "deban-pair-status", pair_id)):
@@ -661,7 +660,7 @@ class Connector:
         if abs(now - int(when)) > SKEW_SECONDS or int(when) < int(self.opened_at):
             raise Refused(401, "stale")
         with self.lock:
-            seen = self.nonces[connection_id]
+            seen = self.nonces
             if len(seen) >= MAX_NONCES:
                 for old, until in list(seen.items()):
                     if until < now:
@@ -671,7 +670,7 @@ class Connector:
             if nonce in seen:
                 raise Refused(401, "replayed")
             seen[nonce] = int(when) + SKEW_SECONDS + 1
-        store.used(connection_id)
+        store.used()
         return connection_id, key, nonce
 
     def dispatch(self, method: str, path: str, query: dict, body: dict, connection_id: str) -> dict:
@@ -682,8 +681,6 @@ class Connector:
         if method == "GET":
             if parts == ["status"]:
                 return self.status(connection_id)
-            if parts == ["meetings"]:
-                return self.meeting_list(connection_id)
             if len(parts) == 2 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]):
                 after = query.get("after", "0")
                 if not re.fullmatch(r"\d{1,15}", after):
@@ -698,10 +695,6 @@ class Connector:
             if len(parts) == 3 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]) \
                     and parts[2] in ("pause", "resume", "end"):
                 return self.control(connection_id, parts[1], parts[2])
-            if len(parts) == 3 and parts[0] == "request" and HEX32.fullmatch(parts[1]) and parts[2] == "cancel":
-                return self.request_view(connection_id, parts[1], cancel=True)
-        elif method == "DELETE" and parts == ["connection"]:
-            return {"revoked": True}
         raise Refused(404, "not_found")
 
 
@@ -811,17 +804,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._serve("POST")
 
-    def do_DELETE(self):
-        self._serve("DELETE")
-
     def do_OPTIONS(self):
         self._answer(405, {"error": "method"})
 
-    do_PUT = do_PATCH = do_HEAD = do_OPTIONS
+    do_DELETE = do_PUT = do_PATCH = do_HEAD = do_OPTIONS
 
     def _serve(self, method: str):
         connector = self.server.connector
-        key, nonce, revoke = None, "", None
+        key, nonce = None, ""
         try:
             headers = self.headers
             if sum(len(k) + len(v) for k, v in headers.items()) > MAX_HEADERS:
@@ -863,10 +853,7 @@ class _Handler(BaseHTTPRequestHandler):
             connection_id, key, nonce = connector.authenticate(method, self.path, headers, raw)
             self.server.proved(self.request)
             query = dict(parse_qsl(address.query, keep_blank_values=True))
-            content = connector.dispatch(method, path, query, body, connection_id)
-            if method == "DELETE":
-                revoke = connection_id
-            self._answer(200, content, key, nonce)
+            self._answer(200, connector.dispatch(method, path, query, body, connection_id), key, nonce)
         except Refused as refusal:
             self._answer(refusal.status, {"error": refusal.reason}, key, nonce)
         except OSError:
@@ -874,10 +861,6 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception:
             log.exception("a request from a connected app failed")
             self._answer(500, {"error": "failed"}, key, nonce)
-        finally:
-            if revoke:
-                # Answered first: revoking the last connection shuts the port.
-                threading.Thread(target=connector.revoke, args=(revoke,), daemon=True).start()
 
 
 connector = Connector()

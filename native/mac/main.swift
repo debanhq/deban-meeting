@@ -169,12 +169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["PYTHONNOUSERSITE"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["MC_OPEN_CODE_STDIN"] = "1"
-        orca.prepare(environment: &env)
+        orca.prepare(service: process, environment: &env)
         quitting = QuitAfterSaving(service: process, environment: &env, statusKey: statusKey)
         process.environment = env
         try process.run()
         backend = process
         try quitting?.send([launchCode, instanceValue, statusKey])
+        orca.tell = { [weak quitting] word in quitting?.tell(word) }
     }
 
     private func waitForBackend(attempt: Int) {
@@ -189,7 +190,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 let http = response as? HTTPURLResponse
                 if http?.statusCode == 204, http?.value(forHTTPHeaderField: "X-Deban-Instance") == self.instanceValue {
                     self.webview.load(URLRequest(url: URL(string: "http://127.0.0.1:\(self.port)/open?code=\(self.launchCode)")!))
-                    self.orca.serviceReady(pid: self.backend?.processIdentifier ?? 0)
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.waitForBackend(attempt: attempt + 1) }
                 }
