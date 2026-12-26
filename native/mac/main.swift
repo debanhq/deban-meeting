@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var watchingScreenCapture = false
     private var onboardingActive = false
     private var relaunchedForScreenGrant = false
+    let orca = Orca(arguments: CommandLine.arguments)
     private static let screenGrantRelaunchKey = "screenGrantRelaunchAt"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -113,8 +114,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window.contentView = webview
             window.delegate = self
             window.center()
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            let shows = orca.showsWindow(screenAllowed: launchedWithScreenCapture,
+                                         micAsked: AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined)
+            orca.attach(window, webview, showing: shows)
+            if shows {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             try launchBackend(pipe: pipe)
             waitForBackend(attempt: 0)
         } catch {
@@ -163,6 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         env["PYTHONNOUSERSITE"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["MC_OPEN_CODE_STDIN"] = "1"
+        orca.prepare(environment: &env)
         quitting = QuitAfterSaving(service: process, environment: &env, statusKey: statusKey)
         process.environment = env
         try process.run()
@@ -182,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 let http = response as? HTTPURLResponse
                 if http?.statusCode == 204, http?.value(forHTTPHeaderField: "X-Deban-Instance") == self.instanceValue {
                     self.webview.load(URLRequest(url: URL(string: "http://127.0.0.1:\(self.port)/open?code=\(self.launchCode)")!))
+                    self.orca.serviceReady(pid: self.backend?.processIdentifier ?? 0)
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.waitForBackend(attempt: attempt + 1) }
                 }
@@ -282,7 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         UserDefaults.standard.set(Date(), forKey: Self.screenGrantRelaunchKey)
         let reopen = Process()
         reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
-        reopen.arguments = ["-c", "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; exec /usr/bin/open \"$2\"", "deban-reopen", String(getpid()), Bundle.main.bundlePath]
+        reopen.arguments = ["-c", "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec /usr/bin/open \"$@\"", "deban-reopen", String(getpid()), Bundle.main.bundlePath] + orca.relaunchArguments
         do { try reopen.run() } catch { NSLog("Deban reopen helper failed: %@", error.localizedDescription) }
     }
 
@@ -295,11 +303,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        orca.windowClosed()
         sender.orderOut(nil)
         return false
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        orca.opened()
         if !flag { window?.makeKeyAndOrderFront(nil) }
         return true
     }
@@ -317,7 +327,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 let instanceLock: SingleInstanceLock
 do {
     guard let acquired = try SingleInstanceLock.acquire() else {
-        activateExistingDeban()
+        Orca.handOver(arguments: CommandLine.arguments, activate: activateExistingDeban)
         exit(0)
     }
     instanceLock = acquired
@@ -330,6 +340,6 @@ signal(SIGPIPE, SIG_IGN)  // a service that died is reported, not fatal to the w
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate
-application.setActivationPolicy(.regular)
+application.setActivationPolicy(delegate.orca.background ? .accessory : .regular)  // no Dock icon until it shows
 application.run()
 withExtendedLifetime(instanceLock) {}
