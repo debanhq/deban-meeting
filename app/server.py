@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, access, config, consent, db, erased_files, meetings, trash, localization
+from . import answers, APP_NAME, APP_VERSION, access, config, consent, connector_ui, db, erased_files, meetings, trash, localization
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -42,6 +42,7 @@ ALLOWED_HOSTS = {f"127.0.0.1:{_PORT}", f"localhost:{_PORT}", "localhost:5173", "
 
 
 app.add_middleware(access.Gate, hosts=ALLOWED_HOSTS)
+connector_ui.add_routes(app)
 
 
 @app.get("/health", status_code=204)

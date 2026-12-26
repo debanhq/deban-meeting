@@ -48,7 +48,25 @@ def show_link(port, link_file):
     print(localization.message("open_link_file") % link_file, flush=True)
 
 
+def open_for_the_plugin():
+    """The app says the plugin asked for Deban while it was already running."""
+    def open_now():
+        from app.connector import connector
+        connector.open()
+    threading.Thread(target=open_now, daemon=True).start()
+
+
 def main():
+    # First: until there is a handler, the signal would end the process.
+    ready, asked = threading.Event(), threading.Event()
+
+    def plugin_asked(*_):
+        asked.set()
+        if ready.is_set():
+            open_for_the_plugin()
+
+    if os.environ.get("MC_PARENT_PIPE") == "1" and hasattr(signal, "SIGUSR1"):
+        signal.signal(signal.SIGUSR1, plugin_asked)
     config.ensure_dirs()
     # Read before anything waits for the quit word on the same pipe, and before
     # waiting for the data: the page shown while waiting needs the health value.
@@ -100,6 +118,10 @@ def main():
     if not desktop:
         signal.signal(signal.SIGTERM, remove_link_and_end)
     pipeline.boot()
+    from app.connector import connector
+    ready.set()
+    # Shut unless the plugin started Deban, or an app is already connected.
+    connector.start_if_wanted(background=os.environ.get("MC_ORCA") == "1" or asked.is_set())
     log.info("http://127.0.0.1:%s", cfg["port"])
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg["port"], log_level="warning",
                                            access_log=False, timeout_graceful_shutdown=3, log_config=None))

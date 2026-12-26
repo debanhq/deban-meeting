@@ -15,6 +15,8 @@ from test_data_layer import ROOT, run
 # Every place outside erased_files that removes a file, none of them by a path
 # read from the database. A new one has to be looked at and added here.
 OTHER_DELETIONS = {
+    ("connector.py", "read_pair_file"),       # the one-time pairing file, in its own folder
+    ("connector_store.py", "_save"),          # its own temporary file
     ("consent.py", "_save"),                  # its own temporary file
     ("db.py", "_remove"),                     # files listed from backups/
     ("llm.py", "save"),                       # its own temporary file

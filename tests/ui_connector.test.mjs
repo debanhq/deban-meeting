@@ -1,0 +1,77 @@
+// Run with `node --test tests/ui_connector.test.mjs` (also run by test_ui_connector.py).
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { answerPair, answerStart } from '../ui/src/connectorFlow.js'
+import { CONNECTOR_STRINGS } from '../ui/src/connectorStrings.js'
+
+const AI = { name: 'OpenAI', provider: 'openai', base_url: 'https://api.openai.com/v1' }
+
+function io(state, answers) {
+  const log = []
+  return {
+    log,
+    api: async () => state,
+    post: async (path, body) => { log.push(['post', path, body]); return {} },
+    ask: async (kind) => { log.push(['ask', kind]); return answers[kind] ?? null },
+  }
+}
+const posts = (x) => x.log.filter((l) => l[0] === 'post').map((l) => l[1])
+const asked = (x) => x.log.filter((l) => l[0] === 'ask').map((l) => l[1])
+const settled = { recording_notice: false, voiceprint: 'declined', ai: null }
+
+test('the recording question is asked even with the reminder off, and only its yes confirms', async () => {
+  const yes = io(settled, { 'connector-start': { ok: true } })
+  await answerStart(yes, 'r1')
+  assert.deepEqual(asked(yes), ['connector-start'])
+  assert.deepEqual(posts(yes), ['/connector/start/r1/confirm'])
+})
+
+for (const [name, answer] of [['no', { ok: false }], ['dismissed', null], ['anything else', { ok: 'yes' }]]) {
+  test(`a start answered with ${name} is cancelled`, async () => {
+    const x = io(settled, { 'connector-start': answer })
+    await answerStart(x, 'r1')
+    assert.deepEqual(posts(x), ['/connector/start/r1/cancel'])
+  })
+}
+
+test('a first meeting asks the other questions first, and dismissing any one cancels', async () => {
+  const fresh = { recording_notice: true, voiceprint: 'undecided', ai: AI }
+  const all = io(fresh, { ai: { ok: true }, voiceprint: { ok: false }, 'connector-start': { ok: true } })
+  await answerStart(all, 'r2')
+  assert.deepEqual(asked(all), ['ai', 'voiceprint', 'connector-start'])
+  assert.equal(posts(all).at(-1), '/connector/start/r2/confirm')
+  for (const answers of [{}, { ai: { ok: false } }]) {
+    const x = io(fresh, answers)
+    await answerStart(x, 'r2')
+    assert.ok(!posts(x).includes('/connector/start/r2/confirm'))
+    assert.equal(posts(x).at(-1), '/connector/start/r2/cancel')
+  }
+})
+
+test('without the consent state nothing is confirmed', async () => {
+  const x = io(null, { 'connector-start': { ok: true } })
+  await answerStart(x, 'r3')
+  assert.deepEqual(asked(x), [])
+  assert.deepEqual(posts(x), ['/connector/start/r3/cancel'])
+})
+
+test('pairing is allowed by its button only', async () => {
+  for (const [answer, path] of [[{ ok: true }, 'approve'], [{ ok: false }, 'deny'], [null, 'deny']]) {
+    const x = io(settled, { 'connector-pair': answer })
+    await answerPair(x, { id: 'p', code: '0042' })
+    assert.deepEqual(posts(x), [`/connector/pair/p/${path}`])
+  }
+})
+
+test('the four languages have the same words', () => {
+  const keys = Object.keys(CONNECTOR_STRINGS.en).sort()
+  for (const language of ['zh', 'ja', 'zh-Hant']) assert.deepEqual(Object.keys(CONNECTOR_STRINGS[language]).sort(), keys, language)
+})
+
+test('every word the dialogs and the list use exists', () => {
+  for (const file of ['ConnectorHost.jsx', 'ConnectedApps.jsx']) {
+    const source = readFileSync(new URL(`../ui/src/components/${file}`, import.meta.url), 'utf8')
+    for (const [, key] of source.matchAll(/CT\('(\w+)'/g)) assert.ok(CONNECTOR_STRINGS.en[key], `${file}: ${key}`)
+  }
+})

@@ -1,0 +1,53 @@
+"""What Deban's own window can do about connected apps. These are addresses of the
+window's service, so each needs the window's token (see access.py); a connected
+app has no way to call them."""
+from fastapi import HTTPException
+
+from .connector import connector
+
+
+def _done(ok: bool):
+    if not ok:
+        raise HTTPException(409, "No longer waiting")
+    return {"ok": True}
+
+
+def add_routes(app):
+    """Added one by one, not as a router, so that each appears in app.routes, where
+    the test that every address refuses a request without the token looks."""
+
+    @app.get("/api/connector/state")
+    def state():
+        return connector.window_state()
+
+    @app.post("/api/connector/pair/{pair_id}/approve")
+    def approve_pair(pair_id: str):
+        return _done(connector.approve_pair(pair_id))
+
+    @app.post("/api/connector/pair/{pair_id}/deny")
+    def deny_pair(pair_id: str):
+        return _done(connector.deny_pair(pair_id))
+
+    @app.post("/api/connector/start/{request_id}/confirm")
+    def confirm_start(request_id: str):
+        return _done(connector.confirm_start(request_id))
+
+    @app.post("/api/connector/start/{request_id}/cancel")
+    def cancel_start(request_id: str):
+        return _done(connector.cancel_start(request_id))
+
+    @app.post("/api/connector/window-closed")
+    def window_closed():
+        connector.window_closed()
+        return {"ok": True}
+
+    @app.post("/api/connector/manual-code")
+    def manual_code():
+        code = connector.new_manual_code()
+        if code is None:
+            raise HTTPException(409, "Not open")
+        return code
+
+    @app.delete("/api/connector/connections/{connection_id}")
+    def revoke(connection_id: str):
+        return _done(connector.revoke(connection_id))

@@ -321,6 +321,9 @@ export default function App() {
         case 'roster':
           setRosterTick((t) => t + 1)
           break
+        case 'connector':
+          window.dispatchEvent(new Event('deban-connector'))
+          break
         case 'speaker':
           setUtts((u) => u.map((x) => x.spk === ev.spk ? { ...x, name: ev.name, named: true } : x))
           setSuggests((m) => { const n = { ...m }; delete n[ev.spk]; return n })

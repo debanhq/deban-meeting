@@ -1,0 +1,24 @@
+// What Deban's window does when a connected app asks for something. Dialogs and
+// requests are passed in, so this runs under `node --test` as well.
+//
+// `ask(kind, data)` resolves to { ok } for an answered dialog and to null when it
+// is dismissed. Only an explicit ok is a yes.
+import { aiNotice, voiceprintChoice } from './consentFlow.js'
+
+// A meeting the plugin asked for. Unlike a start in the window, the recording
+// question is always shown: the reminder setting does not apply to it.
+export async function answerStart(io, id) {
+  const no = () => io.post(`/connector/start/${id}/cancel`, {})
+  const state = await io.api('/consent')
+  if (!state) return no()
+  if (state.ai && await aiNotice(io, state.ai) === null) return no()
+  if (state.voiceprint === 'undecided' && await voiceprintChoice(io) === null) return no()
+  const answer = await io.ask('connector-start')
+  if (answer?.ok !== true) return no()
+  return io.post(`/connector/start/${id}/confirm`, {})
+}
+
+export async function answerPair(io, pair) {
+  const answer = await io.ask('connector-pair', pair)
+  return io.post(`/connector/pair/${pair.id}/${answer?.ok === true ? 'approve' : 'deny'}`, {})
+}

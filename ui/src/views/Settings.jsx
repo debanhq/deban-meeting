@@ -6,6 +6,7 @@ import { authFetch, signedUrl } from '../auth.js'
 import InfoTip from '../components/InfoTip.jsx'
 import TrashCard from '../components/TrashCard.jsx'
 import AISettings from '../components/AISettings.jsx'
+import ConnectedApps from '../components/ConnectedApps.jsx'
 import { voiceprintChoice } from '../consent.js'
 import { macBridge, openScreenRecordingSettings } from '../macShell.js'
 import { modal } from '../components/Modal.jsx'
@@ -141,6 +142,8 @@ export default function Settings({ mode, llmOn }) {
       {permissionError && <div className="hint warn" role="alert">{T('desktopPermissionError')}</div>}
       </Lock>
       </div>
+
+      <ConnectedApps />
 
       <div className="card set-card">
       <h3>{T('setSecAlerts')}</h3>
