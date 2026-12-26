@@ -35,7 +35,40 @@ struct AudioFailure: Error {
 
 protocol AudioRun: AnyObject {
     var hasMicrophone: Bool { get }
+    /// What the device reported, and how its streams were told apart.
+    var facts: [String: Any] { get }
     func close()
+}
+
+extension AudioRun {
+    var facts: [String: Any] { [:] }
+}
+
+// MARK: which stream is which
+// The joined device hands the microphone's and the tap's sound over as a list.
+// Their order is not assumed: taking one for the other would go unnoticed.
+
+/// The tap is made with a number of channels that none of the microphone's streams
+/// has, so that the channel counts the device reports tell them apart.
+func tapChannels(besides microphone: [Int]) -> Int {
+    microphone.contains(1) && !microphone.contains(2) ? 2 : 1
+}
+
+/// Which input stream of the joined device is the computer's sound, from the channel
+/// counts it reports. Nil: they do not say.
+func tapStream(device: [Int], tap: Int, microphone: [Int]) -> Int? {
+    guard device.count == microphone.count + 1 else { return nil }
+    if microphone.isEmpty { return 0 }
+    let found = device.indices.filter { device[$0] == tap }
+    return found.count == 1 ? found[0] : nil
+}
+
+/// When the counts do not say: the one stream that holds the probe's tone.
+func streamWithTone(_ strengths: [Double]) -> Int? {
+    let found = strengths.indices.filter { i in
+        strengths[i] > 0.002 && strengths.indices.allSatisfy { $0 == i || strengths[i] > 4 * strengths[$0] }
+    }
+    return found.count == 1 ? found[0] : nil
 }
 
 protocol AudioHardware: AnyObject {
@@ -168,6 +201,7 @@ final class TapCapture {
         var firstCheck = 2.0     // silence this long after opening: is it allowed?
         var again = 30.0         // and again while the silence lasts
         var stall = 2.0          // nothing at all arriving: build it again
+        var firstData = 3.0      // none of the computer's samples, not even zeros, this long after opening: broken
         var tick = 0.1
         var retryMax = 30.0
         var switchWithin = 10.0  // only this early may a broken start go to screen recording
@@ -191,6 +225,7 @@ final class TapCapture {
     private var mine: [Float] = [], theirs: [Float] = [], rate = 0.0
     private var arrived = Date()
     private var sound: Date?              // when the computer's channel last was not all zero
+    private var arrivedFromComputer = false  // any sample of it since this run opened
     private let computerResampler = Resampler(), microphoneResampler = Resampler()
     private var told: SoundWord?
 
@@ -248,6 +283,7 @@ final class TapCapture {
         rate = block.rate
         mine.append(contentsOf: block.microphone)
         theirs.append(contentsOf: block.system)
+        if !block.system.isEmpty { arrivedFromComputer = true }
         if block.system.contains(where: { $0 != 0 }) { sound = arrived }
     }
 
@@ -281,6 +317,7 @@ final class TapCapture {
                            _ screenInstead: () -> Void) {
         let began = Date()
         var failures = 0
+        var empties = 0  // runs in a row that brought none of the computer's samples
         while !isStopped {
             lock.lock(); rebuild = false; sound = nil; lock.unlock()
             let token = newToken()
@@ -310,33 +347,34 @@ final class TapCapture {
                 }
                 tell(refused ? .computerDenied : .computerLost, say)
                 failures += 1
-                let meanwhile = alone(microphone)
-                let until = Date().addingTimeInterval(min(timing.retryMax, pow(2, Double(failures - 1))))
-                while !isStopped && Date() < until {
-                    if wake.wait(timeout: .now() + timing.tick) == .success { break }
-                    drain(send)
-                }
-                drain(send)
-                meanwhile?.abandon()
+                rest(failures, microphone, send)
                 continue
             }
             if isStopped { run.close(); return }
             answered()
             failures = 0
+            lock.lock(); arrivedFromComputer = false; lock.unlock()
             accept(token)
+            let openedAt = Date()
+            var dead = false
             if microphone && !run.hasMicrophone { say(.microphoneMissing) }
             var check = Date().addingTimeInterval(timing.firstCheck)
             while !isStopped {
                 _ = wake.wait(timeout: .now() + timing.tick)
                 drain(send)
                 lock.lock()
-                let again = rebuild, quiet = Date().timeIntervalSince(arrived), heard = sound
+                let again = rebuild, quiet = Date().timeIntervalSince(arrived), heard = sound, got = arrivedFromComputer
                 lock.unlock()
+                // The probe listens through a device of its own, so it cannot speak for this one.
+                if !got && (quiet >= timing.stall || Date().timeIntervalSince(openedAt) >= timing.firstData) {
+                    dead = true
+                    break
+                }
                 if again || quiet >= timing.stall { break }
                 let now = Date()
                 if let heard, now.timeIntervalSince(heard) < timing.again {
                     tell(.computerOK, say)
-                } else if now >= check {
+                } else if now >= check && got {
                     switch hardware.probe() {
                     case .heard: tell(.computerOK, say)
                     case .silent: tell(.computerDenied, say)
@@ -348,6 +386,27 @@ final class TapCapture {
             }
             drain(send)
             run.close()
+            lock.lock(); let got = arrivedFromComputer; lock.unlock()
+            if got { empties = 0; continue }
+            if isStopped { return }
+            empties += 1
+            // Rebuilt again and again for changes, never with data: that is said as well.
+            if dead || empties >= 3 {
+                tell(.computerLost, say)
+                rest(empties, microphone, send)
+            }
         }
+    }
+
+    /// Waits before the next try, the microphone recorded meanwhile.
+    private func rest(_ tries: Int, _ microphone: Bool, _ send: (UInt8, [Float]) -> Void) {
+        let meanwhile = alone(microphone)
+        let until = Date().addingTimeInterval(min(timing.retryMax, pow(2, Double(tries - 1))))
+        while !isStopped && Date() < until {
+            if wake.wait(timeout: .now() + timing.tick) == .success { break }
+            drain(send)
+        }
+        drain(send)
+        meanwhile?.abandon()
     }
 }

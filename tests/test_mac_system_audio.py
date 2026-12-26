@@ -38,6 +38,8 @@ final class Computer: AudioHardware {
     var failures: [AudioFailure] = []         // the next openings fail with these
     var noMicrophone = false
     var frozen = false                        // nothing arrives any more
+    var noSystem = false                      // the joined device brings the microphone's stream only
+    var dead = false                          // the joined device opens and never calls back
     var both = 0, alone = 0
 
     init() {
@@ -45,12 +47,12 @@ final class Computer: AudioHardware {
             while let self {
                 Thread.sleep(forTimeInterval: 0.01)
                 self.lock.lock()
-                let open = self.runs.filter { !$0.closed }, quiet = self.frozen
+                let open = self.runs.filter { !$0.closed && !($0.tapped && self.dead) }, quiet = self.frozen
                 self.lock.unlock()
                 if quiet { continue }
                 for run in open {
                     run.deliver?(SoundBlock(microphone: run.hasMicrophone ? [Float](repeating: self.microphoneLevel, count: 480) : [],
-                                            system: run.tapped ? [Float](repeating: self.systemLevel, count: 480) : [], rate: 48_000))
+                                            system: run.tapped && !self.noSystem ? [Float](repeating: self.systemLevel, count: 480) : [], rate: 48_000))
                 }
             }
         }
@@ -93,7 +95,7 @@ final class Trial {
     init(screenAllowed: Bool = false, microphone wanted: Bool = true, unanswered: Bool = true, _ setUp: (Computer) -> Void = { _ in }) {
         var timing = TapCapture.Timing()
         timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.5
-        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5; timing.slow = 2
+        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5; timing.slow = 2; timing.firstData = 0.4
         setUp(computer)
         capture = TapCapture(hardware: computer, screenAllowed: { screenAllowed }, timing: timing, unanswered: { unanswered },
                              answered: { [weak self] in self?.confirmed += 1 })
@@ -191,6 +193,30 @@ during = t.after(0.8)
 question.signal()
 out["slowStart"] = [during, t.after(0.8), t.end()]
 out["confirmed"] = t.confirmed
+
+// A joined device that gives nothing of the computer's sound, while the probe (which
+// listens through a device of its own) would say all is well.
+t = Trial { $0.noSystem = true }
+during = t.after(1.2)
+t.computer.lock.lock(); t.computer.noSystem = false; t.computer.lock.unlock()
+out["noSystemStream"] = [during, t.after(1.2), t.end()]
+t = Trial { $0.dead = true }
+out["deadDevice"] = [t.after(1.6), t.end()]
+t = Trial { $0.noSystem = true }
+for _ in 0..<6 { _ = t.after(0.15); t.computer.changed?() }       // built again before the wait is over
+out["changingWithoutData"] = [t.after(0.1), t.end()]
+
+out["streams"] = [
+    "channelsForMono": tapChannels(besides: [1]), "channelsForStereo": tapChannels(besides: [2]),
+    "channelsForThree": tapChannels(besides: [3]),
+    "tapLast": tapStream(device: [1, 2], tap: 2, microphone: [1]) ?? -1,
+    "tapFirst": tapStream(device: [2, 1], tap: 2, microphone: [1]) ?? -1,
+    "monoTapFirst": tapStream(device: [1, 3], tap: 1, microphone: [3]) ?? -1,
+    "alike": tapStream(device: [1, 1], tap: 1, microphone: [1]) ?? -1,
+    "noneMatches": tapStream(device: [1, 1], tap: 2, microphone: [1]) ?? -1,
+    "streamMissing": tapStream(device: [1], tap: 2, microphone: [1]) ?? -1,
+    "toneFirst": streamWithTone([0.01, 0.0001]) ?? -1, "toneLast": streamWithTone([0.0001, 0.01]) ?? -1,
+    "toneInBoth": streamWithTone([0.01, 0.009]) ?? -1, "toneInNeither": streamWithTone([0.0001, 0.0002]) ?? -1]
 
 // Before a meeting: the questions, one after the other, and how long it waits.
 func ask(_ computer: Computer?, mic: ((@escaping () -> Void) -> Void)?, limit: Double) -> [String: Any] {
@@ -366,6 +392,28 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertEqual(first["words"], ["mic-missing"])
         self.assertGreater(first["system"], 5_000)
         self.assertEqual(first["microphone"], 0)
+
+    def test_a_device_without_the_computers_stream_is_said_not_passed_over(self):
+        during, after, last = self.out["noSystemStream"]
+        self.assertEqual(during["words"], ["computer-lost"])
+        self.assertEqual(during["probes"], 0)                # its answer would be about another device
+        self.assertGreater(during["microphone"], 5_000)
+        self.assertEqual(after["words"], ["computer-lost", "computer-ok"])
+        self.assertEqual(last["open"], 0)
+
+    def test_a_device_that_brings_nothing_or_keeps_being_rebuilt_without_data_is_said(self):
+        for name in ("deadDevice", "changingWithoutData"):
+            first, last = self.out[name]
+            self.assertEqual(first["words"], ["computer-lost"], name)
+            self.assertGreaterEqual(first["alone"], 1, name)
+            self.assertEqual(last["open"], 0, name)
+
+    def test_which_stream_is_the_computers_is_read_from_the_device_not_assumed(self):
+        streams = self.out["streams"]
+        self.assertEqual([streams[k] for k in ("channelsForMono", "channelsForStereo", "channelsForThree")], [2, 1, 1])
+        self.assertEqual([streams[k] for k in ("tapLast", "tapFirst", "monoTapFirst")], [1, 0, 0])
+        self.assertEqual([streams[k] for k in ("alike", "noneMatches", "streamMissing")], [-1, -1, -1])
+        self.assertEqual([streams[k] for k in ("toneFirst", "toneLast", "toneInBoth", "toneInNeither")], [0, 1, -1, -1])
 
     def test_an_hour_through_the_converter_stays_in_step(self):
         hour = self.out["hour"]

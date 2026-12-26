@@ -77,16 +77,32 @@ final class SystemAudioHardware: AudioHardware {
 
     func openBoth(microphone: Bool, deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
         let own = Self.processObject(getpid())
-        let tap = CATapDescription(monoGlobalTapButExcludeProcesses: own == kAudioObjectUnknown ? [] : [own])
+        let others = own == kAudioObjectUnknown ? [] : [own]
         let input = microphone ? Self.device(kAudioHardwarePropertyDefaultInputDevice).flatMap { $0.inputStreams > 0 ? $0 : nil } : nil
-        return try Run(tap: tap, input: input, deliver: deliver) { [weak self] in self?.changed?() }
+        let streams = input.map { Self.channels($0.id) } ?? []
+        let tap = tapChannels(besides: streams) == 2 ? CATapDescription(stereoGlobalTapButExcludeProcesses: others)
+            : CATapDescription(monoGlobalTapButExcludeProcesses: others)
+        let run = try Run(tap: tap, input: input, microphone: streams, deliver: deliver) { [weak self] in self?.changed?() }
+        if !run.ordered {
+            // The device does not say which stream is which: listen for the probe's tone.
+            run.listen()
+            let result = probe()
+            guard let found = streamWithTone(run.strengths()) else {
+                debanLog("Deban system audio: the streams cannot be told apart \(run.facts)")
+                run.close()
+                throw AudioFailure(call: "stream order", status: 0, refused: result == .silent)
+            }
+            run.use(found, by: "tone")
+        }
+        debanLog("Deban system audio: opened \(run.facts)")
+        return run
     }
 
     func openMicrophone(deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
         guard let input = Self.device(kAudioHardwarePropertyDefaultInputDevice), input.inputStreams > 0 else {
             throw AudioFailure(call: "default input", status: 0, refused: false)
         }
-        return try Run(tap: nil, input: input, deliver: deliver) { [weak self] in self?.changed?() }
+        return try Run(tap: nil, input: input, microphone: [], deliver: deliver) { [weak self] in self?.changed?() }
     }
 
     /// The way the trial showed to tell "not allowed" from "nothing is playing": a
@@ -94,11 +110,15 @@ final class SystemAudioHardware: AudioHardware {
     /// listens for it. The sound is 15 Hz, quiet and faded in and out, so that it
     /// cannot be heard even where the muting does not take. Nothing is played
     /// unless the muting tap stands.
-    func probe() -> ProbeResult {
+    func probe() -> ProbeResult { probe(frequency: ProbeTone.frequency) }
+
+    /// The product listens at 15 Hz only. The first real test also tries the pitch of
+    /// the trial, muted as ever, once the permission is known to be there.
+    func probe(frequency: Double) -> ProbeResult {
         guard let program = Bundle.main.executableURL else { return .unavailable }
         let helper = Process(), words = Pipe(), answers = Pipe()
         helper.executableURL = program
-        helper.arguments = [ProbeTone.flag]
+        helper.arguments = [ProbeTone.flag, String(Int(frequency))]
         helper.standardInput = words
         helper.standardOutput = answers
         let ready = DispatchSemaphore(value: 0)
@@ -122,7 +142,7 @@ final class SystemAudioHardware: AudioHardware {
         let lock = NSLock()
         var samples: [Float] = []
         var rate = 48_000.0
-        guard let run = try? Run(tap: only, input: nil, deliver: { block in
+        guard let run = try? Run(tap: only, input: nil, microphone: [], deliver: { block in
             lock.lock(); samples.append(contentsOf: block.system); rate = block.rate; lock.unlock()
         }, changed: nil) else { return .unavailable }
         defer { run.close() }
@@ -140,7 +160,54 @@ final class SystemAudioHardware: AudioHardware {
         try? words.fileHandleForWriting.write(contentsOf: Data("off\n".utf8))
         Thread.sleep(forTimeInterval: 0.1)
         if during.isEmpty { return .unavailable }
-        return ProbeTone.heard(before: before, during: during, rate: rate) ? .heard : .silent
+        return ProbeTone.heard(before: before, during: during, rate: rate, frequency: frequency) ? .heard : .silent
+    }
+
+    static func channels(_ device: AudioObjectID) -> [Int] {
+        var address = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+        defer { raw.deallocate() }
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, raw) == noErr else { return [] }
+        return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self)).map { Int($0.mNumberChannels) }
+    }
+
+    /// Which stream is the computer's sound, once that is known. Until then what
+    /// arrives is only listened to for the probe's tone.
+    private final class Order {
+        private let lock = NSLock()
+        private var tap: Int?
+        private var streams = 0
+        private var kept: [[Float]] = []
+        private var listening = false
+
+        func set(_ index: Int, of count: Int) { lock.lock(); tap = index; streams = count; listening = false; kept = []; lock.unlock() }
+        func listen() { lock.lock(); listening = true; kept = []; lock.unlock() }
+
+        var index: Int? { lock.lock(); defer { lock.unlock() }; return tap }
+
+        func split(_ list: UnsafeMutableAudioBufferListPointer) -> (microphone: [Float], system: [Float]) {
+            lock.lock(); defer { lock.unlock() }
+            if let tap, list.count == streams {
+                return (streams > 1 ? Run.mono(list[tap == 0 ? 1 : 0]) : [], Run.mono(list[tap]))
+            }
+            if listening {
+                if kept.count != list.count { kept = [[Float]](repeating: [], count: list.count) }
+                for i in 0..<list.count where kept[i].count < 480_000 { kept[i] += Run.mono(list[i]) }
+            }
+            return ([], [])  // nothing is passed on that might be the other channel
+        }
+
+        /// For each stream, the strongest the probe's tone was in any fifth of a second.
+        func strengths(rate: Double) -> [Double] {
+            lock.lock(); defer { lock.unlock() }
+            let size = max(1, Int(rate / 5))
+            return kept.map { samples in
+                stride(from: 0, to: max(0, samples.count - size + 1), by: size)
+                    .map { ProbeTone.strength(Array(samples[$0..<$0 + size]), rate: rate) }.max() ?? 0
+            }
+        }
     }
 
     /// One tap (or none) and one input (or none). With both they sit in a private
@@ -154,9 +221,22 @@ final class SystemAudioHardware: AudioHardware {
         private let queue = DispatchQueue(label: "ai.deban.audio-run")
         private var watches: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
         private let lock = NSLock()
+        private let order = Order()
+        private var rate = Float64(48_000)
+        private(set) var facts: [String: Any] = [:]
 
-        init(tap description: CATapDescription?, input: Device?, deliver: @escaping (SoundBlock) -> Void,
-             changed: (() -> Void)?) throws {
+        var ordered: Bool { facts["identifiedBy"] != nil }
+        func listen() { order.listen() }
+        func strengths() -> [Double] { order.strengths(rate: rate) }
+        func use(_ tapIndex: Int, by: String) {
+            let streams = (facts["streams"] as? [Int])?.count ?? 0
+            order.set(tapIndex, of: streams > 0 ? streams : 2)
+            facts["tapStream"] = tapIndex
+            facts["identifiedBy"] = by
+        }
+
+        init(tap description: CATapDescription?, input: Device?, microphone streams: [Int],
+             deliver: @escaping (SoundBlock) -> Void, changed: (() -> Void)?) throws {
             hasMicrophone = input != nil
             do {
                 if let description {
@@ -183,25 +263,44 @@ final class SystemAudioHardware: AudioHardware {
                 } else if let input {
                     device = input.id
                 }
-                var rate = Float64(48_000)
                 _ = SystemAudioHardware.read(device, kAudioDevicePropertyNominalSampleRate, &rate)
-                let microphoneStreams = input?.inputStreams ?? 0
                 let tapped = description != nil
+                facts["rate"] = rate
+                if tapped {
+                    let layout = SystemAudioHardware.channels(device)
+                    var format = AudioStreamBasicDescription()
+                    _ = SystemAudioHardware.read(tap, kAudioTapPropertyFormat, &format)
+                    facts["streams"] = layout
+                    facts["tapChannels"] = Int(format.mChannelsPerFrame)
+                    facts["tapRate"] = format.mSampleRate
+                    if input == nil {
+                        order.set(max(0, layout.count - 1), of: max(1, layout.count))  // there is only the tap
+                        facts["identifiedBy"] = "only-stream"
+                    } else if let found = tapStream(device: layout, tap: Int(format.mChannelsPerFrame), microphone: streams) {
+                        order.set(found, of: layout.count)
+                        facts["tapStream"] = found
+                        facts["identifiedBy"] = "channels"
+                    }
+                } else {
+                    facts["identifiedBy"] = "microphone-only"
+                }
+                let order = self.order, rate = self.rate
                 // Creating this is what makes macOS ask; it returns when the person has answered.
                 try check("AudioDeviceCreateIOProcIDWithBlock",
                           AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, buffers, _, _, _ in
                     let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffers))
-                    // The sub-device's streams come first, the tap's last.
-                    let system = tapped && list.count > microphoneStreams ? Self.mono(list[list.count - 1]) : []
-                    let microphone = microphoneStreams > 0 && list.count > 0 ? Self.mono(list[0]) : []
-                    deliver(SoundBlock(microphone: microphone, system: system, rate: rate))
+                    let sound = tapped ? order.split(list) : (microphone: list.count > 0 ? Self.mono(list[0]) : [], system: [])
+                    deliver(SoundBlock(microphone: sound.microphone, system: sound.system, rate: rate))
                 })
                 try check("AudioDeviceStart", AudioDeviceStart(device, proc))
                 if let changed {
                     watch(device, kAudioDevicePropertyDeviceIsAlive, changed)
                     watch(device, kAudioDevicePropertyNominalSampleRate, changed)
                     if tapped { watch(tap, kAudioTapPropertyFormat, changed) }
-                    if let input, tapped { watch(input.id, kAudioDevicePropertyDeviceIsAlive, changed) }
+                    if let input, tapped {
+                        watch(input.id, kAudioDevicePropertyDeviceIsAlive, changed)
+                        watch(input.id, kAudioDevicePropertyNominalSampleRate, changed)  // a headset going into call mode
+                    }
                 }
             } catch {
                 close()
@@ -269,7 +368,7 @@ enum ProbeTone {
     static let level: Float = 0.01
 
     /// How strong the probe's frequency is in a piece of sound.
-    static func strength(_ samples: [Float], rate: Double) -> Double {
+    static func strength(_ samples: [Float], rate: Double, frequency: Double = ProbeTone.frequency) -> Double {
         guard samples.count > 100, rate > 0 else { return 0 }
         let w = 2 * Double.pi * frequency / rate, c = 2 * cos(w)
         var a = 0.0, b = 0.0
@@ -281,12 +380,14 @@ enum ProbeTone {
         return 2 * (max(0, a * a + b * b - c * a * b)).squareRoot() / Double(samples.count)
     }
 
-    static func heard(before: [Float], during: [Float], rate: Double) -> Bool {
-        let on = strength(during, rate: rate), off = strength(before, rate: rate)
+    static func heard(before: [Float], during: [Float], rate: Double, frequency: Double = ProbeTone.frequency) -> Bool {
+        let on = strength(during, rate: rate, frequency: frequency), off = strength(before, rate: rate, frequency: frequency)
         return on > 0.002 && on > 8 * off
     }
 
     static func run() -> Never {
+        // 1870 Hz only when asked by name, by the first real test; its listener mutes it.
+        let pitch = CommandLine.arguments.last == "1870" ? 1870.0 : frequency
         setvbuf(stdout, nil, _IONBF, 0)
         let engine = AVAudioEngine()
         let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
@@ -299,7 +400,7 @@ enum ProbeTone {
             for frame in 0..<Int(frames) {
                 gain += max(-step, min(step, wanted - gain))
                 let value = gain * Float(sin(phase))
-                phase += 2 * Double.pi * frequency / rate
+                phase += 2 * Double.pi * pitch / rate
                 if phase > 2 * Double.pi { phase -= 2 * Double.pi }
                 for buffer in buffers { buffer.mData!.assumingMemoryBound(to: Float32.self)[frame] = value }
             }
