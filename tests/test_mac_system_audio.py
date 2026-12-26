@@ -89,12 +89,14 @@ final class Trial {
     var words: [String] = [], system = 0, microphone = 0, loud = 0, switched = 0
     var capture: TapCapture!
 
-    init(screenAllowed: Bool = false, microphone wanted: Bool = true, _ setUp: (Computer) -> Void = { _ in }) {
+    var confirmed = 0
+    init(screenAllowed: Bool = false, microphone wanted: Bool = true, unanswered: Bool = true, _ setUp: (Computer) -> Void = { _ in }) {
         var timing = TapCapture.Timing()
         timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.5
-        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5
+        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5; timing.slow = 2
         setUp(computer)
-        capture = TapCapture(hardware: computer, screenAllowed: { screenAllowed }, timing: timing)
+        capture = TapCapture(hardware: computer, screenAllowed: { screenAllowed }, timing: timing, unanswered: { unanswered },
+                             answered: { [weak self] in self?.confirmed += 1 })
         capture.start(microphone: wanted, send: { [self] tag, samples in
             lock.lock(); defer { lock.unlock() }
             if tag == TapCapture.system { system += samples.count; if samples.contains(where: { abs($0) > 0.01 }) { loud += 1 } }
@@ -183,6 +185,50 @@ out["withdrawn"] = [during, t.after(1.8), t.end()]
 t = Trial { $0.noMicrophone = true }
 out["noMicrophone"] = [t.after(0.8), t.end()]
 
+question = DispatchSemaphore(value: 0)
+t = Trial(unanswered: false) { $0.answer = question }          // asked before: a device that is slow to open
+during = t.after(0.8)
+question.signal()
+out["slowStart"] = [during, t.after(0.8), t.end()]
+out["confirmed"] = t.confirmed
+
+// Before a meeting: the questions, one after the other, and how long it waits.
+func ask(_ computer: Computer?, mic: ((@escaping () -> Void) -> Void)?, limit: Double) -> [String: Any] {
+    let began = Date()
+    let answered = awaitAnswers(microphone: mic, computer: computer, limit: limit)
+    let took = Date().timeIntervalSince(began)
+    Thread.sleep(forTimeInterval: 0.2)
+    return ["answered": answered, "took": took, "opened": computer?.both ?? 0, "open": computer?.open ?? 0]
+}
+func later(_ seconds: Double) -> ((@escaping () -> Void) -> Void) {
+    { done in DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { done() } }
+}
+var before: [String: Any] = [:]
+before["nothingToAsk"] = ask(nil, mic: nil, limit: 2)
+var c = Computer()
+before["both"] = ask(c, mic: later(0.3), limit: 3)
+c = Computer()
+var asked = DispatchSemaphore(value: 0)
+c.answer = asked
+DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { asked.signal() }
+before["answeredInTime"] = ask(c, mic: nil, limit: 3)
+c = Computer()
+asked = DispatchSemaphore(value: 0)
+c.answer = asked
+before["nobodyAnswers"] = ask(c, mic: nil, limit: 0.6)
+asked.signal()                                                  // answered after the meeting has begun
+Thread.sleep(forTimeInterval: 0.3)
+before["closedLate"] = c.open
+c = Computer()
+before["microphoneNeverAnswered"] = ask(c, mic: { _ in }, limit: 0.6)
+c = Computer()
+c.failures = [AudioFailure(call: "x", status: 1, refused: true)]
+before["refused"] = ask(c, mic: nil, limit: 2)
+c = Computer()
+c.failures = [AudioFailure(call: "x", status: 1, refused: false)]
+before["broke"] = ask(c, mic: nil, limit: 2)
+out["before"] = before
+
 // An hour of blocks through the converter: what comes out stays in step with what went in.
 let a = Resampler(), b = Resampler()
 var inside = 0, first = 0, second = 0
@@ -256,6 +302,27 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertGreater(after["system"], 3_000)
         self.assertEqual(after["open"], 1)                   # the microphone's own run has gone
         self.assertEqual(last["open"], 0)
+
+    def test_a_slow_start_after_the_answer_is_not_taken_for_the_question(self):
+        during, after, _ = self.out["slowStart"]
+        self.assertEqual(during["words"], [])                # no question, nothing marked as missing
+        self.assertGreater(during["microphone"], 3_000)      # and the microphone does not wait
+        self.assertEqual(after["words"], [])
+        self.assertEqual(self.out["confirmed"], 1)
+
+    def test_before_a_meeting_the_questions_are_answered_first_or_waited_for_a_while(self):
+        before = self.out["before"]
+        self.assertEqual([before["nothingToAsk"]["answered"], before["nothingToAsk"]["opened"]], [True, 0])
+        for name, answered in (("both", True), ("answeredInTime", True), ("refused", True), ("broke", False),
+                               ("nobodyAnswers", False)):
+            self.assertEqual([before[name]["answered"], before[name]["open"]], [answered, 0], name)  # nothing left recording
+        self.assertGreaterEqual(before["both"]["took"], 0.3)
+        self.assertGreaterEqual(before["answeredInTime"]["took"], 0.4)
+        self.assertAlmostEqual(before["nobodyAnswers"]["took"], 0.6, delta=0.25)
+        self.assertEqual(before["closedLate"], 0)
+        # One limit for both: no time left, the second is not even asked before the meeting.
+        self.assertAlmostEqual(before["microphoneNeverAnswered"]["took"], 0.6, delta=0.25)
+        self.assertEqual(before["microphoneNeverAnswered"]["opened"], 0)
 
     def test_ending_the_meeting_does_not_wait_for_the_answer(self):
         _, last = self.out["stoppedWhileAsked"]

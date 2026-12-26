@@ -15,6 +15,7 @@ if data.exists() and any(data.iterdir()):
     sys.exit("MC_DATA_DIR must be empty")
 data.mkdir(parents=True, exist_ok=True)
 os.environ["MC_DESKTOP_NATIVE_AUDIO"] = "1"  # the window then behaves as in the app
+os.environ["MC_APP_NAME"] = "Deban"         # as the Mac app gives it, from its Info.plist
 
 import uvicorn
 

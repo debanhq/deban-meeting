@@ -49,6 +49,16 @@ test('a first meeting asks the other questions first, and dismissing any one can
   }
 })
 
+test('a yes waits for the system questions before the meeting is confirmed', async () => {
+  const x = io(settled, { 'connector-start': { ok: true } })
+  const order = []
+  const post = x.post
+  x.post = async (path, body) => { order.push(path); return post(path, body) }
+  x.prepare = async (id) => { await new Promise((r) => setTimeout(r, 30)); order.push(`prepared ${id}`) }
+  await answerStart(x, 'r5')
+  assert.deepEqual(order, ['prepared r5', '/connector/start/r5/confirm'])
+})
+
 test('the third button disconnects, and confirms nothing', async () => {
   const x = io(settled, { 'connector-start': { ok: false, disconnect: true } })
   await answerStart(x, 'r4')

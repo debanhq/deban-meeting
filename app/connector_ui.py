@@ -32,6 +32,10 @@ def add_routes(app):
     def confirm_start(request_id: str):
         return _done(connector.confirm_start(request_id))
 
+    @app.post("/api/connector/start/{request_id}/hold")
+    def hold_start(request_id: str):
+        return _done(connector.hold_start(request_id))
+
     @app.post("/api/connector/start/{request_id}/cancel")
     def cancel_start(request_id: str):
         return _done(connector.cancel_start(request_id))

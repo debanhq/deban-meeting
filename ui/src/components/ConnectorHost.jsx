@@ -12,6 +12,7 @@ import { api, post } from '../api.js'
 import { T, getUiLang } from '../i18n.js'
 import { isImeKey } from '../keyboard.js'
 import { answerPair, answerStart } from '../connectorFlow.js'
+import { answerSoundQuestions, macBridge } from '../macShell.js'
 import { connectorText } from '../connectorStrings.js'
 
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
@@ -86,6 +87,13 @@ export default function ConnectorHost() {
     handling.current = current
     const io = {
       api, ask,
+      prepare: async (id) => {
+        if (!macBridge()) return
+        await post(`/connector/start/${id}/hold`, {}, { quiet: true })  // the request waits with us
+        const cfg = await api('/settings', { quiet: true })
+        await answerSoundQuestions(cfg?.mic_enabled !== false,
+          (on) => window.dispatchEvent(new CustomEvent('deban-asking-sound', { detail: on })))
+      },
       // A question that went away is not answered with no on the next one's behalf.
       post: (path, body) => handling.current === 'gone' ? null : post(path, body, { quiet: true }),
     }

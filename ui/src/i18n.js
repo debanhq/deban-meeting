@@ -2,6 +2,7 @@ import { authFetch } from './auth.js'
 import { CONSENT_STRINGS } from './consentStrings.js'
 import { EXPLAIN_STRINGS } from './explainStrings.js'
 import { CAPTURE_STRINGS } from './captureStrings.js'
+import { named } from './appName.js'
 
 let toTraditional = null
 let traditionalLoad = null
@@ -481,8 +482,8 @@ syncServerLang(lang)
 export function T(key, ...args) {
   // Written-out Traditional Chinese wins over character conversion.
   const own = lang === 'zh-Hant' ? CONSENT_STRINGS['zh-Hant'][key] ?? EXPLAIN_STRINGS['zh-Hant'][key] ?? CAPTURE_STRINGS['zh-Hant'][key] : undefined
-  if (own !== undefined) return typeof own === 'function' ? own(...args) : own
+  if (own !== undefined) return named(typeof own === 'function' ? own(...args) : own)
   const v = I18N[lang][key] ?? I18N.zh[key] ?? key
   const text = typeof v === 'function' ? v(...args) : v
-  return lang === 'zh-Hant' && toTraditional && typeof text === 'string' ? toTraditional(text) : text
+  return named(lang === 'zh-Hant' && toTraditional && typeof text === 'string' ? toTraditional(text) : text)
 }

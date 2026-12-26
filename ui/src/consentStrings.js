@@ -63,7 +63,7 @@ export const CONSENT_STRINGS = {
     translateDefaultHint: 'Live captions only: when off, captions are not translated. Alerts, suggested replies and the meeting summary are in the meeting language. When your interface language is different, alerts add a line saying what you are being asked, suggested replies show what they mean, and the summary, decisions and to-dos also appear in your language. Topic summaries and meeting titles are in the meeting language only.',
     desktopScreenHint: 'Allow Screen & System Audio Recording, so Deban can hear the meeting. System audio from other apps is also captured. If capture is unavailable after granting access, reopen Deban.',
     desktopScreenRequested: 'If no permission prompt appears, open System Settings and allow Deban under Screen & System Audio Recording.',
-    unrecoveredBanner: (n) => `Meeting recordings that couldn’t be recovered: ${n}. The backups are kept. Check your free disk space. Deban Meeting will try again at the next start.`,
+    unrecoveredBanner: (n) => `Meeting recordings that couldn’t be recovered: ${n}. The backups are kept. Check your free disk space. {app} will try again at the next start.`,
     copyStoppedBanner: 'No recording backup: less than 2 GB free, or it can’t be written. The meeting goes on, but if the disk fills up, the recording can’t be saved when it ends. Please free up disk space.',
     undeletedBanner: (n) => `${n} file(s) of erased items were not deleted. See Settings → Data & backup.`,
     undeletedTitle: 'The records are erased, but these files were not deleted: they are in use, outside this data folder, or cannot be found. Delete them yourself, or close the program using them and try again.',

@@ -107,6 +107,20 @@ print(json.dumps([channel, samples.tolist(), source.read(), said]))
             else:           # a fast one is not cut: it runs ahead by its own drift, as it always has
                 self.assertAlmostEqual(behind, -2 * 3600 * 200e-6, delta=0.1)
 
+    def test_the_systems_questions_name_the_app_as_the_system_lists_it(self):
+        import plistlib
+        import re
+        plist = plistlib.loads((ROOT / "native/mac/Info.plist").read_bytes())
+        name = plist["CFBundleDisplayName"]
+        for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
+            self.assertRegex(plist[key], rf"^{name} (uses|records) ", key)
+        build = (ROOT / "scripts/build-macos.sh").read_text()
+        for language in ("en", "zh-Hans", "zh-Hant", "ja"):
+            text = (ROOT / f"native/mac/lproj/{language}.lproj/InfoPlist.strings").read_text(encoding="utf-8")
+            self.assertRegex(text, r'(?m)^NSAudioCaptureUsageDescription = "\{app\} [^"]+";$', language)
+            self.assertIn(language, re.search(r"for language in ([^;]+); do", build)[1])
+        self.assertIn("CFBundleDisplayName", build)
+
     @unittest.skipUnless(hasattr(os, 'mkfifo'), 'POSIX FIFO required')
     def test_mac_waits_for_fifo_writer(self):
         code = """

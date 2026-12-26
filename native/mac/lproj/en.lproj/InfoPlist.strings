@@ -1,0 +1,2 @@
+// {app} is filled in from Info.plist's display name when the app is built.
+NSAudioCaptureUsageDescription = "{app} records the sound your computer plays during a meeting, to write down what others say. This includes sound from other apps. The screen is not recorded.";

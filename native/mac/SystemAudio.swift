@@ -120,6 +120,29 @@ private final class Opening {
     }
 }
 
+/// Before a meeting begins: puts the questions macOS has not had answered, one after
+/// the other, and waits for the answers, `limit` seconds at most for both. Nothing
+/// is recorded. What is still unanswered then counts as not allowed, and the meeting
+/// records what is. True: the computer's sound has been answered (or nothing to ask).
+func awaitAnswers(microphone: ((@escaping () -> Void) -> Void)?, computer: AudioHardware?, limit: Double) -> Bool {
+    let until = Date().addingTimeInterval(limit)
+    if let microphone {
+        let answered = DispatchSemaphore(value: 0)
+        microphone { answered.signal() }
+        _ = answered.wait(timeout: .now() + max(0, until.timeIntervalSinceNow))
+    }
+    guard let computer else { return true }
+    if until.timeIntervalSinceNow <= 0 { return false }
+    let opening = Opening { try computer.openBoth(microphone: false) { _ in } }
+    let result = opening.wait(max(0, until.timeIntervalSinceNow))
+    opening.abandon()  // closes it, now or when it comes
+    switch result {
+    case .success: return true
+    case .failure(let error): return (error as? AudioFailure)?.refused ?? false
+    case nil: return false
+    }
+}
+
 /// One try, for the first-use guide: asks macOS if it has not been asked, then looks
 /// whether the computer's sound arrives. Nil: it could not be told.
 func computerSoundAllowed(_ hardware: AudioHardware) -> Bool? {
@@ -141,6 +164,7 @@ func computerSoundAllowed(_ hardware: AudioHardware) -> Bool? {
 final class TapCapture {
     struct Timing {
         var waiting = 1.0        // no answer from the system for this long: the person is being asked
+        var slow = 10.0          // the same, when they have answered before: something else is asking
         var firstCheck = 2.0     // silence this long after opening: is it allowed?
         var again = 30.0         // and again while the silence lasts
         var stall = 2.0          // nothing at all arriving: build it again
@@ -154,6 +178,8 @@ final class TapCapture {
     private let hardware: AudioHardware
     private let timing: Timing
     private let screenAllowed: () -> Bool
+    private let unanswered: () -> Bool    // whether macOS has yet to have its question answered
+    private let answered: () -> Void
     private let lock = NSLock()
     private let wake = DispatchSemaphore(value: 0)
     private let ended = DispatchSemaphore(value: 0)
@@ -168,10 +194,13 @@ final class TapCapture {
     private let computerResampler = Resampler(), microphoneResampler = Resampler()
     private var told: SoundWord?
 
-    init(hardware: AudioHardware, screenAllowed: @escaping () -> Bool, timing: Timing = Timing()) {
+    init(hardware: AudioHardware, screenAllowed: @escaping () -> Bool, timing: Timing = Timing(),
+         unanswered: @escaping () -> Bool = { true }, answered: @escaping () -> Void = {}) {
         self.hardware = hardware
         self.screenAllowed = screenAllowed
         self.timing = timing
+        self.unanswered = unanswered
+        self.answered = answered
     }
 
     func start(microphone: Bool, send: @escaping (UInt8, [Float]) -> Void, say: @escaping (SoundWord) -> Void,
@@ -261,10 +290,9 @@ final class TapCapture {
             var result = opening.wait(timing.tick)
             while result == nil {
                 if isStopped { opening.abandon(); spare?.abandon(); return }
-                if Date().timeIntervalSince(asked) >= timing.waiting && told != .computerWaiting {
-                    tell(.computerWaiting, say)
-                    spare = alone(microphone)
-                }
+                let so = Date().timeIntervalSince(asked)
+                if so >= timing.waiting && spare == nil { spare = alone(microphone) }  // the microphone does not wait
+                if so >= (unanswered() ? timing.waiting : timing.slow) { tell(.computerWaiting, say) }
                 drain(send)
                 result = opening.wait(timing.tick)
             }
@@ -293,6 +321,7 @@ final class TapCapture {
                 continue
             }
             if isStopped { run.close(); return }
+            answered()
             failures = 0
             accept(token)
             if microphone && !run.hasMicrophone { say(.microphoneMissing) }

@@ -20,6 +20,12 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     // or the same as a launch argument, overrides it.
     static let switchKey = "DebanSystemAudio"
     static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
+    static let askedKey = "DebanComputerSoundAsked"  // macOS has had its question about it answered
+    /// Chosen in the window by someone who was offered it, and undone there.
+    static var oldWayChosen: Bool {
+        UserDefaults.standard.string(forKey: switchKey) == "screen"
+            && Bundle.main.object(forInfoDictionaryKey: switchKey) as? String != "screen"
+    }
     static var throughTap: Bool {
         let chosen = UserDefaults.standard.string(forKey: switchKey)
             ?? Bundle.main.object(forInfoDictionaryKey: switchKey) as? String
@@ -123,7 +129,9 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         announce()
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic != .authorized { say(.microphoneMissing) }
-        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { CGPreflightScreenCaptureAccess() })
+        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { CGPreflightScreenCaptureAccess() },
+                                 unanswered: { !UserDefaults.standard.bool(forKey: Self.askedKey) },
+                                 answered: { UserDefaults.standard.set(true, forKey: Self.askedKey) })
         capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
             send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
         }, say: { [self] word in

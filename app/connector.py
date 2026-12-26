@@ -402,6 +402,16 @@ class Connector:
         self.quiet_until = time.time() + QUIET_SECONDS
         store.not_agreed(UNAGREED_LIMIT)
 
+    def hold_start(self, request_id: str) -> bool:
+        """The person said yes, and macOS is asking them something first: the
+        request does not run out while they answer."""
+        with self.lock:
+            request = self.request
+            if not request or request["id"] != request_id or request["status"] != "waiting":
+                return False
+            request["expires"] = max(request["expires"], time.time() + 75)
+            return True
+
     def cancel_start(self, request_id: str) -> bool:
         with self.lock:
             request = self.request

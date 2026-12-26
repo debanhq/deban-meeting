@@ -6,7 +6,7 @@ import { api, post } from './api.js'
 import { authFetch, events, onRefused } from './auth.js'
 import { prepareCapture } from './capture.js'
 import { confirmBeforeStart, aiNotice } from './consent.js'
-import { macBridge, openScreenRecordingSettings } from './macShell.js'
+import { answerSoundQuestions, macBridge, openScreenRecordingSettings } from './macShell.js'
 import Live from './views/Live.jsx'
 import History from './views/History.jsx'
 import Library from './views/Library.jsx'
@@ -125,6 +125,7 @@ export default function App() {
   const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
   const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
   const [screenInstead, setScreenInstead] = useState(false)
+  const [askingSound, setAskingSound] = useState(false)  // macOS is asking, and the meeting waits
   const [screenGranted, setScreenGranted] = useState(false)  // someone who gave screen recording before
   const showAiNotice = () => api('/consent', { quiet: true }).then((state) => { if (state?.ai) return aiNotice(state.ai) })
   // A connection saved before this notice existed: show it once the app is open.
@@ -397,6 +398,8 @@ export default function App() {
               start: () => ({ enableMic: async () => {}, disableMic: () => {}, close: () => {}, stop: async () => {} }) }
           : await prepareCapture()
         const mic = !!opts.mic
+        // In the Mac app nothing begins, and no time is counted, until macOS has had its answers.
+        if (window.__DEBAN_DESKTOP__ === true) await answerSoundQuestions(mic, setAskingSound)
         if (mic) {
           await candidate.enableMic(() => {
             if (capture.current) void post('/meeting/mic', { on: false })
@@ -453,6 +456,12 @@ export default function App() {
       }
     },
   }
+
+  useEffect(() => {
+    const asking = (e) => setAskingSound(!!e.detail)
+    window.addEventListener('deban-asking-sound', asking)
+    return () => window.removeEventListener('deban-asking-sound', asking)
+  }, [])
 
   useEffect(() => {
     if (!sound.computer || !macBridge()) return
@@ -580,11 +589,12 @@ export default function App() {
           {undeleted > 0 && <div className="live-notice" role="status" data-notice="undeleted">{T('undeletedBanner', undeleted)}</div>}
           {copyStopped && <div className="live-notice warn" role="status" data-notice="copy-stopped">{T('copyStoppedBanner')}</div>}
           {unrecovered > 0 && <div className="live-notice warn" role="status" data-notice="unrecovered">{T('unrecoveredBanner', unrecovered)}</div>}
+          {askingSound && <div className="live-notice warn" role="alert" data-notice="asking-sound">{T('sound_asking_first')}</div>}
           {sound.computer && <div className="live-notice warn" role="alert" data-notice="computer-sound" data-reason={sound.computer}>
             {T(`sound_computer_${sound.computer}`)}
-            {sound.computer !== 'waiting' && sound.computer !== 'lost' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {(sound.computer === 'denied' || sound.computer === 'unsure') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {/* Only for someone who gave screen recording already, and only by their own press. */}
-            {screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
+            {(sound.computer === 'denied' || sound.computer === 'unsure') && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
           </div>}
           {sound.microphone && <div className="live-notice warn" role="alert" data-notice="microphone-sound">
             {T('sound_microphone')}

@@ -45,6 +45,15 @@ export default function Settings({ mode, llmOn }) {
   const [version, setVersion] = useState(null)
   const [consent, setConsent] = useState(null)
   const [permissionError, setPermissionError] = useState(false)
+  const [oldWay, setOldWay] = useState(false)  // computer sound recorded through screen recording, by choice
+  const [throughTap, setThroughTap] = useState(false)  // the system audio permission alone
+  const soundStatus = () => {
+    if (macBridge()) macBridge().postMessage('status').then((value) => {
+      setOldWay(!!value?.oldWayChosen)
+      setThroughTap(!!value && value.screen === null && value.computer !== undefined)
+    }).catch(() => {})
+  }
+  useEffect(soundStatus, [])
   useEffect(() => {
     api('/settings').then(setCfg)
     api('/consent').then(setConsent)
@@ -136,10 +145,15 @@ export default function Settings({ mode, llmOn }) {
         </div>
       </>}
       {macBridge() && <div className="toggle-row" data-setting="screen-permission">
-        <span>{T('screenPermission')}</span><InfoTip>{T('screenPermissionHint')}</InfoTip>
+        <span>{T(throughTap ? 'computerPermission' : 'screenPermission')}</span><InfoTip>{T(throughTap ? 'computerPermissionHint' : 'screenPermissionHint')}</InfoTip>
         <button onClick={() => { setPermissionError(false); openScreenRecordingSettings().catch(() => setPermissionError(true)) }}>{T('openSystemSettings')}</button>
       </div>}
       {permissionError && <div className="hint warn" role="alert">{T('desktopPermissionError')}</div>}
+      {/* Only for someone who pressed "the old way": otherwise there is nothing to undo. */}
+      {oldWay && <div className="toggle-row" data-setting="old-way">
+        <span>{T('settingsOldWay')}</span><InfoTip>{T('settingsOldWayHint')}</InfoTip>
+        <button onClick={() => macBridge().postMessage('useSystemAudio').then(soundStatus).catch(() => setPermissionError(true))}>{T('useSystemAudio')}</button>
+      </div>}
       </Lock>
       </div>
 

@@ -166,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         var env = ProcessInfo.processInfo.environment
         env["MC_PORT"] = String(port)
         env["MC_DESKTOP_NATIVE_AUDIO"] = "1"
+        env["MC_APP_NAME"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
         env["MC_AUDIO_FIFO"] = pipe.path
         env["PYTHONNOUSERSITE"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -209,7 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
               message.frameInfo.securityOrigin.host == "127.0.0.1",
               message.frameInfo.securityOrigin.port == Int(port),
               let action = message.body as? String,
-              ["status", "screen", "screenSettings", "computer", "useScreenAudio", "mic", "micSettings", "onboardingDone"].contains(action) else {
+              ["status", "screen", "screenSettings", "computer", "useScreenAudio", "useSystemAudio", "prepareSound",
+               "prepareSoundAndMic", "mic", "micSettings", "onboardingDone"].contains(action) else {
             replyHandler(nil, "Invalid request"); return
         }
         if action == "onboardingDone" {
@@ -228,10 +230,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             replyHandler(permissionState(), nil)
             return
         }
+        if action == "useSystemAudio" {
+            UserDefaults.standard.removeObject(forKey: NativeAudioCapture.switchKey)  // from the next meeting
+            replyHandler(permissionState(), nil)
+            return
+        }
+        if action == "prepareSound" || action == "prepareSoundAndMic" {
+            // A meeting waits for this: whatever has not been asked, asked now and answered first.
+            let askMicrophone = action == "prepareSoundAndMic" && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+            let askComputer = throughTap && !UserDefaults.standard.bool(forKey: NativeAudioCapture.askedKey)
+            if !askMicrophone && !askComputer { replyHandler(permissionState(), nil); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                var hardware: AudioHardware?
+                if askComputer, #available(macOS 14.2, *) { hardware = SystemAudioHardware() }
+                let ask: ((@escaping () -> Void) -> Void) = { done in AVCaptureDevice.requestAccess(for: .audio) { _ in done() } }
+                if awaitAnswers(microphone: askMicrophone ? ask : nil, computer: hardware, limit: 60) && askComputer {
+                    UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey)
+                }
+                DispatchQueue.main.async { replyHandler(self.permissionState(), nil) }
+            }
+            return
+        }
         if action == "computer" {
             DispatchQueue.global(qos: .userInitiated).async {
                 if throughTap, #available(macOS 14.2, *), let heard = computerSoundAllowed(SystemAudioHardware()) {
                     UserDefaults.standard.set(heard, forKey: NativeAudioCapture.heardKey)
+                    UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey)  // it was answered
                 }
                 DispatchQueue.main.async { replyHandler(self.permissionState(), nil) }
             }
@@ -297,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             state["screenGranted"] = CGPreflightScreenCaptureAccess()
         } else {
             state["screen"] = CGPreflightScreenCaptureAccess()
+            state["oldWayChosen"] = NativeAudioCapture.oldWayChosen
         }
         return state
     }

@@ -455,6 +455,8 @@ try {
     window.webkit = { messageHandlers: { debanPermissions: { postMessage: async (what) => {
       window.__asked.push(what)
       if (what === 'computer') window.__state.computer = window.__answer === true
+      if (what === 'useSystemAudio') { window.__state.oldWayChosen = false; window.__state.screen = null; window.__state.computer = null }
+      if (what.startsWith('prepareSound') && window.__hold) await new Promise((resolve) => { window.__release = resolve })
       return { ...window.__state }
     } } } }
   })
@@ -465,11 +467,18 @@ try {
   const computer = mac.locator('[data-notice="computer-sound"]')
   await say('sound computer-waiting')
   await computer.waitFor()
-  assert.match(await computer.innerText(), /请先回答系统的询问/)
-  assert.equal(await computer.locator('button', { hasText: '打开系统设置' }).count(), 0)
+  assert.match(await computer.innerText(), /macOS 正在询问能不能录系统音频/)
+  await pause(500)
+  assert.equal(await computer.locator('button').count(), 0)            // nothing to press while macOS asks
+  await say('sound computer-lost')
+  assert.equal(await computer.locator('button').count(), 0)            // nor while it is being joined again
+  await say('sound computer-unsure')
   await computer.locator('[data-action="old-way"]').waitFor()          // screen recording was given before
+  assert.equal(await computer.locator('button', { hasText: '改用录屏权限录电脑声音' }).count(), 1)
   await say('sound computer-denied')
   assert.match(await computer.innerText(), /现在只录麦克风/)
+  assert.match(await computer.innerText(), /打开 Deban。/)                   // the name the system lists, from the app itself
+  assert.doesNotMatch(await mac.locator('body').innerText(), /\{app\}|Deban Meeting/)
   await mac.screenshot({ path: join(out, 'computer-denied.png') })
   const pressed = () => mac.evaluate(() => window.__asked.filter((w) => w !== 'status'))
   assert.deepEqual(await pressed(), [])                                 // nothing is pressed for the person
@@ -497,18 +506,58 @@ try {
   await pause(500)
   assert.equal(await computer.locator('[data-action="old-way"]').count(), 0)
   await call('/api/meeting/end', { method: 'POST' })
+  await until('gone', async () => (await computer.count()) === 0)
+  // Started in the window while macOS has not been answered: it waits, and says so.
+  await mac.locator('.sidenav nav .navlink').nth(0).click()
+  await mac.evaluate(() => { window.__hold = true })
+  await mac.getByRole('button', { name: '开始会议' }).last().click()
+  const asking = mac.locator('[data-notice="asking-sound"]')
+  for (let i = 0; i < 8 && !(await asking.count()); i++) {
+    await pause(600)
+    const yes = mac.locator('[data-consent] button.answer-yes, [data-consent] button.primary').first()
+    if (await yes.count() && await yes.isEnabled()) await yes.click()
+  }
+  await asking.waitFor()
+  assert.match(await asking.innerText(), /答完开始录音/)
+  await pause(800)
+  assert.equal(await mac.locator('button.end-btn').count(), 0)           // nothing begins before the answers
+  assert.equal(await computer.count(), 0)
+  await mac.screenshot({ path: join(out, 'asking-sound.png') })
+  await mac.evaluate(() => { window.__hold = false; window.__release() })
+  await mac.locator('button.end-btn').waitFor()
+  assert.equal(await asking.count(), 0)
+  await call('/api/meeting/end', { method: 'POST' })
+  await until('ended', async () => (await mac.locator('button.end-btn').count()) === 0)
+  // Settings: the way back is there only for someone who chose the old way.
+  const openSettings = () => mac.locator('.nav-foot button.navlink').click()
+  await openSettings()
+  await mac.locator('[data-setting="screen-permission"]').waitFor()
+  await until('the new words', async () => /电脑声音权限/.test(await mac.locator('[data-setting="screen-permission"]').innerText()))
+  assert.equal(await mac.locator('[data-setting="old-way"]').count(), 0)
+  await mac.locator('.settings-dialog .drawer-x').click()
+  await mac.evaluate(() => { window.__state.oldWayChosen = true; window.__state.screen = true; delete window.__state.computer })
+  await openSettings()
+  const wayBack = mac.locator('[data-setting="old-way"]')
+  await wayBack.waitFor()
+  assert.match(await mac.locator('[data-setting="screen-permission"]').innerText(), /录屏/)
+  await mac.screenshot({ path: join(out, 'old-way.png') })
+  await wayBack.locator('button', { hasText: '改用新方式' }).click()
+  await until('back', async () => (await wayBack.count()) === 0)
+  assert.equal((await pressed()).includes('useSystemAudio'), true)
+  await mac.locator('.settings-dialog .drawer-x').click()
   // The first-use guide: the system audio step, refused then allowed.
   await mac.addInitScript(() => { window.__DEBAN_DESKTOP__ = true })
   await mac.route('**/api/desktop/onboarding*', (route) => route.fulfill({ json: { completed: false } }))
   await mac.reload()
-  const step = mac.locator('.ob-step', { hasText: '系统声音' })
+  await mac.evaluate(() => { window.__state.computer = null; window.__state.screen = null })
+  const step = mac.locator('.ob-step', { hasText: '电脑声音' })
   await step.locator('button', { hasText: '设置权限' }).click()
   await step.locator('button', { hasText: '打开系统设置' }).waitFor()
   assert.match(await step.innerText(), /没有允许/)
   await mac.screenshot({ path: join(out, 'guide-computer.png') })
   await mac.evaluate(() => { window.__answer = true })
   await step.locator('button', { hasText: '再试一次' }).click()
-  await until('allowed', async () => (await mac.locator('.ob-step.ok', { hasText: '系统声音' }).count()) === 1)
+  await until('allowed', async () => (await mac.locator('.ob-step.ok', { hasText: '电脑声音' }).count()) === 1)
   assert.equal((await mac.evaluate(() => window.__asked)).includes('screen'), false)   // screen recording is never asked for
   await mac.close()
   assert.deepEqual(errors, [])

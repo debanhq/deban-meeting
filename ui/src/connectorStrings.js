@@ -1,10 +1,12 @@
 // Words about connected apps, in this file alone. The keys and what each says
 // are settled; change the wording only together with its four languages.
+import { named } from './appName.js'
+
 export const CONNECTOR_STRINGS = {
   zh: {
     conPairTitle: '允许 Orca 插件连接？',
     conPairFrom: '连接请求',
-    conPairBody: '有程序想以 Orca 插件的身份连接这台电脑上的 Deban Meeting。插件面板上的数字和这里一样，才允许。',
+    conPairBody: '有程序想以 Orca 插件的身份连接这台电脑上的 {app}。插件面板上的数字和这里一样，才允许。',
     conPairAllows: '允许后，它可以请求开始会议，每次都要您确认。它开始的会议，它能暂停、继续和结束，也能读到标题、起止时间、字幕、说话人名字、翻译、提醒、总结、决定和待办。它拿不到录音，也看不到别的会议和设置。',
     conPairWarn: '不是您自己在 Orca 里点的，或者数字不一样，请点“不允许”。之后不会再问，要用时到设置里重新允许。',
     conAllow: '允许',
@@ -18,12 +20,12 @@ export const CONNECTOR_STRINGS = {
     conAppName: 'Orca 插件',
     conSince: (date) => `${date} 连接`,
     conRevoke: '撤销连接',
-    conRevokeAsk: '撤销后，这个插件不能再开始会议，也读不到它以前开始的会议。会议仍留在 Deban Meeting 里，正在开的也不会停。插件已经读走的内容收不回来。之后不会再问您要不要连接，要用时在这里重新允许。',
+    conRevokeAsk: '撤销后，这个插件不能再开始会议，也读不到它以前开始的会议。会议仍留在 {app} 里，正在开的也不会停。插件已经读走的内容收不回来。之后不会再问您要不要连接，要用时在这里重新允许。',
     conNone: '还没有连接任何应用。',
     conPortBusy: '插件连不上，端口可能被别的程序占用了。请关掉那个程序，再到 Orca 里试一次。',
     conNotSaved: '这次连接没能存到磁盘，所以没有连接。请检查磁盘空间，再到 Orca 里试一次。',
     conUnsavedTitle: '撤销没有保存',
-    conRevokeUnsaved: '插件现在连不上了，但撤销没能存到磁盘，重启 Deban Meeting 后它可能又会连上。请检查磁盘空间，再到设置里点一次“撤销连接”。',
+    conRevokeUnsaved: '插件现在连不上了，但撤销没能存到磁盘，重启 {app} 后它可能又会连上。请检查磁盘空间，再到设置里点一次“撤销连接”。',
     conPaused: '已暂停（由 Orca 插件）',
     conStopped: '现在不会再弹出 Orca 插件的请求，因为您拒绝过它、撤销过连接，或者连续两次没同意或没回应。想再用，请点下面的按钮，再回到 Orca 里操作。',
     conResume: '重新允许询问',
@@ -31,7 +33,7 @@ export const CONNECTOR_STRINGS = {
   'zh-Hant': {
     conPairTitle: '要允許 Orca 外掛程式連接嗎？',
     conPairFrom: '連接要求',
-    conPairBody: '有程式想以 Orca 外掛程式的身分連接這台電腦上的 Deban Meeting。外掛程式面板上的數字和這裡一樣，才允許。',
+    conPairBody: '有程式想以 Orca 外掛程式的身分連接這台電腦上的 {app}。外掛程式面板上的數字和這裡一樣，才允許。',
     conPairAllows: '允許後，它可以要求開始會議，每次都要您確認。它開始的會議，它能暫停、繼續和結束，也能讀到標題、起訖時間、字幕、說話者名字、翻譯、提醒、總結、決定和待辦事項。它拿不到錄音，也看不到其他會議和設定。',
     conPairWarn: '不是您自己在 Orca 裡按的，或者數字不一樣，請按「不允許」。之後不會再問，要用時到設定裡重新允許。',
     conAllow: '允許',
@@ -45,12 +47,12 @@ export const CONNECTOR_STRINGS = {
     conAppName: 'Orca 外掛程式',
     conSince: (date) => `${date} 連接`,
     conRevoke: '撤銷連接',
-    conRevokeAsk: '撤銷後，這個外掛程式不能再開始會議，也讀不到它以前開始的會議。會議仍留在 Deban Meeting 裡，正在進行的也不會停。外掛程式已經讀走的內容收不回來。之後不會再問您要不要連接，要用時在這裡重新允許。',
+    conRevokeAsk: '撤銷後，這個外掛程式不能再開始會議，也讀不到它以前開始的會議。會議仍留在 {app} 裡，正在進行的也不會停。外掛程式已經讀走的內容收不回來。之後不會再問您要不要連接，要用時在這裡重新允許。',
     conNone: '還沒有連接任何應用程式。',
     conPortBusy: '外掛程式連不上，連接埠可能被其他程式占用了。請關掉那個程式，再到 Orca 裡試一次。',
     conNotSaved: '這次連接沒能存到磁碟，所以沒有連接。請檢查磁碟空間，再到 Orca 裡試一次。',
     conUnsavedTitle: '撤銷沒有儲存',
-    conRevokeUnsaved: '外掛程式現在連不上了，但撤銷沒能存到磁碟，重新啟動 Deban Meeting 後它可能又會連上。請檢查磁碟空間，再到設定裡按一次「撤銷連接」。',
+    conRevokeUnsaved: '外掛程式現在連不上了，但撤銷沒能存到磁碟，重新啟動 {app} 後它可能又會連上。請檢查磁碟空間，再到設定裡按一次「撤銷連接」。',
     conPaused: '已暫停（由 Orca 外掛程式）',
     conStopped: '現在不會再顯示 Orca 外掛程式的要求，因為您拒絕過它、撤銷過連接，或者連續兩次沒同意或沒回應。想再用，請按下面的按鈕，再回到 Orca 裡操作。',
     conResume: '重新允許詢問',
@@ -58,7 +60,7 @@ export const CONNECTOR_STRINGS = {
   ja: {
     conPairTitle: 'Orca プラグインの接続を許可しますか？',
     conPairFrom: '接続リクエスト',
-    conPairBody: 'Orca プラグインを名乗るプログラムが、このコンピューターの Deban Meeting に接続しようとしています。プラグインの画面に同じ番号が出ている場合だけ、許可してください。',
+    conPairBody: 'Orca プラグインを名乗るプログラムが、このコンピューターの {app} に接続しようとしています。プラグインの画面に同じ番号が出ている場合だけ、許可してください。',
     conPairAllows: '許可すると、会議の開始を依頼できるようになります。開始の前に、毎回ここで確認します。そこから始めた会議は、一時停止・再開・終了ができ、タイトル、開始・終了時刻、字幕、話者名、翻訳、通知、まとめ、決定事項、TODO も読み取れます。録音、ほかの会議、設定にはアクセスできません。',
     conPairWarn: 'ご自分で Orca から接続していない場合や、番号が違う場合は、「許可しない」を押してください。以後、確認は表示されません。使うときは、設定で再び許可してください。',
     conAllow: '許可',
@@ -72,12 +74,12 @@ export const CONNECTOR_STRINGS = {
     conAppName: 'Orca プラグイン',
     conSince: (date) => `${date} に接続`,
     conRevoke: '接続を解除',
-    conRevokeAsk: '解除すると、このプラグインからは会議を始められなくなり、以前に始めた会議も読み取れなくなります。会議は Deban Meeting に残り、進行中の会議も止まりません。プラグインがすでに読み取った内容は取り消せません。以後、接続の確認は表示されません。また使うときは、ここで再び許可してください。',
+    conRevokeAsk: '解除すると、このプラグインからは会議を始められなくなり、以前に始めた会議も読み取れなくなります。会議は {app} に残り、進行中の会議も止まりません。プラグインがすでに読み取った内容は取り消せません。以後、接続の確認は表示されません。また使うときは、ここで再び許可してください。',
     conNone: '接続済みのアプリはありません。',
     conPortBusy: 'プラグインが接続できません。別のプログラムがポートを使っている可能性があります。そのプログラムを終了してから、Orca でもう一度お試しください。',
     conNotSaved: '接続をディスクに保存できなかったため、接続していません。ディスクの空き容量を確認してから、Orca でもう一度お試しください。',
     conUnsavedTitle: '解除を保存できませんでした',
-    conRevokeUnsaved: 'プラグインは今は接続できませんが、解除をディスクに保存できませんでした。Deban Meeting を再起動すると、また接続される可能性があります。ディスクの空き容量を確認し、設定でもう一度「接続を解除」を押してください。',
+    conRevokeUnsaved: 'プラグインは今は接続できませんが、解除をディスクに保存できませんでした。{app} を再起動すると、また接続される可能性があります。ディスクの空き容量を確認し、設定でもう一度「接続を解除」を押してください。',
     conPaused: '一時停止中（Orca プラグイン）',
     conStopped: 'Orca プラグインからの依頼は、いま表示されません。接続を許可しなかった、接続を解除した、または拒否や無応答が 2 回続いたためです。また使うときは、下のボタンを押してから、Orca で操作してください。',
     conResume: '確認の表示を再び許可',
@@ -85,7 +87,7 @@ export const CONNECTOR_STRINGS = {
   en: {
     conPairTitle: 'Allow the Orca plugin to connect?',
     conPairFrom: 'Connection request',
-    conPairBody: 'A program wants to connect to Deban Meeting on this computer as the Orca plugin. Allow it only if the plugin’s panel shows this same number.',
+    conPairBody: 'A program wants to connect to {app} on this computer as the Orca plugin. Allow it only if the plugin’s panel shows this same number.',
     conPairAllows: 'If allowed, it can ask to start a meeting, and you confirm every time. It can pause, resume and end the meetings it started, and read their titles, start and end times, captions, speaker names, translations, alerts, summaries, decisions and to-dos. It can’t get recordings, other meetings or your settings.',
     conPairWarn: 'If you didn’t start this yourself in Orca, or the numbers don’t match, choose “Don’t allow”. You won’t be asked again unless you turn it back on in Settings.',
     conAllow: 'Allow',
@@ -99,12 +101,12 @@ export const CONNECTOR_STRINGS = {
     conAppName: 'Orca plugin',
     conSince: (date) => `Connected ${date}`,
     conRevoke: 'Disconnect',
-    conRevokeAsk: 'The plugin will no longer be able to start meetings or read the ones it started. Those meetings stay in Deban Meeting, and one in progress keeps going. Anything the plugin has already read can’t be taken back. You won’t be asked to connect it again unless you turn that back on here.',
+    conRevokeAsk: 'The plugin will no longer be able to start meetings or read the ones it started. Those meetings stay in {app}, and one in progress keeps going. Anything the plugin has already read can’t be taken back. You won’t be asked to connect it again unless you turn that back on here.',
     conNone: 'No apps connected yet.',
     conPortBusy: 'The plugin can’t connect. Another program may be using its port. Quit that program, then try again in Orca.',
     conNotSaved: 'This connection couldn’t be saved to disk, so nothing was connected. Check your free disk space, then try again in Orca.',
     conUnsavedTitle: 'Disconnect not saved',
-    conRevokeUnsaved: 'The plugin can’t connect now, but this wasn’t saved to disk, so it may connect again after Deban Meeting restarts. Check your free disk space, then choose “Disconnect” again in Settings.',
+    conRevokeUnsaved: 'The plugin can’t connect now, but this wasn’t saved to disk, so it may connect again after {app} restarts. Check your free disk space, then choose “Disconnect” again in Settings.',
     conPaused: 'Paused by the Orca plugin',
     conStopped: 'Requests from the Orca plugin aren’t shown right now. You refused it, disconnected it, or said no or didn’t answer twice in a row. To use it again, press the button below, then go back to Orca.',
     conResume: 'Let it ask again',
@@ -113,5 +115,5 @@ export const CONNECTOR_STRINGS = {
 
 export function connectorText(language, key, ...args) {
   const value = (CONNECTOR_STRINGS[language] || CONNECTOR_STRINGS.en)[key] ?? CONNECTOR_STRINGS.en[key] ?? key
-  return typeof value === 'function' ? value(...args) : value
+  return named(typeof value === 'function' ? value(...args) : value)
 }

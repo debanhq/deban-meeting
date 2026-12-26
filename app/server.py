@@ -1452,7 +1452,8 @@ if UI_DIST.exists():
     def index():
         html = (UI_DIST / "index.html").read_text()
         if DESKTOP_NATIVE_AUDIO:
-            html = html.replace("</head>", "<script>window.__DEBAN_DESKTOP__ = true</script></head>")
+            name = json.dumps(os.environ.get("MC_APP_NAME") or "").replace("<", "\\u003c")  # what the system calls the app
+            html = html.replace("</head>", f"<script>window.__DEBAN_DESKTOP__ = true; window.__DEBAN_APP_NAME__ = {name}</script></head>")
         return HTMLResponse(html)
 else:
     @app.get("/", response_class=HTMLResponse)

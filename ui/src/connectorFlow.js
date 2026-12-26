@@ -16,6 +16,7 @@ export async function answerStart(io, id) {
   const answer = await io.ask('connector-start')
   if (answer?.disconnect) return io.post('/connector/disconnect', {})
   if (answer?.ok !== true) return no()
+  if (io.prepare) await io.prepare(id)  // the system's own questions, before anything records
   return io.post(`/connector/start/${id}/confirm`, {})
 }
 

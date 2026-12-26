@@ -1081,6 +1081,19 @@ print(json.dumps(results))
 
 
 class MissingSoundTests(Case):
+    def test_a_start_waiting_for_the_systems_questions_does_not_run_out(self):
+        out = self.run_app("""
+who = pair()
+request = ask_start(who)
+it.request["expires"] = time.time() + 1
+held = window.post(f"/api/connector/start/{request}/hold").status_code
+left = it.request["expires"] - time.time()
+it.request["expires"] = time.time() - 1
+state()
+print(json.dumps([held, left > 70, request_status(who, request), window.post(f"/api/connector/start/{request}/hold").status_code]))
+""")
+        self.assertEqual(out, [200, True, "expired", 409])
+
     def test_a_meeting_without_the_computers_sound_is_never_whole_and_says_so(self):
         out = self.run_app(TOLD + """
 who = pair()
