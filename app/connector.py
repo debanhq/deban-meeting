@@ -272,6 +272,7 @@ class Connector:
         if request and request["status"] == "waiting":
             if pipeline.state != "idle":
                 request["status"] = "cancelled"  # the person began a meeting of their own
+                self._attention(False)           # the card goes, the window stays with them
             elif now > request["expires"]:
                 request["status"] = "expired"
                 self._not_agreed()

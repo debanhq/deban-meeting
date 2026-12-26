@@ -1021,9 +1021,14 @@ for answer in ("approve", "deny", "expire"):
     own_end(); heard()
     window.post("/api/connector/disconnect"); window.post("/api/connector/ask-again"); heard()
     it.quiet_until = 0
+it.open()
+who = pair(); heard()
+ask_start(who); own_start(); heard()              # the start card is up, and the person starts one themselves
+shown = state()["start"]
+results.append([shown, heard()])
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [["keep"], ["keep"], ["keep"]])
+        self.assertEqual(out, [["keep"], ["keep"], ["keep"], [None, ["keep"]]])
 
     def test_two_threads_cannot_leave_the_older_word_last(self):
         out = self.run_app(TOLD + """
