@@ -1,11 +1,12 @@
 import logging
+import os
 import threading
 import wave
 
 import numpy as np
 
 from .audio.base import SAMPLE_RATE
-from . import config
+from . import config, partial_audio
 
 log = logging.getLogger("recorder")
 
@@ -39,21 +40,34 @@ def _duck_mic(sys_a, mic_a):
 
 
 class Recorder:
+    SAMPLE_RATE = SAMPLE_RATE
+
     def __init__(self):
         self.lock = threading.Lock()
         self.buf = {"sys": [], "mic": []}
         self.active = False
+        self.mirror = None  # the copy on disk of what is being recorded
+        self.ended = {}     # copies of ended meetings whose recording is not yet listed
 
-    def start(self):
+    def start(self, meeting_id=None, uuid="", start_off=0.0):
+        mirror = None
+        if meeting_id is not None:
+            try:
+                mirror = partial_audio.Mirror(meeting_id, uuid, start_off)
+            except OSError:
+                log.exception("meeting %s is recorded in memory only", meeting_id)
         with self.lock:
             self.buf = {"sys": [], "mic": []}
             self.active = True
+            self.mirror = mirror
 
     def feed(self, channel, samples):
         if not self.active:
             return
         with self.lock:
             self.buf[channel].append(samples)
+            if self.mirror:
+                self.mirror.feed(channel, samples)
 
     def stop_snapshot(self):
         with self.lock:
@@ -61,12 +75,23 @@ class Recorder:
             sys_a = np.concatenate(self.buf["sys"]) if self.buf["sys"] else np.zeros(0, np.float32)
             mic_a = np.concatenate(self.buf["mic"]) if self.buf["mic"] else np.zeros(0, np.float32)
             self.buf = {"sys": [], "mic": []}
+            mirror, self.mirror = self.mirror, None
+        if mirror:
+            mirror.close()
+            self.ended[mirror.meta["meeting_id"]] = mirror
         return sys_a, mic_a
+
+    def listed(self, meeting_id):
+        """The recording is on disk and in the database: the copy has done its work."""
+        mirror = self.ended.pop(meeting_id, None)
+        if mirror:
+            mirror.discard()
 
     def save_segment(self, meeting_id, snap, part=0):
         sys_a, mic_a = snap
         n = max(len(sys_a), len(mic_a))
         if n < SAMPLE_RATE:
+            self.listed(meeting_id)
             return None
         mix = np.zeros(n, np.float32)
         mix[:len(sys_a)] += sys_a
@@ -78,10 +103,18 @@ class Recorder:
             if not wav.exists():  # never over an earlier recording, whatever the count said
                 break
             part += 1
-        with wave.open(str(wav), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SAMPLE_RATE)
-            w.writeframes((mix * 32767).astype(np.int16).tobytes())
+        if meeting_id in self.ended:
+            self.ended[meeting_id].naming(wav.name)
+        # Under another name until it is whole: a file with this name is complete.
+        temp = wav.with_name(wav.name + ".tmp")
+        try:
+            with wave.open(str(temp), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(SAMPLE_RATE)
+                w.writeframes((mix * 32767).astype(np.int16).tobytes())
+            os.replace(temp, wav)
+        finally:
+            temp.unlink(missing_ok=True)  # half a file on a full disk only takes room
         dur = n / SAMPLE_RATE
         return str(wav), dur

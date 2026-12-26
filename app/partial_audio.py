@@ -1,0 +1,234 @@
+"""A copy on disk of the sound a meeting is recording, so that a crash loses seconds
+and not the meeting.
+
+Nothing about the finished recording changes: it is still mixed from what is held
+in memory and written when the meeting ends. Beside that, each block is appended
+to a raw file as it arrives. The copy is deleted once the recording is written and
+listed; if Deban goes away first, the next start makes the recording from it.
+
+Only a meeting that saves recordings gets one. With that setting off, not a byte
+of sound reaches the disk.
+
+    recording-unfinished/meeting-<id>-<n>/
+        meta.json   which meeting, and the recording's name once it has one
+        sys.f32     mono float32 at the service's sample rate, appended to
+        mic.f32
+"""
+import json
+import logging
+import os
+import pathlib
+import shutil
+import threading
+import time
+
+import numpy as np
+
+from . import config
+from .logging_setup import describe
+
+log = logging.getLogger("recorder")
+
+FOLDER = "recording-unfinished"
+CHANNELS = ("sys", "mic")
+SYNC_SEC = 5  # what a power cut may lose; a crash of Deban alone loses nothing written
+
+
+def root() -> pathlib.Path:
+    return config.DATA_DIR / FOLDER
+
+
+class Left:
+    """A copy on disk that nothing is being added to."""
+
+    def __init__(self, folder, meta):
+        self.folder, self.meta = folder, meta
+
+    def close(self):
+        pass
+
+    def naming(self, name: str):
+        """The recording is about to be written under this name. Noted first, so a
+        stop between writing it and listing it cannot make a second copy."""
+        self.meta["final"] = name
+        try:
+            _write_meta(self.folder, self.meta)
+        except OSError as error:
+            log.warning("could not note the recording's name: %s", describe(error))
+
+    def discard(self):
+        self.close()
+        _remove(self.folder)
+
+
+class Mirror(Left):
+    """The copy of one recording. Its failures are its own: the recording goes on."""
+
+    def __init__(self, meeting_id: int, uuid: str, start_off: float = 0.0):
+        root().mkdir(mode=0o700, parents=True, exist_ok=True)
+        n = 0
+        while True:
+            self.folder = root() / f"meeting-{meeting_id}-{n}"
+            try:
+                self.folder.mkdir(mode=0o700)
+                break
+            except FileExistsError:
+                n += 1
+        self.meta = {"meeting_id": meeting_id, "uuid": uuid, "start_off": start_off, "final": None}
+        _write_meta(self.folder, self.meta)
+        self._lock = threading.Lock()
+        self._files = {}
+        for channel in CHANNELS:
+            fd = os.open(self.folder / f"{channel}.f32", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            self._files[channel] = os.fdopen(fd, "ab", buffering=0)  # each write reaches the system at once
+        self.failed = False
+        self._done = threading.Event()
+        threading.Thread(target=self._sync, daemon=True, name="recording-sync").start()
+
+    def feed(self, channel: str, samples):
+        with self._lock:
+            if self.failed or not self._files:
+                return
+            try:
+                data = memoryview(np.asarray(samples, dtype=np.float32).tobytes())
+                while data:  # a nearly full disk can take part of a block
+                    data = data[self._files[channel].write(data):]
+            except OSError as error:
+                self.failed = True
+                log.warning("the unfinished recording of meeting %s could not be written: %s",
+                            self.meta["meeting_id"], describe(error))
+
+    def _sync(self):
+        while not self._done.wait(SYNC_SEC):
+            self._flush_to_disk()
+
+    def _flush_to_disk(self):
+        with self._lock:
+            numbers = [f.fileno() for f in self._files.values()]
+        for number in numbers:
+            try:
+                os.fsync(number)
+            except OSError:
+                return
+
+    def close(self):
+        """No more sound is coming. The files stay."""
+        if self._done.is_set():
+            return
+        self._done.set()
+        self._flush_to_disk()
+        with self._lock:
+            files, self._files = self._files, {}
+        for handle in files.values():
+            try:
+                handle.close()
+            except OSError:
+                pass
+
+def _write_meta(folder, meta):
+    temp = folder / "meta.json.tmp"
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(meta, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temp, folder / "meta.json")
+
+
+def _remove(folder):
+    try:
+        shutil.rmtree(folder)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        log.warning("could not delete an unfinished recording: %s", describe(error))
+
+
+def pending() -> list:
+    """(folder, meta) for every copy left on disk; meta is None where unreadable."""
+    try:
+        folders = sorted(p for p in root().iterdir() if p.is_dir())
+    except FileNotFoundError:
+        return []
+    out = []
+    for folder in folders:
+        try:
+            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+            meta = meta if isinstance(meta, dict) and isinstance(meta.get("meeting_id"), int) else None
+        except (OSError, ValueError):
+            meta = None
+        out.append((folder, meta))
+    return out
+
+
+def discard_meeting(meeting_id: int):
+    """A deleted meeting takes its unfinished sound with it."""
+    for folder, meta in pending():
+        number = meta["meeting_id"] if meta else None
+        if number == meeting_id or folder.name.rsplit("-", 1)[0] == f"meeting-{meeting_id}":
+            _remove(folder)
+
+
+def _samples(path) -> np.ndarray:
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        data = b""
+    return np.frombuffer(data[:len(data) - len(data) % 4], dtype=np.float32)
+
+
+def recover(db, recorder) -> int:
+    """At a start, before meetings left open are closed: finish what was recording.
+    A copy that cannot be finished now (a full disk) is kept for the next start."""
+    made = 0
+    for folder, meta in pending():
+        try:
+            made += _recover_one(folder, meta, db, recorder)
+        except Exception as error:
+            log.warning("could not recover an unfinished recording: %s", describe(error))
+    return made
+
+
+def _recover_one(folder, meta, db, recorder) -> int:
+    if meta is None:
+        # Stopped before it could say what it was. Without sound there is nothing to keep.
+        if not any((folder / f"{c}.f32").exists() and (folder / f"{c}.f32").stat().st_size for c in CHANNELS):
+            _remove(folder)
+        return 0
+    mid = meta["meeting_id"]
+    meeting = db.query_one("SELECT uuid, audio_path FROM meetings WHERE id=?", (mid,))
+    if not meeting or meeting["uuid"] != meta.get("uuid"):
+        _remove(folder)  # deleted since, or another database
+        return 0
+    rows = db.query("SELECT path FROM audio_segments WHERE meeting_id=?", (mid,))
+    final = meta.get("final")
+    written = config.DATA_DIR / "audio" / pathlib.PurePath(str(final)).name if final else None
+    if written is not None and written.is_file():
+        if any(pathlib.PurePath(r["path"]).name == written.name for r in rows):
+            _remove(folder)
+            return 0
+        path, duration = str(written), max(0, written.stat().st_size - 44) / 2 / recorder.SAMPLE_RATE
+    else:
+        recorder.ended[mid] = Left(folder, meta)  # so that the name is noted here too
+        try:
+            saved = recorder.save_segment(mid, (_samples(folder / "sys.f32"), _samples(folder / "mic.f32")),
+                                          part=len(rows))
+        finally:
+            recorder.ended.pop(mid, None)
+        if not saved:  # under a second
+            _remove(folder)
+            return 0
+        path, duration = saved
+    earlier = meeting["audio_path"]
+    if earlier and not rows and pathlib.PurePath(earlier).name != pathlib.PurePath(path).name:
+        db.insert("audio_segments", {"meeting_id": mid, "path": earlier, "start_off": 0, "duration": None})
+    db.insert("audio_segments", {"meeting_id": mid, "path": path, "start_off": float(meta.get("start_off") or 0),
+                                 "duration": duration})
+    if not earlier:
+        db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (path, mid))
+    if not db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)):
+        db.execute("UPDATE meetings SET duration=COALESCE(duration, ?), ended_at=COALESCE(ended_at, started_at + ?) "
+                   "WHERE id=?", (duration, duration, mid))
+    _remove(folder)
+    log.info("meeting %s: recording recovered (%.0f s)", mid, duration)
+    return 1

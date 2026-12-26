@@ -3,7 +3,7 @@ import json
 import logging
 import time
 
-from . import db, erase, erased_files, upgrade_backup
+from . import db, erase, erased_files, partial_audio, upgrade_backup
 
 log = logging.getLogger("trash")
 
@@ -47,6 +47,7 @@ def trash_meeting(mid: int):
     files += [r["path"] for r in payload["audio_segments"] if r.get("path")]
     _put("meeting", mid, m["title"] or f"#{mid}", payload, sorted(set(files)))
     db.execute("DELETE FROM meetings WHERE id=?", (mid,))
+    partial_audio.discard_meeting(mid)  # sound that never became a recording is not kept
     return True
 
 

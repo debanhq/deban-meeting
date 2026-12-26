@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, native_text, upgrade_backup
+from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, native_text, partial_audio, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -316,6 +316,8 @@ class Pipeline:
 
     def _boot(self):
         orphans = []
+        # Before meetings left open are closed: one with sound and no line is kept.
+        db.carry_on_if_damaged(lambda: partial_audio.recover(db, self.recorder))
         db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
         db.carry_on_if_damaged(self.speakers.purge_unnamed)
         try:
@@ -556,7 +558,8 @@ class Pipeline:
             self.reasoning.lane_bumps, self.reasoning.lane_bias = self._adaptive_bumps()
             self.reasoning.reset_meeting()
             if self.cur_record:
-                self.recorder.start()
+                self.recorder.start(self.meeting_id, db.query_one(
+                    "SELECT uuid FROM meetings WHERE id=?", (self.meeting_id,))["uuid"])
                 self._native_record_anchor = time.monotonic()
                 self._native_record_offset = 0
                 self._native_record_samples = {"sys": 0, "mic": 0}
@@ -688,6 +691,7 @@ class Pipeline:
         try:
             start_off = max(0.0, (ctx["live_since"] or ctx["started"]) - ctx["started"])
             db.insert("audio_segments", {"meeting_id": mid, "path": path, "start_off": start_off, "duration": dur})
+            self.recorder.listed(mid)
         except Exception:
             log.exception("recording of meeting %s written but not listed", mid)
         if not earlier:

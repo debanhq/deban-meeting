@@ -1,0 +1,291 @@
+"""The copy on disk of what is being recorded: there when it is needed, gone when
+it is not, and never there for a meeting that does not save recordings."""
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+from test_data_layer import PY, ROOT, run
+
+PRELUDE = r"""
+import hashlib, json, logging, os, pathlib, sys, threading, time, io
+import numpy as np
+from fastapi.testclient import TestClient
+import app.pipeline as meeting_pipeline
+from app import access, config, db, partial_audio, trash
+from app.server import app, pipeline
+
+class NoDetector:
+    def __init__(self, *a, **k): pass
+    def feed(self, samples): pass
+    def flush(self): pass
+meeting_pipeline.ChannelVAD = NoDetector
+pipeline.ready = True
+pipeline.asr.engine = object()
+client = TestClient(app, base_url="http://127.0.0.1:8765", headers={"Authorization": "Bearer " + access.token()})
+config.ensure_dirs()
+unfinished = config.DATA_DIR / "recording-unfinished"
+logged = io.StringIO()
+logging.getLogger().addHandler(logging.StreamHandler(logged))
+
+def recognise():
+    while True:
+        item = pipeline.transcribe_q.get()
+        if item[0] is None:
+            item[3].set()
+threading.Thread(target=recognise, daemon=True).start()
+
+def begin(record=True):
+    return client.post("/api/meeting/start", json={"consent": True, "record": record}).json()["meeting_id"]
+
+def hear(mid, seconds=2.0, at=0.2, step=1600):
+    rng = np.random.default_rng(int(at * 1000))
+    for _ in range(int(seconds * 16000 / step)):
+        system = (at * rng.random(step)).astype("float32")
+        pipeline.receive_audio(mid, np.stack([system, system * 0.5], axis=1))
+
+def parts():
+    return {str(p.relative_to(unfinished)): p.stat().st_size for p in unfinished.rglob("*") if p.is_file()} if unfinished.exists() else None
+
+def end():
+    mid = pipeline.meeting_id
+    pipeline.end_meeting(by_user=True)
+    for _ in range(200):
+        if mid not in pipeline.archiving_ids:
+            return mid
+        time.sleep(0.02)
+
+def recording(mid):
+    path = db.query_one("SELECT audio_path FROM meetings WHERE id=?", (mid,))["audio_path"]
+    return pathlib.Path(path) if path else None
+
+def segments(mid):
+    return db.query("SELECT path, duration, start_off FROM audio_segments WHERE meeting_id=?", (mid,))
+
+def boot():
+    pipeline.prepare_models = lambda *a: None
+    pipeline._recover_orphans = lambda *a: None
+    pipeline._boot()
+"""
+
+
+class Case(unittest.TestCase):
+    def run_app(self, code, data_dir=None):
+        if data_dir:
+            return run(PRELUDE + code, data_dir)
+        with tempfile.TemporaryDirectory() as fresh:
+            return run(PRELUDE + code, pathlib.Path(fresh))
+
+    def crash(self, data_dir, code):
+        """Run until the code says it is done, then end without any clean-up."""
+        result = subprocess.run([PY, "-c", PRELUDE + code + "\nsys.stdout.flush(); os.kill(os.getpid(), 9)\n"],
+                                cwd=ROOT, capture_output=True, text=True, timeout=120,
+                                env={**__import__("os").environ, "MC_DATA_DIR": str(data_dir)})
+        self.assertNotEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertIn("ready-to-die", result.stdout, result.stderr[-2000:])
+
+
+class NothingWhenNotRecordingTests(Case):
+    def test_no_byte_of_sound_reaches_the_disk_with_saving_off(self):
+        out = self.run_app("""
+mid = begin(record=False)
+hear(mid)
+during = [parts(), sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())]
+end()
+print(json.dumps([during, parts(), recording(mid) is None]))
+""")
+        self.assertEqual(out, [[None, []], None, True])
+
+
+class NormalEndTests(Case):
+    def test_the_finished_recording_is_byte_for_byte_what_it_was_without_the_copy(self):
+        code = """
+if PLAIN:
+    partial_audio.Mirror = None
+    real = pipeline.recorder.start
+    pipeline.recorder.start = lambda *a, **k: real()
+mid = begin()
+hear(mid, 1.5)
+client.post("/api/meeting/pause"); hear(mid, 1.0, 0.9); client.post("/api/meeting/resume")
+hear(mid, 1.5, 0.4)
+during = sorted(parts() or {})
+sizes = parts() or {}
+end()
+print(json.dumps([hashlib.sha256(recording(mid).read_bytes()).hexdigest(), during,
+                  sizes.get(f"meeting-{mid}-0/sys.f32"), parts(), len(segments(mid))]))
+"""
+        plain = self.run_app("PLAIN = True\n" + code)
+        copied = self.run_app("PLAIN = False\n" + code)
+        self.assertEqual(plain[0], copied[0])
+        self.assertEqual(copied[1], ["meeting-1-0/meta.json", "meeting-1-0/mic.f32", "meeting-1-0/sys.f32"])
+        self.assertEqual(copied[2], 3 * 16000 * 4)  # nothing from the pause
+        self.assertEqual(copied[3:], [{}, 1])
+
+    def test_only_this_account_can_read_the_copy(self):
+        out = self.run_app("""
+mid = begin()
+hear(mid, 0.5)
+folder = unfinished / f"meeting-{mid}-0"
+print(json.dumps([oct(p.stat().st_mode & 0o777) for p in (unfinished, folder, folder / "meta.json", folder / "sys.f32", folder / "mic.f32")]))
+""")
+        self.assertEqual(out, ["0o700", "0o700", "0o600", "0o600", "0o600"])
+
+    def test_under_a_second_leaves_nothing(self):
+        out = self.run_app("""
+mid = begin()
+hear(mid, 0.5)
+end()
+print(json.dumps([parts(), recording(mid) is None, segments(mid)]))
+""")
+        self.assertEqual(out, [{}, True, []])
+
+
+class CrashTests(Case):
+    def test_killed_in_the_middle_of_a_meeting_with_no_line_yet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 3.0)
+with open(unfinished / f"meeting-{mid}-0" / "sys.f32", "ab") as f:
+    f.write(b"\\x01\\x02")        # a write cut in the middle of a sample
+print("ready-to-die")
+""")
+            out = self.run_app("""
+boot()
+m = db.query_one("SELECT status, duration FROM meetings WHERE id=1")
+audio = client.get("/api/audio/1")
+print(json.dumps([m["status"], round(m["duration"], 2), [s["duration"] for s in segments(1)],
+                  audio.status_code, len(audio.content), parts()]))
+boot()   # a second start finds nothing more to do
+""", data)
+            self.assertEqual(out, ["done", 3.0, [3.0], 200, 44 + 3 * 16000 * 2, {}])
+            self.assertEqual(self.run_app("print(json.dumps(len(segments(1))))", data), 1)
+
+    def test_killed_after_the_recording_was_written_but_before_it_was_listed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+real = db.insert
+def die(table, row):
+    if table == "audio_segments":
+        print("ready-to-die"); sys.stdout.flush(); os.kill(os.getpid(), 9)
+    return real(table, row)
+db.insert = die
+pipeline.end_meeting(by_user=True)
+time.sleep(10)
+""")
+            out = self.run_app("""
+boot()
+files = sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())
+print(json.dumps([files, [(pathlib.Path(s["path"]).name, s["duration"]) for s in segments(1)], recording(1).name, parts()]))
+""", data)
+            self.assertEqual(out, [["meeting-1.wav"], [["meeting-1.wav", 2.0]], "meeting-1.wav", {}])
+
+    def test_a_deleted_or_replaced_meeting_is_not_brought_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+db.execute("UPDATE meetings SET uuid='another' WHERE id=?", (mid,))  # the number now means another meeting
+print("ready-to-die")
+""")
+            out = self.run_app("""
+boot()
+print(json.dumps([segments(1), parts(), sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())]))
+""", data)
+            self.assertEqual(out, [[], {}, []])
+
+
+    def test_killed_again_while_recovering_still_makes_one_recording(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+print("ready-to-die")
+""")
+            self.crash(data, """
+real = db.insert
+def die(table, row):
+    if table == "audio_segments":
+        print("ready-to-die"); sys.stdout.flush(); os.kill(os.getpid(), 9)
+    return real(table, row)
+db.insert = die
+boot()
+""")
+            out = self.run_app("""
+boot()
+print(json.dumps([sorted(p.name for p in (config.DATA_DIR / "audio").iterdir()), len(segments(1)), parts()]))
+""", data)
+            self.assertEqual(out, [["meeting-1.wav"], 1, {}])
+
+
+class DiskTroubleTests(Case):
+    def test_a_disk_that_fills_while_recording_leaves_the_recording_as_before(self):
+        out = self.run_app("""
+mid = begin()
+hear(mid, 1.0)
+class Full:
+    def write(self, data): raise OSError(28, "No space left on device")
+    def fileno(self): return 1
+    def close(self): pass
+pipeline.recorder.mirror._files["sys"] = Full()
+hear(mid, 1.0, 0.7)
+still = [pipeline.state, pipeline.recorder.mirror.failed]
+end()
+print(json.dumps([still, segments(mid)[0]["duration"], parts(), "could not be written" in logged.getvalue()]))
+""")
+        self.assertEqual(out, [["recording", True], 2.0, {}, True])
+
+    def test_a_recording_that_cannot_be_written_is_made_at_the_next_start(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            out = self.run_app("""
+mid = begin()
+hear(mid, 2.0)
+import wave
+real = wave.open
+def full(*a, **k): raise OSError(28, "No space left on device")
+wave.open = full
+end()
+kept = sorted(parts())
+failed_again = partial_audio.recover(db, pipeline.recorder)   # still full: kept
+kept_still = sorted(parts())
+wave.open = real
+print(json.dumps([recording(mid) is None, kept, failed_again, kept_still == kept,
+                  sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())]))
+""", data)
+            self.assertEqual(out[0], True)
+            self.assertIn("meeting-1-0/sys.f32", out[1])
+            self.assertEqual(out[2:], [0, True, []])
+            out = self.run_app("""
+boot()
+print(json.dumps([segments(1)[0]["duration"], parts()]))
+""", data)
+            self.assertEqual(out, [2.0, {}])
+
+
+class DeletionTests(Case):
+    def test_deleting_a_meeting_deletes_its_unfinished_sound(self):
+        out = self.run_app("""
+mid = begin()
+hear(mid, 2.0)
+import wave
+real = wave.open
+def full(*a, **k): raise OSError(28, "No space left on device")
+wave.open = full
+end()
+wave.open = real
+before = bool(parts())
+client.delete(f"/api/meeting/{mid}")
+print(json.dumps([before, parts()]))
+""")
+        self.assertEqual(out, [True, {}])
+
+
+if __name__ == "__main__":
+    unittest.main()
