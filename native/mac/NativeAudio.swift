@@ -21,6 +21,21 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     static let switchKey = "DebanSystemAudio"
     static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
     static let askedKey = "DebanComputerSoundAsked"  // macOS has had its question about it answered
+    static let doubtedKey = "DebanComputerSoundDoubted"  // refused, unanswered or untellable, and not heard since
+
+    static func screenMayStandForSystemAudio() -> Bool {
+        screenMayStandIn(granted: CGPreflightScreenCaptureAccess(),
+                         heard: UserDefaults.standard.object(forKey: heardKey) as? Bool,
+                         doubted: UserDefaults.standard.bool(forKey: doubtedKey))
+    }
+
+    /// What a try found: the computer's sound was had, was not, or could not be told.
+    static func remember(heard: Bool?) {
+        if let heard { UserDefaults.standard.set(heard, forKey: heardKey) }
+        UserDefaults.standard.set(heard != true, forKey: doubtedKey)
+    }
+
+    private var microphoneWasMissing = false
     /// Chosen in the window by someone who was offered it, and undone there.
     static var oldWayChosen: Bool {
         UserDefaults.standard.string(forKey: switchKey) == "screen"
@@ -129,14 +144,16 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         announce()
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic != .authorized { say(.microphoneMissing) }
-        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { CGPreflightScreenCaptureAccess() },
+        let capture = TapCapture(hardware: SystemAudioHardware(), screenAllowed: { Self.screenMayStandForSystemAudio() },
                                  unanswered: { !UserDefaults.standard.bool(forKey: Self.askedKey) },
-                                 answered: { UserDefaults.standard.set(true, forKey: Self.askedKey) })
+                                 answered: { UserDefaults.standard.set(true, forKey: Self.askedKey) },
+                                 heard: { Self.remember(heard: true) },
+                                 microphoneWasMissing: mic == .authorized && microphoneWasMissing)
         capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
             send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
         }, say: { [self] word in
-            if word == .computerOK { UserDefaults.standard.set(true, forKey: Self.heardKey) }
             if word == .computerDenied { UserDefaults.standard.set(false, forKey: Self.heardKey) }
+            if let doubt = doubtLeft(by: word) { UserDefaults.standard.set(doubt, forKey: Self.doubtedKey) }
             say(word)
         }, screenInstead: { [self] in finish(id, .screenInstead) })
         waitForSessionEnd(id, mic: mic)
@@ -162,6 +179,8 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func say(_ word: SoundWord) {
+        if word == .microphoneMissing { microphoneWasMissing = true }
+        if word == .microphoneOK { microphoneWasMissing = false }
         debanLog("Deban system audio: \(word.rawValue)")
         send(tag: Self.wordTag, rate: 0, payload: Data(word.rawValue.utf8))
     }

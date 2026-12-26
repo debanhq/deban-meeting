@@ -14,11 +14,28 @@ enum SoundWord: String {
     case computerLost = "computer-lost"        // it broke and is not back yet
     case computerOK = "computer-ok"
     case microphoneMissing = "mic-missing"
+    case microphoneOK = "mic-ok"               // it is back
     case screenInstead = "screen-instead"      // this way broke: recorded through screen recording
     case screenChosen = "screen-chosen"        // the person asked for screen recording
 }
 
 enum ProbeResult { case heard, silent, unavailable }
+
+/// Screen recording may stand in for a broken start only where nothing, now or in an
+/// earlier meeting, has put the system audio permission in doubt: a refusal is not
+/// gone round.
+func screenMayStandIn(granted: Bool, heard: Bool?, doubted: Bool) -> Bool {
+    granted && heard != false && !doubted
+}
+
+/// What a word leaves to be remembered about that doubt. Nil: nothing changes.
+func doubtLeft(by word: SoundWord) -> Bool? {
+    switch word {
+    case .computerWaiting, .computerDenied, .computerUnsure: return true
+    case .computerOK: return false
+    default: return nil
+    }
+}
 
 /// What arrived at once, each channel mono. Empty where a channel is not being taken.
 struct SoundBlock {
@@ -202,6 +219,7 @@ final class TapCapture {
         var again = 30.0         // and again while the silence lasts
         var stall = 2.0          // nothing at all arriving: build it again
         var firstData = 3.0      // none of the computer's samples, not even zeros, this long after opening: broken
+        var deaf = 5.0           // a microphone that has given nothing but zeros this long since opening
         var tick = 0.1
         var retryMax = 30.0
         var switchWithin = 10.0  // only this early may a broken start go to screen recording
@@ -214,6 +232,11 @@ final class TapCapture {
     private let screenAllowed: () -> Bool
     private let unanswered: () -> Bool    // whether macOS has yet to have its question answered
     private let answered: () -> Void
+    private let heard: () -> Void         // the computer's sound is known to be had: the permission is given
+    private var known = false
+    private var doubted = false           // this capture has had reason to doubt that permission
+    private var micMissing: Bool          // what was last said about the microphone
+    private var micSound = false          // it has given something other than zeros since this run opened
     private let lock = NSLock()
     private let wake = DispatchSemaphore(value: 0)
     private let ended = DispatchSemaphore(value: 0)
@@ -230,7 +253,10 @@ final class TapCapture {
     private var told: SoundWord?
 
     init(hardware: AudioHardware, screenAllowed: @escaping () -> Bool, timing: Timing = Timing(),
-         unanswered: @escaping () -> Bool = { true }, answered: @escaping () -> Void = {}) {
+         unanswered: @escaping () -> Bool = { true }, answered: @escaping () -> Void = {},
+         heard: @escaping () -> Void = {}, microphoneWasMissing: Bool = false) {
+        self.heard = heard
+        micMissing = microphoneWasMissing
         self.hardware = hardware
         self.screenAllowed = screenAllowed
         self.timing = timing
@@ -283,6 +309,7 @@ final class TapCapture {
         rate = block.rate
         mine.append(contentsOf: block.microphone)
         theirs.append(contentsOf: block.system)
+        if block.microphone.contains(where: { $0 != 0 }) { micSound = true }
         if !block.system.isEmpty { arrivedFromComputer = true }
         if block.system.contains(where: { $0 != 0 }) { sound = arrived }
     }
@@ -299,10 +326,26 @@ final class TapCapture {
     }
 
     private func tell(_ word: SoundWord, _ say: (SoundWord) -> Void) {
+        if doubtLeft(by: word) == true { doubted = true }
         if word == told { return }
         if word == .computerOK && told == nil { return }  // nothing was missing
         told = word
         say(word)
+    }
+
+    private func tellMicrophone(missing: Bool, _ say: (SoundWord) -> Void) {
+        if missing == micMissing { return }
+        micMissing = missing
+        say(missing ? .microphoneMissing : .microphoneOK)
+    }
+
+    private var microphoneHasSound: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return micSound
+    }
+
+    private func computerHad() {
+        if !known { known = true; heard() }
     }
 
     /// The microphone by itself, on the way while the computer's sound cannot be taken.
@@ -324,6 +367,7 @@ final class TapCapture {
             let opening = Opening { [self] in try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) } }
             let asked = Date()
             var spare: Opening?
+            lock.lock(); micSound = false; lock.unlock()
             var result = opening.wait(timing.tick)
             while result == nil {
                 if isStopped { opening.abandon(); spare?.abandon(); return }
@@ -331,6 +375,7 @@ final class TapCapture {
                 if so >= timing.waiting && spare == nil { spare = alone(microphone) }  // the microphone does not wait
                 if so >= (unanswered() ? timing.waiting : timing.slow) { tell(.computerWaiting, say) }
                 drain(send)
+                microphoneMeanwhile(spare, say)
                 result = opening.wait(timing.tick)
             }
             drain(send)
@@ -340,24 +385,24 @@ final class TapCapture {
                 var refused = false
                 if case .failure(let error) = result!, let failure = error as? AudioFailure { refused = failure.refused }
                 // Not for a refusal: recording the screen instead would go round the person's answer.
-                if !refused && told != .computerWaiting && screenAllowed() && Date().timeIntervalSince(began) < timing.switchWithin {
+                if !refused && !doubted && screenAllowed() && Date().timeIntervalSince(began) < timing.switchWithin {
                     say(.screenInstead)
                     screenInstead()
                     return
                 }
                 tell(refused ? .computerDenied : .computerLost, say)
                 failures += 1
-                rest(failures, microphone, send)
+                rest(failures, microphone, send, say)
                 continue
             }
             if isStopped { run.close(); return }
             answered()
             failures = 0
-            lock.lock(); arrivedFromComputer = false; lock.unlock()
+            lock.lock(); arrivedFromComputer = false; micSound = false; lock.unlock()
             accept(token)
             let openedAt = Date()
             var dead = false
-            if microphone && !run.hasMicrophone { say(.microphoneMissing) }
+            if microphone && !run.hasMicrophone { tellMicrophone(missing: true, say) }
             var check = Date().addingTimeInterval(timing.firstCheck)
             while !isStopped {
                 _ = wake.wait(timeout: .now() + timing.tick)
@@ -371,12 +416,20 @@ final class TapCapture {
                     break
                 }
                 if again || quiet >= timing.stall { break }
+                if microphoneHasSound {
+                    tellMicrophone(missing: false, say)
+                } else if microphone && run.hasMicrophone && Date().timeIntervalSince(openedAt) >= timing.deaf {
+                    tellMicrophone(missing: true, say)
+                }
                 let now = Date()
                 if let heard, now.timeIntervalSince(heard) < timing.again {
+                    computerHad()
                     tell(.computerOK, say)
                 } else if now >= check && got {
                     switch hardware.probe() {
-                    case .heard: tell(.computerOK, say)
+                    case .heard:
+                        computerHad()
+                        tell(.computerOK, say)
                     case .silent: tell(.computerDenied, say)
                     case .unavailable: tell(.computerUnsure, say)
                     }
@@ -393,20 +446,30 @@ final class TapCapture {
             // Rebuilt again and again for changes, never with data: that is said as well.
             if dead || empties >= 3 {
                 tell(.computerLost, say)
-                rest(empties, microphone, send)
+                rest(empties, microphone, send, say)
             }
         }
     }
 
+    /// The microphone on its own: if it cannot be had either, that is said too, so
+    /// that nobody is told it is still being recorded.
+    private func microphoneMeanwhile(_ opening: Opening?, _ say: (SoundWord) -> Void) {
+        if microphoneHasSound { tellMicrophone(missing: false, say) }
+        if case .failure? = opening?.wait(0) { tellMicrophone(missing: true, say) }
+    }
+
     /// Waits before the next try, the microphone recorded meanwhile.
-    private func rest(_ tries: Int, _ microphone: Bool, _ send: (UInt8, [Float]) -> Void) {
+    private func rest(_ tries: Int, _ microphone: Bool, _ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) {
+        lock.lock(); micSound = false; lock.unlock()
         let meanwhile = alone(microphone)
         let until = Date().addingTimeInterval(min(timing.retryMax, pow(2, Double(tries - 1))))
         while !isStopped && Date() < until {
             if wake.wait(timeout: .now() + timing.tick) == .success { break }
             drain(send)
+            microphoneMeanwhile(meanwhile, say)
         }
         drain(send)
+        microphoneMeanwhile(meanwhile, say)
         meanwhile?.abandon()
     }
 }

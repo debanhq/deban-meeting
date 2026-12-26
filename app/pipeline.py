@@ -198,6 +198,7 @@ class Pipeline:
         self.unsaved = None           # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
+        self.mic_absent = False       # the capture has no microphone to give, wanted or not
         self.screen_instead = False   # the two-permission way broke: recorded through screen recording
         self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
         self._shell_lock = threading.Lock()
@@ -572,6 +573,7 @@ class Pipeline:
             self.capture_seen = None  # a slow start is not audio that stopped coming
             self.sound_now = {"computer": "", "microphone": ""}
             self.screen_instead = False
+            self.mic_absent = False
             self.vads = {channel: ChannelVAD(channel, self._on_segment, lambda: self.state == "recording")
                          for channel in ("sys", "mic")}
             bus.clear_history()
@@ -1081,6 +1083,11 @@ class Pipeline:
     def set_mic(self, on: bool):
         with self.lock:
             self.cur_mic = bool(on)
+            mid = self.meeting_id
+            absent = self.mic_absent and mid is not None
+        if absent:
+            # Turned off, nothing that is wanted is missing; turned on, it is.
+            self.sound_note(mid, "mic-missing" if on else "mic-unwanted")
         self._pub_state()
 
     COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost")
@@ -1095,15 +1102,19 @@ class Pipeline:
             kind = word[len("computer-"):] if word.startswith("computer-") else None
             if kind in self.COMPUTER_GAPS:
                 self.sound_now["computer"] = kind
-                gaps.add(kind)
+                if kind != "unsure":  # said, but it may only be quiet: not marked as missing
+                    gaps.add(kind)
             elif word == "computer-ok":
                 self.sound_now["computer"] = ""
-                gaps.discard("unsure")  # it was only quiet
             elif word == "mic-missing":
+                self.mic_absent = True
                 if not self.cur_mic:
                     return  # the person turned it off: nothing is missing that was wanted
                 self.sound_now["microphone"] = "missing"
                 gaps.add("microphone")
+            elif word in ("mic-ok", "mic-unwanted"):
+                self.mic_absent = self.mic_absent and word == "mic-unwanted"
+                self.sound_now["microphone"] = ""
             elif word in ("screen-instead", "screen-chosen"):
                 self.sound_now["computer"] = ""
                 self.screen_instead = word == "screen-instead"

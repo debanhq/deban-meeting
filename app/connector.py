@@ -263,9 +263,10 @@ class Connector:
         shell.tell_app(word)
 
     def sound_trouble(self, meeting_id, word):
-        """The computer's sound is not being recorded in a meeting with no window on
+        """Sound is not being recorded, or may not be, in a meeting with no window on
         screen: the person has to act, so the window comes, once."""
-        if word not in ("computer-denied", "computer-lost") or meeting_id != self.plugin_meeting:
+        wanting = ("computer-waiting", "computer-denied", "computer-unsure", "computer-lost", "mic-missing")
+        if word not in wanting or meeting_id != self.plugin_meeting:
             return
         if meeting_id != self.shown_for_sound:
             self.shown_for_sound = meeting_id

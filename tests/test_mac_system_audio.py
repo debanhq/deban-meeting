@@ -40,6 +40,7 @@ final class Computer: AudioHardware {
     var frozen = false                        // nothing arrives any more
     var noSystem = false                      // the joined device brings the microphone's stream only
     var dead = false                          // the joined device opens and never calls back
+    var noMicrophoneAlone = false             // the microphone cannot be opened by itself either
     var both = 0, alone = 0
 
     init() {
@@ -72,6 +73,7 @@ final class Computer: AudioHardware {
     func openMicrophone(deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
         lock.lock(); defer { lock.unlock() }
         alone += 1
+        if noMicrophoneAlone { throw AudioFailure(call: "default input", status: 0, refused: false) }
         let run = Run(false, true, deliver)
         runs.append(run)
         return run
@@ -91,14 +93,16 @@ final class Trial {
     var words: [String] = [], system = 0, microphone = 0, loud = 0, switched = 0
     var capture: TapCapture!
 
-    var confirmed = 0
-    init(screenAllowed: Bool = false, microphone wanted: Bool = true, unanswered: Bool = true, _ setUp: (Computer) -> Void = { _ in }) {
+    var confirmed = 0, had = 0
+    init(screenAllowed: Bool = false, microphone wanted: Bool = true, unanswered: Bool = true,
+         wasMissing: Bool = false, _ setUp: (Computer) -> Void = { _ in }) {
         var timing = TapCapture.Timing()
         timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.5
-        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5; timing.slow = 2; timing.firstData = 0.4
+        timing.tick = 0.02; timing.retryMax = 0.2; timing.switchWithin = 5; timing.slow = 2; timing.firstData = 0.4; timing.deaf = 0.4
         setUp(computer)
         capture = TapCapture(hardware: computer, screenAllowed: { screenAllowed }, timing: timing, unanswered: { unanswered },
-                             answered: { [weak self] in self?.confirmed += 1 })
+                             answered: { [weak self] in self?.confirmed += 1 },
+                             heard: { [weak self] in self?.had += 1 }, microphoneWasMissing: wasMissing)
         capture.start(microphone: wanted, send: { [self] tag, samples in
             lock.lock(); defer { lock.unlock() }
             if tag == TapCapture.system { system += samples.count; if samples.contains(where: { abs($0) > 0.01 }) { loud += 1 } }
@@ -217,6 +221,61 @@ out["streams"] = [
     "streamMissing": tapStream(device: [1], tap: 2, microphone: [1]) ?? -1,
     "toneFirst": streamWithTone([0.01, 0.0001]) ?? -1, "toneLast": streamWithTone([0.0001, 0.01]) ?? -1,
     "toneInBoth": streamWithTone([0.01, 0.009]) ?? -1, "toneInNeither": streamWithTone([0.0001, 0.0002]) ?? -1]
+
+// Screen recording is never a way round a permission that is in doubt: every way the
+// review found, and what an earlier meeting left.
+let refusal = AudioFailure(call: "x", status: 560492391, refused: true)
+t = Trial(screenAllowed: true) { $0.systemLevel = 0; $0.probeAnswer = .silent }
+_ = t.after(0.7)
+t.computer.lock.lock(); t.computer.failures = [broke]; t.computer.lock.unlock()
+t.computer.changed?()                                            // another device, and the reopening fails
+out["deniedThenBroke"] = [t.after(0.8), t.end()]
+t = Trial(screenAllowed: true) { $0.failures = [refusal, broke] }
+out["refusedThenBroke"] = [t.after(0.9), t.end()]
+question = DispatchSemaphore(value: 0)
+t = Trial(screenAllowed: true) { $0.answer = question; $0.failures = [broke, broke] }
+_ = t.after(0.5)
+question.signal()
+out["askedThenBrokeTwice"] = [t.after(1.2), t.end()]
+t = Trial(screenAllowed: true) { $0.systemLevel = 0; $0.probeAnswer = .unavailable }
+_ = t.after(0.7)
+t.computer.lock.lock(); t.computer.failures = [broke]; t.computer.lock.unlock()
+t.computer.changed?()
+out["unsureThenBroke"] = [t.after(0.8), t.end()]
+t = Trial(screenAllowed: screenMayStandIn(granted: true, heard: false, doubted: false)) { $0.failures = [broke] }
+out["refusedLastTime"] = [t.after(0.6), t.end()]
+t = Trial(screenAllowed: screenMayStandIn(granted: true, heard: nil, doubted: true)) { $0.failures = [broke] }
+out["doubtedLastTime"] = [t.after(0.6), t.end()]
+out["standIn"] = [screenMayStandIn(granted: true, heard: nil, doubted: false),
+                  screenMayStandIn(granted: true, heard: true, doubted: false),
+                  screenMayStandIn(granted: false, heard: true, doubted: false),
+                  screenMayStandIn(granted: true, heard: false, doubted: false),
+                  screenMayStandIn(granted: true, heard: true, doubted: true)]
+out["doubt"] = [SoundWord.computerWaiting, .computerDenied, .computerUnsure, .computerOK, .computerLost, .microphoneMissing]
+    .map { doubtLeft(by: $0).map { $0 ? "doubted" : "cleared" } ?? "same" }
+t = Trial()
+out["knownToBeHad"] = [t.after(1.5)]
+out["had"] = t.had
+_ = t.end()
+
+// The microphone: only zeros, back again, gone with the other, or back after a meeting's restart.
+t = Trial { $0.microphoneLevel = 0 }
+during = t.after(1.0)
+t.computer.microphoneLevel = 0.2
+out["zeroMicrophone"] = [during, t.after(0.4), t.end()]
+t = Trial()
+_ = t.after(0.8)
+t.computer.microphoneLevel = 0                                   // muted at the headset, after it has worked
+out["mutedLater"] = [t.after(1.0), t.end()]
+t = Trial { $0.noMicrophone = true }
+during = t.after(0.6)
+t.computer.noMicrophone = false
+t.computer.changed?()
+out["microphoneBack"] = [during, t.after(0.6), t.end()]
+t = Trial { $0.failures = [broke, broke, broke, broke, broke, broke]; $0.noMicrophoneAlone = true }
+out["nothingLeft"] = [t.after(0.6), t.end()]
+t = Trial(wasMissing: true)
+out["backAfterRestart"] = [t.after(0.6), t.end()]
 
 // Before a meeting: the questions, one after the other, and how long it waits.
 func ask(_ computer: Computer?, mic: ((@escaping () -> Void) -> Void)?, limit: Double) -> [String: Any] {
@@ -414,6 +473,33 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertEqual([streams[k] for k in ("tapLast", "tapFirst", "monoTapFirst")], [1, 0, 0])
         self.assertEqual([streams[k] for k in ("alike", "noneMatches", "streamMissing")], [-1, -1, -1])
         self.assertEqual([streams[k] for k in ("toneFirst", "toneLast", "toneInBoth", "toneInNeither")], [0, 1, -1, -1])
+
+    def test_screen_recording_never_goes_round_a_permission_in_doubt(self):
+        for name in ("deniedThenBroke", "refusedThenBroke", "askedThenBrokeTwice", "unsureThenBroke",
+                     "refusedLastTime", "doubtedLastTime"):
+            first, last = self.out[name]
+            self.assertEqual([first["switched"], last["switched"]], [0, 0], name)
+            self.assertNotIn("screen-instead", last["words"], name)
+        self.assertEqual(self.out["standIn"], [True, True, False, False, False])
+        self.assertEqual(self.out["doubt"], ["doubted", "doubted", "doubted", "cleared", "same", "same"])
+        self.assertEqual(self.out["had"], 1)                  # once, and it clears what was remembered
+
+    def test_a_microphone_that_gives_only_zeros_is_said_until_it_gives_sound(self):
+        during, after, _ = self.out["zeroMicrophone"]
+        self.assertEqual(during["words"], ["mic-missing"])
+        self.assertEqual(after["words"], ["mic-missing", "mic-ok"])
+        first, _ = self.out["mutedLater"]
+        self.assertEqual(first["words"], [])                   # muted on purpose after working: not a fault
+
+    def test_a_microphone_that_comes_back_takes_its_notice_with_it(self):
+        during, after, _ = self.out["microphoneBack"]
+        self.assertEqual(during["words"], ["mic-missing"])
+        self.assertEqual(after["words"], ["mic-missing", "mic-ok"])
+        self.assertEqual(self.out["backAfterRestart"][0]["words"], ["mic-ok"])
+
+    def test_when_the_microphone_cannot_be_had_either_that_is_said_too(self):
+        first, _ = self.out["nothingLeft"]
+        self.assertEqual(first["words"], ["computer-lost", "mic-missing"])
 
     def test_an_hour_through_the_converter_stays_in_step(self):
         hour = self.out["hour"]

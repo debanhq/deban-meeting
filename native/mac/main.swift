@@ -253,9 +253,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         if action == "computer" {
             DispatchQueue.global(qos: .userInitiated).async {
-                if throughTap, #available(macOS 14.2, *), let heard = computerSoundAllowed(SystemAudioHardware()) {
-                    UserDefaults.standard.set(heard, forKey: NativeAudioCapture.heardKey)
-                    UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey)  // it was answered
+                if throughTap, #available(macOS 14.2, *) {
+                    let heard = computerSoundAllowed(SystemAudioHardware())
+                    NativeAudioCapture.remember(heard: heard)
+                    if heard != nil { UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey) }  // it was answered
                 }
                 DispatchQueue.main.async { replyHandler(self.permissionState(), nil) }
             }

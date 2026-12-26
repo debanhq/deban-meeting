@@ -1102,7 +1102,7 @@ def view(uuid):
     return [v["state"], v["complete"], v["reason"], v["missing_audio"]]
 results = []
 for words in (["computer-waiting", "computer-ok"], ["computer-denied"], ["computer-unsure", "computer-ok"],
-              ["mic-missing"], []):
+              ["computer-unsure"], ["mic-missing"], ["mic-missing", "mic-ok"], []):
     uuid = start(who); say(uuid, "x")
     for word in words:
         pipeline.sound_note(number(uuid), word)
@@ -1121,7 +1121,9 @@ print(json.dumps(results))
             [["computer"], ["", ""], gone, "computer"],          # part of it was missed while macOS asked
             [["computer"], ["denied", ""], gone, "computer"],
             [[], ["", ""], ["final", True, None, []], ""],       # it was only quiet
+            [[], ["unsure", ""], ["final", True, None, []], ""],  # said, never told apart: not marked as missing
             [["microphone"], ["", "missing"], ["incomplete", False, "no_microphone", ["microphone"]], "microphone"],
+            [["microphone"], ["", ""], ["incomplete", False, "no_microphone", ["microphone"]], "microphone"],  # came back
             [[], ["", ""], ["final", True, None, []], ""],
             ""])
 
@@ -1134,12 +1136,34 @@ for word in ("computer-waiting", "computer-unsure", "computer-denied", "computer
     pipeline.sound_note(number(uuid), word)
 results.append([w for w in heard() if w == "show"])
 pipeline.end_meeting(by_user=True); time.sleep(0.3); heard()
+for word in ("computer-waiting", "computer-unsure", "computer-lost", "mic-missing"):   # each calls for it by itself
+    time.sleep(it.quiet_until - time.time() if it.quiet_until > time.time() else 0)
+    uuid = start(who); heard()
+    pipeline.sound_note(number(uuid), word)
+    results.append([w for w in heard() if w == "show"])
+    pipeline.end_meeting(by_user=True); time.sleep(0.3); heard()
 own_start(); heard()                                          # the person's own: the window is theirs already
 pipeline.sound_note(pipeline.meeting_id, "computer-denied")
 results.append([w for w in heard() if w == "show"])
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [["show"], []])
+        self.assertEqual(out, [["show"]] * 5 + [[]])
+
+    def test_a_microphone_that_cannot_be_had_is_missing_as_soon_as_it_is_wanted(self):
+        out = self.run_app("""
+mid = window.post("/api/meeting/start", json={"consent": True, "mic": False}).json()["meeting_id"]
+def now():
+    return [pipeline.snapshot()["sound"]["microphone"],
+            db.query_one("SELECT missing_audio FROM meetings WHERE id=?", (mid,))["missing_audio"]]
+pipeline.sound_note(mid, "mic-missing")
+results = [now()]
+pipeline.set_mic(True);  results.append(now())
+pipeline.set_mic(False); results.append(now())
+pipeline.sound_note(mid, "mic-ok")
+pipeline.set_mic(True);  results.append(now())
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [["", ""], ["missing", "microphone"], ["", "microphone"], ["", "microphone"]])
 
     def test_a_microphone_the_person_turned_off_is_not_missing(self):
         out = self.run_app("""
