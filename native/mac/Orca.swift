@@ -37,7 +37,7 @@ final class Orca: NSObject {
     private var told = Date.distantPast
     private var toldAgain = false          // one is waiting its turn
     private(set) var asking = false        // the window is up with a question
-    private var broughtForward = false     // and was not up before it
+    var broughtForward = false             // and was not up before it
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
     private var ordinary = false           // started by the plugin, then opened by the person
     var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
@@ -100,7 +100,7 @@ final class Orca: NSObject {
         switch word {
         case .show: ask(true)
         case .hide: ask(false)
-        case .keep: asking = false; broughtForward = false  // answered, and the window is the person's now
+        case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
         case .recording: indicate(true)
         case .idle: indicate(false)
         }
@@ -111,7 +111,13 @@ final class Orca: NSObject {
     func indicate(_ on: Bool) {
         guard background, on != recording else { return }
         recording = on
-        if on { policy(.regular) } else { settle() }
+        if on { enterDock() } else { settle() }
+    }
+
+    /// Not while a question has the app in front: an app that changes its kind then
+    /// stays in front after it hides. The icon comes once the window is away.
+    private func enterDock() {
+        if recording && !broughtForward { policy(.regular) }
     }
 
     /// Out of the Dock, unless the window is up, a meeting records, or the person
@@ -179,6 +185,11 @@ final class Orca: NSObject {
         broughtForward = false
         window?.orderOut(nil)
         NSApp.hide(nil)
+        // Once the keyboard has gone back: the icon of a meeting, or out of the Dock if it ended meanwhile.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.enterDock()
+            self?.settle()
+        }
     }
 
     /// The person opened Deban, from the Dock or the app itself. While a meeting of
