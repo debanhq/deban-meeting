@@ -1,7 +1,7 @@
 // The questions a connected app raises, shown over whatever the window is
 // showing. Beside <App/>, not inside it, so they also appear over the first-run
 // page. For someone with no connected app this draws nothing.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from '../api.js'
 import { T, getUiLang } from '../i18n.js'
 import { isImeKey } from '../keyboard.js'
@@ -20,7 +20,7 @@ function words(kind, data) {
   if (kind === 'voiceprint') {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
   }
-  if (kind === 'competing') return { title: CT('conPairTitle'), body: [CT('conCompeting')], ok: CT('conCompetingOk') }
+  if (kind === 'competing') return { title: CT('conCompetingTitle'), body: [CT('conCompeting')], ok: CT('conCompetingOk') }
   return { title: T('consentAiTitle'), body: [T('consentAiBody', data.name), T('consentAiAlso')], no: T('consentAiNo'), ok: T('consentAiOk') }
 }
 
@@ -106,11 +106,17 @@ export default function ConnectorHost() {
   return (
     <>
       <div className="iv-backdrop" style={{ zIndex: 140 }} onClick={() => close(null)} />
-      <div className="modal consent-dialog" style={{ zIndex: 141 }} role="dialog" aria-modal="true" aria-labelledby="connector-title" data-consent={dialog.kind}>
+      {/* In a small window it moves up to fit, and its buttons stay in sight however small. */}
+      <div className="modal consent-dialog" style={{ zIndex: 141, top: 'max(8px, min(14vh, calc(100vh - 480px)))', maxHeight: 'calc(100vh - 16px)' }} role="dialog" aria-modal="true" aria-labelledby="connector-title" data-consent={dialog.kind}>
         <div className="m-title" id="connector-title">{w.title}</div>
-        {w.body.map((text, i) => <p key={i} className={i ? 'consent-more' : 'consent-main'}>{text}</p>)}
-        {w.code && <p className="connector-code" style={{ fontSize: 28, fontWeight: 750, letterSpacing: 6, textAlign: 'center', margin: '4px 0 8px' }}>{w.code}</p>}
-        <div className="m-btns">
+        {w.body.map((text, i) => (
+          <Fragment key={i}>
+            <p className={i ? 'consent-more' : 'consent-main'}>{text}</p>
+            {/* The number right under the sentence that asks to compare it. */}
+            {i === 0 && w.code && <p className="connector-code" style={{ fontSize: 26, fontWeight: 750, letterSpacing: 6, textAlign: 'center', margin: '2px 0 8px', lineHeight: 1.3 }}>{w.code}</p>}
+          </Fragment>
+        ))}
+        <div className="m-btns" style={{ position: 'sticky', bottom: -22, background: 'var(--surface)', margin: '10px -24px -22px', padding: '6px 24px 22px', flexShrink: 0 }}>
           {w.no && <button className="ghost" autoFocus key={dialog.kind} onClick={() => close({ ok: false })}>{w.no}</button>}
           <button className="primary" onClick={() => close({ ok: true })}>{w.ok}</button>
         </div>
