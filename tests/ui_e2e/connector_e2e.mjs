@@ -137,7 +137,19 @@ try {
   assert.equal(await page.locator('[data-consent]').count(), 0)
   await askAgain()
 
+  // A one-time file named twice: said on a card that does not vouch for the asker either.
+  const first_ = await sayHello()
+  const again = await door('/v1/pair', { method: 'POST', body: JSON.stringify({ nonce: randomBytes(16).toString('hex'), file: first_.name }) })
+  assert.equal(JSON.parse(again.text).error, 'taken')
+  await ready('taken').waitFor()
+  assert.equal(await dialog('taken').locator('.connector-from').textContent(), '连接请求')
+  await settled()
+  await page.screenshot({ path: join(out, 'taken.png') })
+  await dialog('taken').locator('.answer-yes').click()
+  await quiet()
+
   const second = await begin()
+  assert.equal(await dialog('connector-pair').locator('.connector-from').textContent(), '连接请求')
   await ready('connector-pair').locator('.answer-yes').click()
   connection = second.hello.pair_id
   key = Buffer.from(second.proof('deban-connector-key'), 'hex')
