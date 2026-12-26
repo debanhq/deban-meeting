@@ -81,5 +81,77 @@ print(json.dumps([rows.get(mid), saved(mid), empty in rows]))
         self.assertEqual(out, ["done", [True, 4.0, 200], False])
 
 
+# The recording cannot be written; what the window is told for it.
+FULL = ENDED + """
+from app.events import bus
+
+def disk_full(*a, **k):
+    raise OSError(28, "No space left on device")
+
+def told(mid):
+    pipeline.end_meeting(by_user=True)
+    while True:                              # the recognition worker: nothing but the marker is queued
+        item = pipeline.transcribe_q.get()
+        if item[0] is None:
+            item[3].set()
+            break
+    for _ in range(200):
+        for event in events:
+            if event.get("meeting_id") == mid and event["type"] == "meeting_done":
+                return event.get("warning")
+        time.sleep(0.05)
+    return "never"
+
+events = []
+publish = bus.publish
+bus.publish = lambda event, store=True: (events.append(event), publish(event, store=store))
+"""
+
+
+class RecordingNotWrittenTests(Case):
+    def test_the_window_is_told_instead_of_saved_and_promised_no_text_that_is_not_there(self):
+        out = self.run_app(FULL + """
+results = [told(recorded_meeting())]                  # written as always: nothing to say
+real = pipeline.recorder.save_segment
+pipeline.recorder.save_segment = disk_full
+results.append(told(recorded_meeting()))              # the text is there
+results.append(told(recorded_meeting(say=False)))     # there is none
+mid = recorded_meeting()
+pipeline.lines_lost.add(mid)                          # some of it could not be written down
+results.append(told(mid))
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [None, "not_recorded", "not_recorded_no_text", "not_recorded_no_text"])
+
+    def test_it_is_told_even_when_the_database_cannot_be_written_either(self):
+        out = self.run_app(FULL + """
+pipeline.recorder.save_segment = disk_full
+mid = recorded_meeting()
+real = db.execute
+def execute(sql, *a):
+    if sql.lstrip().startswith("UPDATE meetings"):
+        disk_full()
+    return real(sql, *a)
+db.execute = execute
+print(json.dumps(told(mid)))
+""")
+        self.assertEqual(out, "not_recorded")
+
+    def test_a_line_that_could_not_be_written_is_remembered(self):
+        out = self.run_app(ENDED + """
+mid = recorded_meeting()
+def process(*a):
+    raise OSError(28, "No space left on device")
+pipeline._process_segment = process
+done = threading.Event()
+pipeline.transcribe_q.put((mid, "sys", None, np.zeros(16000, dtype="float32")))
+pipeline.transcribe_q.put((None, None, None, done))
+threading.Thread(target=pipeline._asr_worker, daemon=True).start()
+done.wait(5)
+print(json.dumps(sorted(pipeline.lines_lost) == [mid]))
+""")
+        self.assertTrue(out)
+
+
 if __name__ == "__main__":
     unittest.main()

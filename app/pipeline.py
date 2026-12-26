@@ -192,6 +192,7 @@ class Pipeline:
         self.recorder = Recorder()
         self.recorder.changed = lambda: self._pub_state()
         self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
+        self.lines_lost = set()       # meetings with something said that could not be written down
 
         self.transcribe_q = queue.Queue()
         self.translate_q = queue.Queue()
@@ -703,6 +704,7 @@ class Pipeline:
             seg = self.recorder.save_segment(mid, snap, part=part)
         except Exception:
             log.exception("could not write the recording of meeting %s", mid)
+            ctx["recording_lost"] = True
             return earlier
         if not seg:
             return earlier
@@ -719,6 +721,17 @@ class Pipeline:
             except Exception:
                 log.exception("recording of meeting %s written but not set", mid)
         return earlier or path
+
+    def _end_warning(self, mid, ctx, cut_off):
+        """What the window says instead of "saved". A recording that could not be
+        written comes first, and the text is only promised when all of it is there."""
+        if not ctx.get("recording_lost"):
+            return cut_off
+        try:
+            kept = mid not in self.lines_lost and db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
+        except Exception:
+            kept = False
+        return "not_recorded" if kept else "not_recorded_no_text"
 
     def _archive(self, mid, buf, snap, ctx, transcription_done):
         self.llm.set_meeting_ctx(mid)
@@ -783,15 +796,18 @@ class Pipeline:
             if idle_now:
                 self.speakers.purge_unnamed()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
-                         "warning": warning}, store=False)
+                         "warning": self._end_warning(mid, ctx, warning)}, store=False)
             log.info("meeting %s archived", mid)
             self._translate_summary_later(mid)
         except Exception:
             log.exception("archive failed for meeting %s", mid)
-            db.execute("""UPDATE meetings SET status='done', ended_at=COALESCE(ended_at, ?)
-                          WHERE id=? AND status='live'""", (db.now(), mid))
+            try:
+                db.execute("""UPDATE meetings SET status='done', ended_at=COALESCE(ended_at, ?)
+                              WHERE id=? AND status='live'""", (db.now(), mid))
+            except Exception:  # a full disk: the window is still told
+                log.exception("could not note the end of meeting %s", mid)
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": "",
-                         "warning": warning}, store=False)
+                         "warning": self._end_warning(mid, ctx, warning)}, store=False)
         finally:
             self.llm.set_meeting_ctx(None)
             self.archiving_ids.discard(mid)
@@ -1375,6 +1391,7 @@ class Pipeline:
             try:
                 self._process_segment(mid, channel, started_at, audio)
             except Exception:
+                self.lines_lost.add(mid)
                 log.exception("asr segment failed")
 
     def _process_segment(self, mid, channel, started_at, audio):

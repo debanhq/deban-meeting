@@ -477,7 +477,7 @@ class Connector:
             heard = written.wait(5)
             row = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
-            if not title or not heard or not row or row["status"] != "done":
+            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
                 store.set_verdict(uuid, False, "error")
             elif cut_off:
                 store.set_verdict(uuid, False, cut_off)

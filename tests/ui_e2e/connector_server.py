@@ -64,6 +64,9 @@ def full(*a, **k):
     raise OSError(28, "No space left on device")
 
 
+save_segment = pipeline.recorder.save_segment
+
+
 def app_says():
     """The app's word, and a few things that happen to a computer."""
     global squatter
@@ -83,6 +86,8 @@ def app_says():
             squatter.close()
         elif word in ("disk-full", "disk-ok"):
             store.tempfile.mkstemp = full if word == "disk-full" else mkstemp
+        elif word in ("wav-full", "wav-ok"):  # the finished recording cannot be written
+            pipeline.recorder.save_segment = full if word == "wav-full" else save_segment
         elif word in ("low-space", "space-ok"):
             partial_audio.MIN_FREE = 10 ** 18 if word == "low-space" else 0
         elif word == "unrecovered":  # as left by a start that could not finish a copy

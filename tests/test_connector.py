@@ -798,6 +798,10 @@ ask(who, "POST", f"/v1/meeting/{uuid}/end", {})
 results["error"] = settled(who, uuid)
 pipeline._write_recording = real
 uuid = start(who); say(uuid, "x")
+pipeline.lines_lost.add(number(uuid))                    # something said could not be written down
+ask(who, "POST", f"/v1/meeting/{uuid}/end", {})
+results["lost"] = settled(who, uuid)
+uuid = start(who); say(uuid, "x")
 pipeline.shutdown()
 results["quit"] = settled(who, uuid)
 pipeline.quitting = False
@@ -814,7 +818,7 @@ print(json.dumps([{k: [v["state"], v["complete"], v["reason"]] for k, v in resul
         results, states = out
         self.assertEqual(results, {name: ["incomplete", False, reason] for name, reason in
                                    (("interrupted", "interrupted"), ("stalled", "stalled"), ("error", "error"),
-                                    ("quit", "quit"), ("crashed", "unknown"))})
+                                    ("lost", "error"), ("quit", "quit"), ("crashed", "unknown"))})
         self.assertEqual(states, ["incomplete"])
 
 

@@ -170,7 +170,7 @@ export default function App() {
     setLiveTitle(v)
   }
   const [toast, setToast] = useState('')
-  const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
+  const [warning, setWarning] = useState(null)  // why the last meeting ended on its own, or what was not saved
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
   const [rosterTick, setRosterTick] = useState(0)
   const [histTick, setHistTick] = useState(0)
@@ -261,7 +261,8 @@ export default function App() {
         case 'meeting_done':
           if (ev.warning) {
             // A warning that stays, instead of saying it was saved.
-            setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
+            // The page saw a stall itself and knows best why; a lost recording matters more than why.
+            setWarning((known) => known === 'stalled' && !ev.warning.startsWith('not_recorded') ? known : ev.warning)
             setToast('')
           } else {
             setToast(T('archivedDone'))
@@ -552,7 +553,7 @@ export default function App() {
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && !warning.startsWith('not_recorded') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}
