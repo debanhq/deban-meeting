@@ -383,6 +383,43 @@ next_start()
 print(json.dumps([said(1), sorted(p.name for p in (data / "audio").iterdir())]))
 """), [["", []], ["meeting-1.wav"]])
 
+    def test_what_quitting_left_on_disk_is_still_erased(self):
+        # Held until the app was quit: two minutes of sound, and the only line saved is from the start.
+        self.app("""
+import os
+meeting(seconds=120)
+db.conn().execute("PRAGMA busy_timeout=100")
+holder = sqlite3.connect(data / "database.sqlite", isolation_level=None)
+holder.execute("BEGIN IMMEDIATE")
+started = db.query_one("SELECT started_at FROM meetings")["started_at"]
+pipeline.hurry()
+pipeline.shutdown()
+until(lambda: (data / "audio" / "meeting-1.wav").exists())
+os.utime(data / "audio" / "meeting-1.wav", (started + 120,) * 2)  # written when it was quit
+print(json.dumps(None), flush=True)
+os._exit(0)
+""")
+        out = self.app("""
+next_start()
+client.delete("/api/meeting/1")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps(sorted(p.name for p in (data / "audio").iterdir())))
+""")
+        self.assertEqual(out, [])
+
+    def test_a_meeting_with_no_end_noted_takes_only_sound_from_its_start(self):
+        out = self.app(UNLISTED + """
+mid = unlisted()
+db.execute("UPDATE meetings SET status='live', ended_at=NULL WHERE id=?", (mid,))
+later = data / "audio" / f"meeting-{mid}-p1.wav"
+later.write_bytes((data / "audio" / f"meeting-{mid}.wav").read_bytes())
+os.utime(later, (time.time() + 3600,) * 2)  # begun an hour after this one started
+client.delete(f"/api/meeting/{mid}")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps(files()))
+""")
+        self.assertEqual(out, ["meeting-1-p1.wav"])
+
     def test_it_is_erased_with_its_meeting_however_that_is_done(self):
         out = self.app(UNLISTED + """
 left = []
@@ -442,6 +479,60 @@ client.delete("/api/trash?kind=meeting")
 print(json.dumps([theirs, mine, files()]))
 """)
         self.assertEqual(out, [1, 1, ["meeting-1.wav"]])
+
+
+class DatabaseSwappedByHandTests(Case):
+    """The numbers in the file names then stand for other meetings."""
+
+    def test_an_old_copy_put_back_and_then_the_newer_one_again(self):
+        out = self.app(UNLISTED + """
+def copy_of_the_database():
+    copy = sqlite3.connect(":memory:")
+    db.conn().backup(copy)
+    return copy
+
+end(meeting())                            # meeting 1
+first = copy_of_the_database()
+end(meeting())                            # meeting 2
+second = copy_of_the_database()
+first.backup(db.conn())
+end(meeting())                            # number 2 again: written beside the other
+os.utime(data / "audio" / "meeting-2-p1.wav", (time.time() + 3600,) * 2)  # held an hour later
+second.backup(db.conn())
+client.delete("/api/meeting/2")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps(files()))
+""")
+        self.assertEqual(out, ["meeting-1.wav", "meeting-2-p1.wav"])
+
+    def test_the_database_removed_and_another_computer_s_meetings_imported(self):
+        theirs = self.data / "other"
+        theirs.mkdir()
+        self.app("""
+from app import exporter
+for _ in range(3):
+    end(meeting(record=False))
+exporter.export_archive(data / "theirs.deban")
+print(json.dumps(None))
+""", theirs)
+        self.app("""
+for _ in range(3):
+    end(meeting())
+print(json.dumps(None))
+""")
+        for path in self.data.glob("database.sqlite*"):
+            path.unlink()
+        archive = str(theirs / "theirs.deban")
+        out = self.app(UNLISTED + f"""
+from app import exporter
+os.utime(data / "audio" / "meeting-3.wav", (time.time() + 3600,) * 2)  # held after theirs had ended
+exporter.import_archive(pathlib.Path({archive!r}))
+numbers = [r["id"] for r in db.query("SELECT id FROM meetings ORDER BY id")]
+client.delete("/api/meeting/3")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps([numbers, files()]))
+""")
+        self.assertEqual(out, [[1, 2, 3], ["meeting-1.wav", "meeting-2.wav", "meeting-3.wav"]])
 
 
 def without_the_new_columns():
