@@ -134,7 +134,16 @@ test('the question and the notice say that what was recorded is kept', () => {
     assert.ok(strings.conStillBody(10).includes('10'), language)
     assert.match(strings.conModelWait, /486 MB.*huggingface\.co/, language)
   }
-  assert.match(CONNECTOR_STRINGS.en.conStillBody(1), /within 1 minute,/)
+  assert.match(CONNECTOR_STRINGS.en.conStillBody(1), /another 1 minute,/)
+  // It ends only when nobody answers and the computer is left alone: both are said.
+  const untouched = { zh: '没人碰', 'zh-Hant': '沒人碰', ja: '操作もない', en: 'untouched' }
+  for (const [language, words] of Object.entries(untouched)) {
+    assert.ok(CONNECTOR_STRINGS[language].conStillBody(10).includes(words), language)
+    // The app's name is never written out: every build says its own.
+    for (const [key, value] of Object.entries(CONNECTOR_STRINGS[language])) {
+      assert.ok(!String(value).includes('Deban Meeting'), `${language}.${key}`)
+    }
+  }
 })
 
 test('a card about a meeting left behind has its page, with the End button, behind it', () => {

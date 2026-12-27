@@ -568,7 +568,8 @@ class Connector:
             row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))
             current = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
         return {"ready": bool(pipeline.can_record), "meeting": current, "models": self._models(),
-                "quittable": self.lifecycle.quittable()}
+                "quittable": self.lifecycle.quittable(),
+                **({"start_failed": True} if pipeline.boot_error else {})}  # why is said in Deban's window
 
     def _models(self) -> dict:
         from . import models

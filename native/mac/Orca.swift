@@ -41,10 +41,10 @@ final class Orca: NSObject {
 
     // The notification beside the question in the window, when a meeting has been left running.
     static let question: [Word: (title: String, body: String)] = [
-        .askEnglish: ("Still recording. Is the meeting still going?", "The Orca plugin disconnected, but the meeting did not stop. Answer in the {app} window. If nobody answers, the meeting is ended and saved. Everything recorded up to then is kept."),
-        .askChinese: ("还在录音。会议还在开吗？", "Orca 插件断开了，会议没有停。请到 {app} 窗口里回答；没人回答就会结束并保存，停之前录到的都会保存。"),
-        .askTraditional: ("還在錄音。會議還在開嗎？", "Orca 外掛程式斷線了，會議沒有停。請到 {app} 視窗裡回答；沒人回答就會結束並儲存，停止前錄到的都會儲存。"),
-        .askJapanese: ("録音中です。会議はまだ続いていますか？", "Orca プラグインとの接続が切れましたが、会議は終了していません。{app} のウィンドウで答えてください。応答がなければ終了して保存します。終了までに録音した内容はすべて保存されます。"),
+        .askEnglish: ("Still recording. Is the meeting still going?", "The Orca plugin disconnected, but the meeting did not stop. Answer in the {app} window. If nobody answers and the computer stays untouched, the meeting is ended and saved. Everything recorded up to then is kept."),
+        .askChinese: ("还在录音。会议还在开吗？", "Orca 插件断开了，会议没有停。请到 {app} 窗口里回答。如果没人回答，电脑也一直没人碰，就会结束并保存。停之前录到的都会保存。"),
+        .askTraditional: ("還在錄音。會議還在開嗎？", "Orca 外掛程式斷線了，會議沒有停。請到 {app} 視窗裡回答。如果沒人回答，電腦也一直沒人碰，就會結束並儲存。停止前錄到的都會儲存。"),
+        .askJapanese: ("録音中です。会議はまだ続いていますか？", "Orca プラグインとの接続が切れましたが、会議は終了していません。{app} のウィンドウで答えてください。応答がなく、コンピューターの操作もない状態が続くと、終了して保存します。終了までに録音した内容はすべて保存されます。"),
     ]
 
     let background: Bool

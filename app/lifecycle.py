@@ -1,7 +1,8 @@
 """What Deban does when the connected app is no longer there, and when to leave.
 
 The plugin makes a signed request every 30 seconds while it is running. Silence
-means Orca was quit or the plugin turned off. Then:
+means Orca was quit or the plugin turned off. (And when a Deban started for the
+plugin cannot start up, its window comes: only there does it say why.) Then:
 
 - started by the plugin, nothing going on: the Mac app is told it may leave
   (it stays if the person has opened it, or if a window is up);
@@ -61,6 +62,7 @@ class Lifecycle:
         self.heard_at = None
         self.quit_wanted = False
         self.said_leave = None
+        self.failure_shown = False  # the window is up to say why Deban could not start
         self.ready_since = None  # when a quit that was asked for could first happen
         self.meeting = None      # the running one, with what follows about it
         self.recorded = 0.0
@@ -108,8 +110,21 @@ class Lifecycle:
                     self.connector._changed()
             elif state == "recording":
                 self.recorded += awake
+            self._watch_start_up(pipeline)
             self._watch_meeting(pipeline, mid, state, now)
             self._leave_if_done(pipeline, now)
+
+    # --- Deban could not start up ---
+
+    def _watch_start_up(self, pipeline):
+        """Why, and what can be done (try the copy again, open the data folder), is
+        said in the window alone, and the plugin's start keeps that away."""
+        if self.for_plugin and pipeline.boot_error and not self.failure_shown:
+            self.failure_shown = True
+            self.connector._attention(True)
+        elif self.failure_shown and pipeline.ready and not pipeline.boot_error:
+            self.failure_shown = False  # mended by a press there: out of the way again
+            self.connector._attention(False)
 
     # --- a meeting of the plugin's with the plugin gone ---
 

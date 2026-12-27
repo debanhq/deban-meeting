@@ -346,6 +346,34 @@ print(json.dumps(system_idle_seconds()))
         self.assertLess(out, 90 * 86400)
 
 
+class StartUpFailedTests(LeaveCase):
+    def test_the_window_comes_to_say_why_the_plugin_is_told_and_it_goes_once_mended(self):
+        out = self.run_life("""
+life.for_plugin = True
+who = pair(); life.tick(); told.clear()
+fine = "start_failed" in ask(who, "GET", "/v1/status")[1]
+pipeline.ready, pipeline.boot_error = False, {"code": "backup_failed", "detail": "disk full"}
+later(30, heard=True); first = told[:]
+later(120, heard=True); again = told[:]
+status = ask(who, "GET", "/v1/status")[1]
+pipeline.boot_error = None
+later(4); trying = told[:]                 # tried again, not up yet: the window stays
+pipeline.ready = True
+later(4)
+print(json.dumps([fine, first, again, status["start_failed"], status["models"]["state"], trying, told]))
+""")
+        self.assertEqual(out, [False, ["show"], ["show"], True, "failed", ["show"], ["show", "hide"]])
+
+    def test_a_deban_the_person_started_has_its_window_already(self):
+        out = self.run_life("""
+pair(); life.tick(); told.clear()
+pipeline.ready, pipeline.boot_error = False, {"code": "db_error", "detail": "x"}
+later(30)
+print(json.dumps(told))
+""")
+        self.assertEqual(out, [])
+
+
 class CardTests(LeaveCase):
     def test_ok_and_end_meeting_on_a_card_put_the_window_back(self):
         out = self.run_life("""
