@@ -545,10 +545,10 @@ print(json.dumps([numbers, files()]))
 
 
 def without_the_new_columns():
-    """1.0.3's tables are today's without the two columns added since."""
+    """1.0.3's tables are today's without the three columns added since."""
     return """
 import sqlite3
-for column in ("record_on", "summary_error"):
+for column in ("record_on", "summary_error", "missing_audio"):
     db.conn().execute(f"ALTER TABLE meetings DROP COLUMN {column}")
 db.conn().commit()
 """
@@ -627,7 +627,7 @@ print(json.dumps(None))
 """)
         out = run(trouble + PRELUDE + MEETINGS + """
 def columns():
-    return sorted({"record_on", "summary_error"} & {r["name"] for r in db.query("PRAGMA table_info(meetings)")})
+    return sorted({"record_on", "summary_error", "missing_audio"} & {r["name"] for r in db.query("PRAGMA table_info(meetings)")})
 
 for name in ("prepare_models", "_recover_orphans"):
     setattr(pipeline, name, lambda *a: None)

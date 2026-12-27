@@ -584,7 +584,7 @@ class Connector:
             lost = pipeline.recordings_lost.get(mid)  # None: written; else whether a copy falls short
             if lost is not None:
                 self._attention(True)  # a recording that could not be written is told of
-            row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
+            row = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))  # a column may be missing
             # A meeting that could not be saved properly is reported without a title.
             if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_dropped:
                 store.set_verdict(uuid, False, "error", recording_lost=lost)

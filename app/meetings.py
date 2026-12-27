@@ -7,8 +7,10 @@ from . import config, db
 
 
 def list_meetings(active_id=None):
-    rows = db.query("""
-        SELECT m.id, m.title, m.started_at, m.ended_at, m.duration, m.status, m.missing_audio,
+    # A column can be missing until a later start (db.present): the list opens without it.
+    missing = db.present("meetings", {"missing_audio": "m.missing_audio"}).get("missing_audio", "'' AS missing_audio")
+    rows = db.query(f"""
+        SELECT m.id, m.title, m.started_at, m.ended_at, m.duration, m.status, {missing},
           m.starred, m.prev_meeting_id, COUNT(u.id) AS utterances,
           COALESCE(SUM(u.speaker_id = -1), 0) AS me_utts,
           m.audio_path IS NOT NULL AND m.audio_path != '' AS has_audio,

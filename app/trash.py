@@ -49,8 +49,7 @@ def trash_meeting(mid: int):
     files += [r["path"] for r in payload["audio_segments"] if r.get("path")]
     _put("meeting", mid, m["title"] or f"#{mid}", payload, sorted(set(files)))
     db.execute("DELETE FROM meetings WHERE id=?", (mid,))
-    partial_audio.discard_meeting(mid)  # sound that never became a recording is not kept
-    return True
+    return True  # a running copy of its sound stays too, to be restored with: it goes at erasing
 
 
 def keep_line(row):
@@ -64,6 +63,17 @@ def keep_line(row):
     payload.setdefault("utterances", []).append(row)
     db.execute("UPDATE trash SET payload=? WHERE id=?", (json.dumps(payload, ensure_ascii=False), r["id"]))
     return True
+
+
+def deleted_meetings() -> set:
+    """(id, uuid) of the meetings in Recently deleted: what can still be restored."""
+    found = set()
+    for r in db.query("SELECT ref_id, payload FROM trash WHERE kind='meeting'"):
+        try:
+            found.add((r["ref_id"], (json.loads(r["payload"]).get("meetings") or [{}])[0].get("uuid")))
+        except (ValueError, AttributeError, TypeError):
+            found.add((r["ref_id"], None))
+    return found
 
 
 def trash_context(cid: int):
@@ -180,7 +190,10 @@ def _purge(trash_id: int, store=None, undeleted=None):
     payload = json.loads(r["payload"])
     files = json.loads(r["files"] or "[]")
     if r["kind"] == "meeting":
-        files += _unlisted_recordings((payload.get("meetings") or [{}])[0])
+        meeting = (payload.get("meetings") or [{}])[0]
+        files += _unlisted_recordings(meeting)
+        # A recording made again from the copy, which the database never listed.
+        files += partial_audio.named_recordings(r["ref_id"], meeting.get("uuid"))
     left = [erased_files.remove(FOLDERS[r["kind"]], f, used) for f in files]
     left = [entry for entry in left if entry]
     erased_files.record(left)  # at once: the row that named these files is gone
@@ -188,6 +201,7 @@ def _purge(trash_id: int, store=None, undeleted=None):
         undeleted += left
     if r["kind"] == "meeting":
         partial_audio.discard_temps(r["ref_id"])
+        partial_audio.discard_meeting(r["ref_id"], meeting.get("uuid"))
         erase.forget_meeting(r["ref_id"], payload, speakers=store)
     elif r["kind"] == "context":
         erase.forget_document(r["ref_id"], (payload.get("contexts") or [{}])[0].get("name", ""),

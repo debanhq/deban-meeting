@@ -1055,8 +1055,11 @@ class Pipeline:
             self._note_lost_recording(mid)
 
     def forget_recording_notice(self, mid):
-        """The meeting was deleted: its title is not to stay on screen."""
-        if self.recording_notices.pop(mid, None):
+        """The meeting was deleted: nothing about its recording is to stay on screen."""
+        told = self.recording_notices.pop(mid, None)
+        ours = self.unsaved_recording and self.unsaved_recording["meeting_id"] == mid
+        self._forget_ours(mid)
+        if told or ours or mid in self.unrecovered_ids:
             self._pub_state()
 
     def bind_speaker(self, src_id: int, dst_id: int):
@@ -1348,7 +1351,7 @@ class Pipeline:
                 return
             missing = sorted({"microphone" if gap == "microphone" else "computer" for gap in gaps})
         try:
-            db.execute("UPDATE meetings SET missing_audio=? WHERE id=?", (",".join(missing), mid))
+            db.update("meetings", mid, {"missing_audio": ",".join(missing)})
         except Exception:
             log.exception("could not note the missing sound of meeting %s", mid)
         self._pub_state()
@@ -1398,7 +1401,18 @@ class Pipeline:
         return {"not_saved": ours["warning"] if ours else "",
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
-                "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
+                "unrecovered": self._unrecovered_count()}
+
+    def _unrecovered_count(self):
+        """Meetings in the list whose sound is still only a copy. One in Recently
+        deleted is not counted; restored, it is again."""
+        left = self.unrecovered_ids & partial_audio.held() if self.unrecovered_ids else set()
+        if not left:
+            return 0
+        try:
+            return len(left - {r["ref_id"] for r in db.query("SELECT ref_id FROM trash WHERE kind='meeting'")})
+        except Exception:
+            return len(left)
 
     # A microphone that is open delivers all the time, silence included.
     MIC_SILENT_SEC = 10.0

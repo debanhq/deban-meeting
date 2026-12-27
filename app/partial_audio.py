@@ -185,12 +185,24 @@ def pending() -> list:
     return out
 
 
-def discard_meeting(meeting_id: int):
-    """A deleted meeting takes its unfinished sound with it."""
-    for folder, meta in pending():
-        number = meta["meeting_id"] if meta else None
-        if number == meeting_id or folder.name.rsplit("-", 1)[0] == f"meeting-{meeting_id}":
-            _remove(folder)
+def _of_meeting(meeting_id: int, uuid) -> list:
+    """The copies of one meeting. A copy that says it is another database's
+    meeting of the same number is not this one's."""
+    return [(folder, meta) for folder, meta in pending()
+            if (meta["meeting_id"] == meeting_id and (not uuid or meta.get("uuid") in (uuid, None))
+                if meta else folder.name.rsplit("-", 1)[0] == f"meeting-{meeting_id}")]
+
+
+def named_recordings(meeting_id: int, uuid=None) -> list:
+    """The recording files a meeting's copies were about to be written as."""
+    return [str(config.DATA_DIR / "audio" / pathlib.PurePath(str(meta["final"])).name)
+            for _, meta in _of_meeting(meeting_id, uuid) if meta and meta.get("final")]
+
+
+def discard_meeting(meeting_id: int, uuid=None):
+    """An erased meeting takes its unfinished sound with it."""
+    for folder, _ in _of_meeting(meeting_id, uuid):
+        _remove(folder)
 
 
 def held() -> set:
@@ -287,8 +299,10 @@ def _recover_one(folder, meta, db, recorder) -> int:
     mid = meta["meeting_id"]
     meeting = db.query_one("SELECT uuid, audio_path FROM meetings WHERE id=?", (mid,))
     if not meeting or meeting["uuid"] != meta.get("uuid"):
-        _remove(folder)  # deleted since, or another database
-        return 0
+        from . import trash  # which imports this module
+        if (mid, meta.get("uuid")) not in trash.deleted_meetings():
+            _remove(folder)  # erased since, or another database
+        return 0  # in Recently deleted: kept, to be made into its recording once restored
     rows = db.query("SELECT path FROM audio_segments WHERE meeting_id=?", (mid,))
     final = meta.get("final")
     written = config.DATA_DIR / "audio" / pathlib.PurePath(str(final)).name if final else None

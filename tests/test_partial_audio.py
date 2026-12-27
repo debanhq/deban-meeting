@@ -376,22 +376,87 @@ print(json.dumps([running, after, none, segments(second)[0]["duration"], client.
         self.assertEqual(out, [[True, True, True, "recording"], [2.0, {}], [{}, True], 1.0, False])
 
 
-class DeletionTests(Case):
-    def test_deleting_a_meeting_deletes_its_unfinished_sound(self):
-        out = self.run_app("""
-mid = begin()
-hear(mid, 2.0)
+# A meeting whose recording could not be written: its sound is only in the running copy.
+ONLY_A_COPY = """
 import wave
 real = wave.open
-def full(*a, **k): raise OSError(28, "No space left on device")
+def full(*a, **k):
+    if len(a) > 1 and a[1] == "wb":
+        raise OSError(28, "No space left on device")
+    return real(*a, **k)
 wave.open = full
+mid = begin()
+hear(mid, 2.0)
+db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": 0.1, "end_time": 1.9,
+                         "ts": time.time(), "lang": "ja", "text": "a line"})
 end()
+time.sleep(.3)
 wave.open = real
-before = bool(parts())
+
+def told():
+    status = client.get("/api/status").json()
+    return [[n["id"] for n in status["recording_lost"]], status["not_saved"], status["unrecovered"]]
+"""
+
+
+class DeletionTests(Case):
+    def test_in_recently_deleted_the_copy_is_kept_and_nothing_is_said_of_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            now = self.run_app(ONLY_A_COPY + """
+before = [bool(parts()), told()[0] or told()[1]]
 client.delete(f"/api/meeting/{mid}")
-print(json.dumps([before, parts()]))
+print(json.dumps([before, bool(parts()), told()]))
+""", data)
+            self.assertTrue(now[0][0] and now[0][1], now)
+            self.assertEqual(now[1:], [True, [[], "", 0]])
+            later = self.run_app("""
+def told():
+    status = client.get("/api/status").json()
+    return [status["recording_lost"], status["not_saved"], status["unrecovered"]]
+boot()
+kept = [bool(parts()), told()]
+client.post("/api/trash/%d/restore" % db.query_one("SELECT id FROM trash")["id"])
+boot()
+print(json.dumps([kept, len(segments(1)), parts(), recording(1).is_file(), told()]))
+""", data)
+            self.assertEqual(later, [[True, [[], "", 0]], 1, {}, True, [[], "", 0]])
+
+    def test_erasing_takes_the_copy_and_restoring_is_not_needed_for_that(self):
+        out = self.run_app(ONLY_A_COPY + """
+client.delete(f"/api/meeting/{mid}")
+kept = bool(parts())
+client.delete("/api/trash/%d" % db.query_one("SELECT id FROM trash")["id"])
+print(json.dumps([kept, parts(), sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())]))
 """)
-        self.assertEqual(out, [True, {}])
+        self.assertEqual(out, [True, {}, []])
+
+    def test_a_recording_made_from_the_copy_and_never_listed_is_erased_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+print("ready-to-die")
+""")
+            out = self.run_app("""
+# Days later: by its time the file cannot be told to be this meeting's, only the copy names it.
+db.execute("UPDATE meetings SET started_at = started_at - 864000")
+real = db.insert
+def refuse(table, row):
+    if table == "audio_segments":
+        raise __import__("sqlite3").OperationalError("database or disk is full")
+    return real(table, row)
+db.insert = refuse
+boot()
+made = [sorted(p.name for p in (config.DATA_DIR / "audio").iterdir()), bool(parts())]
+client.delete("/api/meeting/1")
+kept = sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())
+for item in trash.list_items():
+    trash.purge_one(item["id"])
+print(json.dumps([made, kept, sorted(p.name for p in (config.DATA_DIR / "audio").iterdir()), parts()]))
+""", data)
+            self.assertEqual(out, [[["meeting-1.wav"], True], ["meeting-1.wav"], [], {}])
 
     def test_half_written_recordings_of_that_meeting_go_and_nothing_else(self):
         out = self.run_app("""
