@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import time
 
-from . import config, upgrade_backup
+from . import SHOWN_NAME, config, upgrade_backup
 from .config import DATA_DIR
 from .logging_setup import describe
 
@@ -254,7 +254,7 @@ def _open():
     uv = int(_conn.execute("PRAGMA user_version").fetchone()[0])
     if uv > SCHEMA_VERSION:
         _conn.close(); _conn = None
-        raise DBTooNew(f"database schema v{uv} is newer than this app supports (v{SCHEMA_VERSION}); please update Deban")
+        raise DBTooNew(f"database schema v{uv} is newer than this app supports (v{SCHEMA_VERSION}); please update {SHOWN_NAME}")
     had_tables = _conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'").fetchone()[0] > 0
     if uv < SCHEMA_VERSION and had_tables:
         _snapshot_before_migration(path, uv)

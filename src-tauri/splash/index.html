@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Deban</title>
+  <title>Deban Meeting</title>
   <style>
     body {
       margin: 0;
@@ -47,22 +47,22 @@
     const locale = (startupUi || savedUi || navigator.language || 'en').toLowerCase()
     const lang = locale.startsWith('zh') ? 'zh' : locale.startsWith('ja') ? 'ja' : 'en'
     const copy = {
-      zh: ['正在启动 Deban…', '正在加载本地服务（语音模型在后台加载）。'],
-      ja: ['Deban を起動中…', 'ローカルサービスを読み込み中です（音声モデルはバックグラウンドで読み込まれます）。'],
-      en: ['Starting Deban…', 'Loading the local backend (speech models load in the background).'],
+      zh: ['正在启动 Deban Meeting…', '正在加载本地服务（语音模型在后台加载）。'],
+      ja: ['Deban Meeting を起動中…', 'ローカルサービスを読み込み中です（音声モデルはバックグラウンドで読み込まれます）。'],
+      en: ['Starting Deban Meeting…', 'Loading the local backend (speech models load in the background).'],
     }[lang]
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang
     window.__debanSet = function (title, detail) {
       // The Rust launcher supplies these two English defaults. Translate them
       // here before the full app (and its saved UI preference) is available.
-      if (title === 'Starting Deban…') title = copy[0]
+      if (title === 'Starting Deban Meeting…') title = copy[0]
       if (detail === 'Loading the local backend (speech models load in the background).') detail = copy[1]
       document.getElementById('title').textContent = title || '';
       document.getElementById('detail').textContent = detail || '';
       var err = /could not|did not|error|failed/i.test(title || '');
       document.getElementById('spin').style.display = err ? 'none' : '';
     };
-    window.__debanSet('Starting Deban…', 'Loading the local backend (speech models load in the background).')
+    window.__debanSet('Starting Deban Meeting…', 'Loading the local backend (speech models load in the background).')
   </script>
 </body>
 </html>

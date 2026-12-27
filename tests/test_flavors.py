@@ -109,12 +109,16 @@ class NameTests(unittest.TestCase):
             for line in (ROOT / path).read_text(encoding="utf-8").splitlines():
                 if not line.lstrip().startswith(("//", "import ")):
                     self.assertIsNone(said.search(line), f"{path}: {line[:80]}")
-        # Windows: plain text in Rust, which is not built here, held to the same file.
-        for path in ("src-tauri/src/lib.rs", "src-tauri/src/quit.rs"):
+        for path in ("app/db.py", "app/exporter.py"):     # errors a person reads
+            for line in (ROOT / path).read_text(encoding="utf-8").splitlines():
+                self.assertNotRegex(line, r"(please update|a newer) Deban\b", path)
+        # Windows: plain text in Rust and in its splash page, neither built here, held to the same file.
+        for path in ("src-tauri/src/lib.rs", "src-tauri/src/quit.rs", "src-tauri/splash/index.html"):
             for line in (ROOT / path).read_text(encoding="utf-8").splitlines():
                 if line.lstrip().startswith("//") or ".expect(" in line:
                     continue
-                for text in re.findall(r'"(?:[^"\\]|\\.)*"', line):
+                quoted = r'''"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|<title>[^<]*</title>''' if path.endswith(".html") else r'"(?:[^"\\]|\\.)*"'
+                for text in re.findall(quoted, line):
                     for at in re.finditer(r"(?<![\w.-])Deban(?![\w-])", text):
                         self.assertTrue(text[at.start():].startswith(SHOWN_NAME), f"{path}: {text[:80]}")
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5 (draft)
+
+- **macOS, updating from 1.0.4: the first meeting asks once more for permission to record sound.** The computer’s sound is now recorded through the system’s audio recording permission instead of screen recording, and macOS treats it as a new one.
+
 ## 1.0.4
 
 - **AI models that think for a long time before answering.** Requests you are waiting for (alerts, suggested replies and translations) now ask the model to think less, on Anthropic, DeepSeek, Gemini and Kimi. For your own OpenAI-compatible connection there is a switch, **Think less, answer sooner**, under **Settings → AI connection**. It is on by default for a service elsewhere and off for a server on this computer or your network, a connection saved by an earlier version included, and it can be set during a meeting. When a model uses up its output limit, so that an alert, a suggested reply or a translation comes back empty or cut short, the request is sent once more with more room, asking the model to think less where there is a way to ask; this applies to every provider. When that does not help either, a name-call card or a suggested reply says why, with a button to the AI settings; for translations and other alerts, a note on the meeting screen says that some are missing. **Test connection** now uses the same settings, output limit and time limit as an alert. A service that does not accept the setting is asked again without it. Answers may be less thorough. Summaries are not affected.

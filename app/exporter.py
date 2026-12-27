@@ -9,7 +9,7 @@ import time
 import zipfile
 import uuid
 
-from . import APP_VERSION, config, db, erased_files
+from . import APP_VERSION, SHOWN_NAME, config, db, erased_files
 
 log = logging.getLogger("exporter")
 
@@ -258,7 +258,7 @@ def import_archive(src: pathlib.Path, restore_voiceprints=False) -> dict:
         if man.get("format") != FORMAT:
             raise ImportError_("unknown archive format")
         if int(man.get("export_version", 1)) > EXPORT_VERSION:
-            raise ImportError_(f"archive was written by a newer Deban (export v{man.get('export_version')}); please update the app")
+            raise ImportError_(f"archive was written by a newer {SHOWN_NAME} (export v{man.get('export_version')}); please update the app")
         tmpd = pathlib.Path(tmp)
         listed = man.get("counts")
         listed = listed if isinstance(listed, dict) else {}
