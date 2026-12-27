@@ -24,6 +24,7 @@ OTHER_DELETIONS = {
     ("llm.py", "clear"),                      # ai-connection.json
     ("logging_setup.py", "remove_old_logs"),  # app.log*
     ("models.py", "ensure"),                  # downloaded model files
+    ("models.py", "_fetch"),                  # its own .part of a file named in the model list, which no try could go on from
     ("models.py", "intact"),                  # its own mark that the model's files are complete
     ("partial_audio.py", "_remove"),          # folders listed from recording-unfinished/
     ("partial_audio.py", "discard_temps"),    # meeting-<n>[-p<n>].wav.tmp in audio/, by that exact name
