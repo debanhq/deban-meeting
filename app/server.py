@@ -482,7 +482,16 @@ def history():
 
 @app.get("/api/meeting/{mid}")
 def meeting_detail(mid: int):
-    return meetings.detail(mid) or {"error": "not found"}
+    d = meetings.detail(mid)
+    if not d:
+        return {"error": "not found"}
+    return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid)}
+
+
+@app.post("/api/meeting/{mid}/recording-notice/seen")
+def recording_notice_seen(mid: int):
+    pipeline.recording_notice_seen(mid)
+    return {"ok": True}
 
 
 @app.post("/api/meeting/{mid}/summary")
@@ -508,6 +517,7 @@ def meeting_delete(mid: int):
     if pipeline.meeting_id == mid or mid in pipeline.archiving_ids:
         return {"error": "busy"}
     trash.trash_meeting(mid)
+    pipeline.forget_recording_notice(mid)
     return {"ok": True}
 
 

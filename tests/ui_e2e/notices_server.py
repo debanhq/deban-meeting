@@ -150,7 +150,8 @@ breaking = {"archive": False}
 
 
 def execute_unless_broken(sql, params=()):
-    if breaking["archive"] and "status='done'" in sql:
+    done = "status='done'" in sql or (sql.startswith("UPDATE meetings SET status=?") and params[:1] == ("done",))
+    if breaking["archive"] and done:
         raise sqlite3.OperationalError("database or disk is full")
     return execute(sql, params)
 

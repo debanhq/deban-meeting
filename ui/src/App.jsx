@@ -178,6 +178,11 @@ export default function App() {
   const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
   const [unsaved, setUnsaved] = useState(0)  // captions the database has not taken yet
+  const [recLost, setRecLost] = useState([])  // meetings whose recording was not saved
+  const dismissRecLost = (id) => {
+    setRecLost((list) => list.filter((m) => m.id !== id))
+    post(`/meeting/${id}/recording-notice/seen`)  // remembered by the service, not the window
+  }
   const [quitting, setQuitting] = useState(false)
   const [unfinished, setUnfinished] = useState(0)  // stretches of speech not written down yet
   const [rosterTick, setRosterTick] = useState(0)
@@ -238,6 +243,7 @@ export default function App() {
           if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
           if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
           if ('unsaved' in ev) setUnsaved(ev.unsaved || 0)
+          if ('recording_lost' in ev) setRecLost(ev.recording_lost || [])
           if ('quitting' in ev) setQuitting(!!ev.quitting)
           if ('unfinished' in ev) setUnfinished(ev.unfinished || 0)
           if ('mic_problem' in ev) setMicProblem(ev.mic_problem || null)
@@ -590,6 +596,12 @@ export default function App() {
           {archiving && <div className="live-notice" role="status" data-notice="archiving">{T('archiving')}</div>}
           {tidying && <div className="live-notice" role="status" data-notice="tidying">{T('tidying')}</div>}
           {undeleted > 0 && <div className="live-notice" role="status" data-notice="undeleted">{T('undeletedBanner', undeleted)}</div>}
+          {recLost.map((m) => (
+            <div key={m.id} className="live-notice warn" role="alert" data-notice="recording-lost">
+              {m.title && <strong>{m.title} · </strong>}{T(m.text ? 'recordingLostTextKept' : 'recordingLost')}
+              {' '}<button className="ghost" onClick={() => dismissRecLost(m.id)} aria-label={T('close')}><IcX size={13} /></button>
+            </div>
+          ))}
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}
