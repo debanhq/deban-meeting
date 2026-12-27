@@ -338,10 +338,18 @@ class Pipeline:
             orphans.append(m["id"])
             log.info("recovered orphan meeting %s (%d utterances)", m["id"], n)
 
+    def _if_writable(self, step):
+        """A step the app can open without. If the database cannot be written to now,
+        a later start does it."""
+        try:
+            db.carry_on_if_damaged(step)
+        except sqlite3.OperationalError as e:
+            log.warning("a start-up step was left for later: %s", describe(e))
+
     def _boot(self):
         orphans = []
-        db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
-        db.carry_on_if_damaged(self.speakers.purge_unnamed)
+        self._if_writable(lambda: self._close_left_open(orphans))
+        self._if_writable(self.speakers.purge_unnamed)
         try:
             self._note_recordings_lost_before(orphans)
         except Exception:
@@ -454,9 +462,9 @@ class Pipeline:
                     self._refine_topics(mid)
                 except Exception:
                     log.exception("orphan %s: topic refine failed", mid)
-                db.execute("UPDATE meetings SET language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?",
-                           (config.get("src_lang"), db.to_json(summary), db.to_json(todos), db.to_json(decisions),
-                            summary_error, mid))
+                db.update("meetings", mid, {
+                    "language": config.get("src_lang"), "summary": db.to_json(summary), "todos": db.to_json(todos),
+                    "decisions": db.to_json(decisions), "summary_error": summary_error})
                 title = (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title") or ""
                 bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
                              "summary_failed": bool(summary_error)}, store=False)
@@ -532,13 +540,13 @@ class Pipeline:
             digest = meetings.meeting_digest(prev_meeting_id) if prev_meeting_id else ""
             self.series_digest = digest
             self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
-            self.meeting_id = db.insert("meetings", {
+            self.meeting_id = db.insert("meetings", db.present("meetings", {
                 "title": "", "started_at": db.now(), "created_at": db.now(),
                 "status": "live", "max_spk": self.cur_max_spk, "role": role or "",
                 "translate_on": int(self.cur_translate),
                 "record_on": int(self.cur_record),  # so that a missing recording can be told apart
                 "prev_meeting_id": prev_meeting_id, "series_digest": digest,
-                "notes": (brief or "").strip()[:2000]})
+                "notes": (brief or "").strip()[:2000]}))
             prios = {int(k): v for k, v in (context_prios or {}).items()}
             for cid in list(context_ids or [])[:5]:
                 c = db.query_one("SELECT name FROM contexts WHERE id=?", (cid,))
@@ -822,11 +830,10 @@ class Pipeline:
                 self._refine_topics(mid)
             except Exception:
                 log.exception("topic refine failed (keeping live topics)")
-            db.execute("""UPDATE meetings SET status='done', ended_at=?, duration=?,
-                          title=?, audio_path=?, language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?""",
-                       (ctx["ended"], duration, title, audio_path,
-                        config.get("src_lang"), db.to_json(summary), db.to_json(todos),
-                        db.to_json(decisions), summary_error, mid))
+            db.update("meetings", mid, {
+                "status": "done", "ended_at": ctx["ended"], "duration": duration, "title": title,
+                "audio_path": audio_path, "language": config.get("src_lang"), "summary": db.to_json(summary),
+                "todos": db.to_json(todos), "decisions": db.to_json(decisions), "summary_error": summary_error})
             with self.lock:
                 idle_now = self.state == "idle"
             if idle_now and not self.unsaved:  # a waiting line may be an unnamed speaker's
@@ -1371,12 +1378,12 @@ class Pipeline:
             notes = (db.query_one("SELECT notes FROM meetings WHERE id=?", (mid,)) or {}).get("notes") or ""
             summary, todos, decisions, reason = self._summary_or_reason(mid, notes)
             if reason:
-                db.execute("UPDATE meetings SET summary_error=? WHERE id=?", (reason, mid))
+                db.update("meetings", mid, {"summary_error": reason})
                 return
             if summary or todos or decisions:  # too few lines leave what is there as it is
                 db.execute("UPDATE meetings SET summary=?, todos=?, decisions=? WHERE id=?",
                            (db.to_json(summary), db.to_json(todos), db.to_json(decisions), mid))
-            db.execute("UPDATE meetings SET summary_error='' WHERE id=?", (mid,))
+            db.update("meetings", mid, {"summary_error": ""})
             self._translate_summary_later(mid)
         except Exception as e:
             log.error("could not make the summary of meeting %s again: %s", mid, describe(e))
