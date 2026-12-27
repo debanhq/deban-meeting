@@ -135,6 +135,25 @@ def refuse(on: int = 1):
     return {}
 
 
+execute = db.execute
+breaking = {"archive": False}
+
+
+def execute_unless_broken(sql, params=()):
+    if breaking["archive"] and "status='done'" in sql:
+        raise sqlite3.OperationalError("database or disk is full")
+    return execute(sql, params)
+
+
+db.execute = execute_unless_broken
+
+
+def break_archive(on: int = 1):
+    """An ended meeting cannot be written as done."""
+    breaking["archive"] = bool(on)
+    return {}
+
+
 def quit_app():
     """What the desktop app's quit starts. This server stays up to be looked at."""
     threading.Thread(target=pipeline.shutdown, daemon=True).start()
@@ -145,7 +164,7 @@ def hurried():
     return {"hurried": pipeline.hurried.is_set()}
 
 
-for name, call in (("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+for name, call in (("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access
