@@ -2,14 +2,15 @@ import { useEffect, useState } from 'react'
 import { api, del, post, put } from '../api.js'
 import { T } from '../i18n.js'
 import { aiNotice } from '../consent.js'
+import { needsProxyNote, isLocalAddress } from '../liveStatus.js'
 
 const PROVIDERS = {
   openai: ['OpenAI', 'gpt-5.4-mini'],
   anthropic: ['Anthropic', 'claude-haiku-5-5'],
   gemini: ['Google Gemini', 'gemini-4-hydrogen'],
   grok: ['Grok (xAI)', 'grok-4.7'],
-  kimi: ['Kimi (Moonshot AI)', 'kimi-k2.5'],
-  kimi_cn: ['Kimi (Moonshot AI China)', 'kimi-k2.5'],
+  kimi: ['Kimi (Moonshot AI)', 'kimi-k3'],
+  kimi_cn: ['Kimi (Moonshot AI China)', 'kimi-k3'],
   deepseek: ['DeepSeek', 'deepseek-flash'],
   openrouter: ['OpenRouter', ''],
   opencode_chat: ['OpenCode Zen — Chat Completions', 'kimi-k2.5'],
@@ -43,7 +44,8 @@ export default function AISettings({ live }) {
   const act = async (action) => {
     setBusy(true)
     try {
-      const request = { provider: draft.provider, model: draft.model, base_url: draft.base_url, api_key: draft.api_key }
+      const request = { provider: draft.provider, model: draft.model, base_url: draft.base_url, api_key: draft.api_key,
+        less_thinking: draft.provider === 'compatible' && !!draft.less_thinking }
       if (action === 'save' || action === 'test') { // both send a request
         const where = new URLSearchParams({ provider: draft.provider, base_url: draft.base_url })
         const service = await api(`/consent/ai?${where}`)
@@ -56,7 +58,8 @@ export default function AISettings({ live }) {
       if (!response || response.error) {
         const code = response?.error || ''
         const translated = T('aiError_' + code)
-        setMessage({ text: translated === 'aiError_' + code ? T('aiError', code) : translated, error: true })
+        const text = translated === 'aiError_' + code ? T('aiError', code) : translated
+        setMessage({ text: needsProxyNote(code, isLocalAddress(draft.provider, draft.base_url)) ? text + ' ' + T('proxyNote') : text, error: true })
         return
       }
       if (action === 'test') setStored(await api('/ai/connection') || stored) // the test may have cleared the saved one's failure
@@ -75,7 +78,7 @@ export default function AISettings({ live }) {
       <h3>{T('aiConnection')}{message && <span className={'ai-status ' + (message.error ? 'error' : 'success')} role="status">{message.text}</span>}</h3>
       <p className="hint">{T('aiDataNote')}</p>
       <p className="hint">{T('aiSlowHint')}</p>
-      {stored?.check_error && !message && <p className="hint ai-status error" role="status">{T('aiCheckFailed', stored.check_error)}</p>}
+      {stored?.check_error && !message && <p className="hint ai-status error" role="status">{T('aiCheckFailed', stored.check_error)}{needsProxyNote(stored.check_error, isLocalAddress(stored.provider, stored.base_url)) ? ' ' + T('proxyNote') : ''}</p>}
       <fieldset disabled={busy || live || !stored}>
         <label>{T('aiProvider')}
           <select value={draft.provider} onChange={(event) => {
@@ -98,6 +101,10 @@ export default function AISettings({ live }) {
                  placeholder={sameEndpoint && stored?.has_key ? T('aiKeySaved') : ''}
                  onChange={(event) => set({ api_key: event.target.value })} />
         </label>
+        {draft.provider === 'compatible' && <label title={T('aiLessThinkingHint')}>
+          <input type="checkbox" checked={!!draft.less_thinking} onChange={(event) => set({ less_thinking: event.target.checked })} /> {T('aiLessThinking')}
+          <span className="hint">{T('aiLessThinkingHint')}</span>
+        </label>}
         <div className="ai-actions">
           <button className="primary" disabled={!draft.model.trim()} onClick={() => act('save')}>{T('save')}</button>
           <button disabled={!draft.model.trim()} onClick={() => act('test')}>{T('aiTest')}</button>

@@ -56,7 +56,7 @@ result["interrupted"] = done()
 print(json.dumps(result))
 """)
         self.assertEqual(out, {"silent_sharing_ended": "no_speech", "silent_auto_end": "no_speech",
-                               "silent_stalled": "stalled", "silent_ended_by_user": None,
+                               "silent_stalled": "stalled", "silent_ended_by_user": "no_speech",
                                "sharing_ended": None, "stalled": "stalled", "interrupted": "interrupted"})
 
     def test_the_wait_for_audio_starts_once_the_meeting_has_started(self):
@@ -70,6 +70,20 @@ client.post("/api/meeting/start", json={"consent": True})
 print(json.dumps([seen, pipeline.capture_seen > 1.0]))
 """)
         self.assertEqual(out, [[None, None], True])
+
+    def test_a_recording_without_a_word_is_kept(self):
+        out = self.run_app(LISTEN + """
+import numpy as np
+threading.Thread(target=archiver, daemon=True).start()
+mid = client.post("/api/meeting/start", json={"consent": True, "record": True}).json()["meeting_id"]
+pipeline.receive_audio(mid, np.zeros((16000, 2), dtype=np.float32))
+client.post("/api/meeting/end")
+warning = done()
+path = db.query_one("SELECT audio_path FROM meetings WHERE id=?", (mid,))["audio_path"]
+print(json.dumps([warning, bool(path) and (config.DATA_DIR / path).is_file(),
+                  db.query_one("SELECT COUNT(*) c FROM audio_segments WHERE meeting_id=?", (mid,))["c"]]))
+""")
+        self.assertEqual(out, ["no_speech", True, 1])
 
     def test_a_line_still_being_recognised_counts_as_speech(self):
         out = self.run_app(LISTEN + """
