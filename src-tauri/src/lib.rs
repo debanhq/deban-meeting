@@ -1,4 +1,5 @@
 mod backend;
+mod quit;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -107,26 +108,11 @@ fn splash_text(lang: &str) -> (&'static str, &'static str) {
     }
 }
 
-// While a meeting is still being processed: title, question, what is added when another
-// meeting is running, and the question when speech is still to be written down ({n}
-// stretches of it), answered with Yes, No or Cancel.
-fn quit_text(lang: &str) -> (&'static str, &'static str, &'static str, &'static str) {
-    match lang {
-        "zh" => ("会议还在整理", "现在退出，录音和转写会保留；总结在下次打开 Deban 时补做。现在退出吗？", "正在开的这场会也会结束。",
-                 "还有 {n} 段话没写下来。要等处理完再退出吗？\n\n是：写进转写后退出。\n否：现在退出，这些话不会出现在转写里；已经写下来的内容和录音会保留。\n取消：不退出。\n\n总结在下次打开 Deban 时补做。"),
-        "zh-Hant" => ("會議還在整理", "現在結束，錄音和逐字稿會保留；摘要在下次開啟 Deban 時補做。現在結束嗎？", "正在開的這場會議也會結束。",
-                      "還有 {n} 段話沒有寫下來。要處理完再結束嗎？\n\n是：寫進逐字稿後結束。\n否：現在結束，這些話不會出現在逐字稿裡；已經寫下來的內容和錄音會保留。\n取消：不結束。\n\n摘要在下次開啟 Deban 時補做。"),
-        "ja" => ("会議の処理がまだ終わっていません", "今終了しても、録音と文字起こしは保存されます。要約は次に Deban を開いたときに作成します。終了しますか？", "現在進行中の会議も終了します。",
-                 "まだ書き起こしていない音声が {n} 件あります。処理してから終了しますか？\n\nはい：文字起こしに入れてから終了します。\nいいえ：今すぐ終了します。この分は文字起こしに入りません。書き起こし済みの内容と録音は保存されます。\nキャンセル：終了しません。\n\n要約は次に Deban を開いたときに作成します。"),
-        _ => ("The meeting is still being processed", "If you quit now, the recording and transcript are kept. The summary will be made the next time Deban opens. Quit now?", "The meeting now in progress will also end.",
-              "Pieces of speech not written down yet: {n}. Finish them before quitting?\n\nYes: Deban quits when they are in the transcript.\nNo: quit now. They will not be in the transcript; what is already written and the recording are kept.\nCancel: do not quit.\n\nThe summary will be made the next time Deban opens."),
-    }
-}
-
 /// Tray "Quit", the menu item and the only way to close the app: asks first if an
 /// ended meeting is still being processed or speech is still to be written down,
 /// then waits while the backend saves. The window says how much is left and has the
-/// button that stops waiting for it.
+/// button that stops waiting for it. Speech not written down is never given up
+/// without the person saying so (see quit.rs).
 fn quit_after_saving(app: &tauri::AppHandle, shared: SharedBackend, port: u16) {
     static QUITTING: AtomicBool = AtomicBool::new(false);
     if QUITTING.swap(true, Ordering::AcqRel) {
@@ -134,58 +120,74 @@ fn quit_after_saving(app: &tauri::AppHandle, shared: SharedBackend, port: u16) {
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        let (title, question, also, unwritten) = quit_text(&splash_language());
+        let texts = quit::texts(&splash_language());
         let key = shared.lock().unwrap().as_ref().map(|be| be.status_key());
-        let busy = match &key {
-            Some(key) if port != 0 => backend::still_busy(port, key).unwrap_or_default(),
-            _ => backend::Busy::default(),  // not up yet: nothing to ask about
+        let serving = port != 0 && key.is_some();
+        let ask_service = || key.as_deref().and_then(|key| backend::still_busy(port, key));
+        let busy = if serving { ask_service() } else { None };
+        let meeting = busy.as_ref().is_some_and(|busy| busy.meeting);
+        let dialog = |text: String, buttons: rfd::MessageButtons| {
+            rfd::MessageDialog::new().set_title(texts.title).set_description(text).set_buttons(buttons).show()
         };
-        let with_meeting = |text: String| if busy.meeting { format!("{also}\n{text}") } else { text };
-        let cancel = || QUITTING.store(false, Ordering::Release);
+        let with_meeting = |text: String| if meeting { format!("{}\n{text}", texts.also_meeting) } else { text };
         let mut now = false;
-        if busy.unfinished > 0 {
-            let answer = rfd::MessageDialog::new()
-                .set_title(title)
-                .set_description(with_meeting(unwritten.replace("{n}", &busy.unfinished.to_string())))
-                .set_buttons(rfd::MessageButtons::YesNoCancel)
-                .show();
-            match answer {
-                rfd::MessageDialogResult::Yes => {}
-                rfd::MessageDialogResult::No => now = true,
-                _ => return cancel(),
+        match quit::question_for(serving, busy.as_ref()) {
+            quit::Question::Nothing => {}
+            quit::Question::Summary => {
+                if dialog(with_meeting(texts.summary.into()), rfd::MessageButtons::YesNo) != rfd::MessageDialogResult::Yes {
+                    return QUITTING.store(false, Ordering::Release);
+                }
             }
-        } else if busy.archiving {
-            let answer = rfd::MessageDialog::new()
-                .set_title(title)
-                .set_description(with_meeting(question.to_string()))
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show();
-            if answer != rfd::MessageDialogResult::Yes {
-                return cancel();
+            quit::Question::Unwritten(count) => {
+                let text = match count {
+                    Some(n) => texts.unwritten.replace("{n}", &n.to_string()),
+                    None => texts.unknown.into(),
+                };
+                match dialog(with_meeting(text), rfd::MessageButtons::YesNoCancel) {
+                    rfd::MessageDialogResult::Yes => {}
+                    rfd::MessageDialogResult::No => now = true,
+                    _ => return QUITTING.store(false, Ordering::Release),
+                }
             }
         }
         let running = shared.lock().unwrap().take();
         if let Some(mut be) = running {
             be.say(if now { "now" } else { "quit" });
-            // A service that never finishes must not hold up quitting for ever: this
-            // long without anything more getting written and it is left to finish alone.
-            let patience = Duration::from_secs(if now { 30 } else { 300 });
             let asked = Instant::now();
-            let (mut looked, mut progressed) = (asked, asked);
-            let mut left = u32::MAX;
+            let mut hurried = now.then_some(asked);
+            let mut waiting = quit::Waiting::new(asked);
+            let mut looked = asked;
             let mut shown = false;
-            while be.running() && progressed.elapsed() < patience {
+            while be.running() {
                 std::thread::sleep(Duration::from_millis(100));
                 if !shown && asked.elapsed() > Duration::from_millis(700) {
                     show_main_window(&app);
                     shown = true;
                 }
-                if !now && looked.elapsed() > Duration::from_secs(1) {
+                if let Some(at) = hurried {
+                    if at.elapsed() > quit::LAST_WAIT {
+                        break;
+                    }
+                    continue;
+                }
+                if looked.elapsed() > Duration::from_secs(1) {
                     looked = Instant::now();
-                    if let Some(busy) = key.as_deref().and_then(|key| backend::still_busy(port, key)) {
-                        if busy.unfinished != left {
-                            left = busy.unfinished;
-                            progressed = Instant::now();
+                    waiting.seen(ask_service().map(|busy| busy.unfinished), looked);
+                }
+                match waiting.step(Instant::now()) {
+                    quit::Step::Wait => {}
+                    quit::Step::Leave => break,
+                    quit::Step::Ask(count) => {
+                        let text = match count {
+                            Some(n) => texts.stalled.replace("{n}", &n.to_string()),
+                            None => texts.stalled_unknown.into(),
+                        };
+                        // Only "No" gives anything up.
+                        if dialog(text, rfd::MessageButtons::YesNo) == rfd::MessageDialogResult::No {
+                            be.say("now");
+                            hurried = Some(Instant::now());
+                        } else {
+                            waiting.keep_waiting(Instant::now());
                         }
                     }
                 }

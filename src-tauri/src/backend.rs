@@ -9,6 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::quit::{parse_busy, Busy};
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -195,15 +197,7 @@ pub fn status_ok(port: u16, instance: &str) -> bool {
     is_ours(&String::from_utf8_lossy(&response), instance)
 }
 
-/// What is asked before quitting.
-#[derive(Default)]
-pub struct Busy {
-    pub archiving: bool,  // a meeting that has ended is still being worked on
-    pub meeting: bool,    // one is running
-    pub unfinished: u32,  // stretches of speech not written down yet
-}
-
-/// None if the service did not answer.
+/// None if the service did not answer as it should, which is not "nothing left".
 pub fn still_busy(port: u16, key: &str) -> Option<Busy> {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(400)).ok()?;
@@ -214,12 +208,7 @@ pub fn still_busy(port: u16, key: &str) -> Option<Busy> {
     stream.write_all(request.as_bytes()).ok()?;
     let mut answer = String::new();
     let _ = stream.read_to_string(&mut answer);
-    let number = answer.split_once("\"unfinished\":")?.1;
-    Some(Busy {
-        archiving: answer.contains("\"archiving\":[") && !answer.contains("\"archiving\":[]"),
-        meeting: answer.contains("\"state\":\"recording\"") || answer.contains("\"state\":\"paused\""),
-        unfinished: number.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
-    })
+    parse_busy(&answer)
 }
 
 pub struct Backend {
