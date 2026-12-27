@@ -107,6 +107,32 @@ windows["opened from the Finder, then closed"] = windowed(showing: false) { orca
 }
 out["windows"] = windows
 
+// The plugin opens Deban hidden, and that takes hold after what launching asked for.
+func hiddenAtLaunch(_ steps: (Orca, Probe) -> Void) -> [String: Any] {
+    let orca = Orca(arguments: plugin)
+    var appHidden = true, launched = false
+    orca.policy = { _ in }
+    orca.leave = {}
+    orca.hidden = { appHidden }
+    orca.unhide = { if launched { appHidden = false } }  // during launch it comes to nothing
+    let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: true)
+    orca.attach(window, WKWebView(), showing: true)
+    window.up = true  // main.swift orders it front, which shows nothing while the app is hidden
+    launched = true
+    steps(orca, window)
+    RunLoop.main.run(until: Date().addingTimeInterval(Orca.looks.last! + 0.7))
+    return ["onScreen": window.up && !appHidden, "putAway": window.putAway]
+}
+out["hidden at launch"] = [
+    "left alone": hiddenAtLaunch { _, _ in },
+    "a card answered before it came up": hiddenAtLaunch { orca, _ in orca.obey(.show); orca.obey(.hide) },
+    "a card answered after it came up": hiddenAtLaunch { orca, _ in
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3)); orca.obey(.show); orca.obey(.hide)
+    },
+    "closed at once": hiddenAtLaunch { orca, window in close(orca, window) },
+]
+
 // Opened before the service was running: said once it is.
 let early = Orca(arguments: plugin)
 early.policy = { _ in }
@@ -180,6 +206,12 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn('if action == "onboardingDone" { orca.setupDone() }', shell)    # the blind build
         self.assertIn('onboardingActive = false\n            orca.setupDone()', shell)  # the others
+
+    def test_the_window_of_first_use_comes_although_the_app_was_opened_hidden(self):
+        out = self.results["release"]["hidden at launch"]
+        for name in ("left alone", "a card answered before it came up", "a card answered after it came up"):
+            self.assertEqual(out[name], {"onScreen": True, "putAway": 0}, name)
+        self.assertFalse(out["closed at once"]["onScreen"])   # closed by the person: not brought back
 
     def test_the_service_is_told_the_person_opened_it(self):
         out = self.results["release"]

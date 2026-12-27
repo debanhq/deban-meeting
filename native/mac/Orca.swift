@@ -70,6 +70,11 @@ final class Orca: NSObject {
     private(set) var ordinary = false      // started by the plugin, then opened by the person
     private(set) var settingUp = false     // the window Deban put up at launch: first use, or a permission
     var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
+    var hidden: () -> Bool = { NSApp.isHidden }        // and answers these two
+    var unhide: () -> Void = { NSApp.unhide(nil) }
+    /// The plugin opens Deban hidden (`open -j`). That takes hold around the end of
+    /// launching, after what was asked for during it, so it is looked at again.
+    static let looks: [TimeInterval] = [0.1, 0.5, 1, 2, 4]
     private(set) var byPerson = false      // opened from the Dock or the app: never left on its own
     // From the run loop, not the main queue: see QuitAfterSaving.onMain. A check looks instead.
     var leave: () -> Void = { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
@@ -199,10 +204,23 @@ final class Orca: NSObject {
         if background && showing {
             settingUp = true  // Deban's own window: it does not make Deban the person's
             policy(.regular)
-            NSApp.unhide(nil)
+            unhide()
+            for seconds in Self.looks {
+                RunLoop.main.add(Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.stayUp() },
+                                 forMode: .common)
+            }
         }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openForPlugin), name: Self.asked,
                                                             object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    /// The window Deban puts up at launch is really on the screen, not hidden with the app.
+    private func stayUp() {
+        guard settingUp, !byPerson, let window, hidden() else { return }
+        unhide()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webview)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Another copy was started for the plugin.
@@ -225,8 +243,10 @@ final class Orca: NSObject {
         guard let window else { return }
         asking = wanted
         if wanted {
-            if !window.isVisible || NSApp.isHidden { broughtForward = true }
-            NSApp.unhide(nil)
+            // The window of first use, or of a permission, is up in its own right: a card on
+            // it does not make it one that goes away with the card.
+            if !settingUp && (!window.isVisible || hidden()) { broughtForward = true }
+            unhide()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(webview)  // so the page knows it is in front
             NSApp.activate(ignoringOtherApps: true)
