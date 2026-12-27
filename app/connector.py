@@ -186,6 +186,8 @@ class Connector:
         self.port_busy = False  # the port was wanted and could not be had
         self.plugin_meeting = None  # the last one the window agreed to for the plugin
         self.shown_for_sound = None  # the meeting whose missing sound has brought the window up
+        self.called = None  # what Deban brought its window up for by itself: a meeting, or "lines"
+        self._window_lock = threading.Lock()  # so that "away again" never follows a newer "come"
         self._reset()
         self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
@@ -268,7 +270,13 @@ class Connector:
                 return  # the window says why Deban could not start: nothing answered puts it away
             if pipeline.meeting_id not in (None, self.plugin_meeting):
                 word = "keep"  # the person's own meeting is running: the window stays with them
-        self._tell(word)
+                self.called = None
+        with self._window_lock:
+            if wanted:
+                from .pipeline import pipeline
+                if pipeline.meeting_id is not None and pipeline.state != "idle":
+                    self.called = pipeline.meeting_id
+            self._tell(word)
         if word == "hide" and config.get("desktop_onboarded"):
             self._tell("setup-done")  # nor is the window of the plugin's start needed any more
 
@@ -277,11 +285,46 @@ class Connector:
         if os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
             shell.tell_app(word)
 
+    def put_away_if_done(self):
+        """A window Deban brought up by itself, during a meeting or for lines that could
+        not be written, goes again once nothing is wanted of the person. One rule for
+        every reason it came; the Mac app leaves it where they have used it."""
+        from .pipeline import pipeline
+        with self._window_lock:
+            if self.called is None or self._wanted(pipeline):
+                return
+            self.called = None
+            self._tell("putaway")
+
+    def _wanted(self, pipeline) -> bool:
+        """Is there still something in the window for the person?"""
+        request, life = self.request, self.lifecycle
+        if self.waiting or (request and request["status"] in ("waiting", "starting")):
+            return True  # a question to be answered
+        if pipeline.boot_error or pipeline.unsaved_recording or self.notice:
+            return True  # said until it has been seen
+        if self.called == "lines":
+            return bool(pipeline.unsaved)
+        if self.called != pipeline.meeting_id or pipeline.state == "idle":
+            return False  # the meeting it came for is over
+        return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline))
+
+    SOUND_CALLS = ("waiting", "denied", "unsure", "lost", "stuck")  # said of the computer's sound
+
+    def _sound_missing(self, pipeline) -> bool:
+        return pipeline.sound_now["computer"] in self.SOUND_CALLS or bool(pipeline.sound_now["microphone"])
+
     def sound_trouble(self, meeting_id, word):
         """Sound is not being recorded, or may not be, in a meeting with no window on
-        screen: the person has to act, so the window comes, once."""
-        wanting = ("computer-waiting", "computer-denied", "computer-unsure", "computer-lost", "computer-stuck", "mic-missing")
-        if word not in wanting or meeting_id != self.plugin_meeting:
+        screen: the person has to act, so the window comes, once. All of it back, the
+        window goes again, and another failure brings it again."""
+        from .pipeline import pipeline
+        if meeting_id != self.plugin_meeting:
+            return
+        if word != "mic-missing" and word not in tuple("computer-" + kind for kind in self.SOUND_CALLS):
+            if not self._sound_missing(pipeline):
+                self.shown_for_sound = None
+                self.put_away_if_done()
             return
         if meeting_id != self.shown_for_sound:
             self.shown_for_sound = meeting_id
@@ -498,6 +541,7 @@ class Connector:
                     bus.unsubscribe(events)
                     self.watching.discard(uuid)
                     return None
+                self.put_away_if_done()  # at once, not at the watch's next look
                 written = threading.Event()
                 pipeline.transcribe_q.put((None, None, None, written))  # behind every line of this meeting
                 threading.Thread(target=self._judge, daemon=True, name="connector-verdict",

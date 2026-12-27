@@ -107,6 +107,44 @@ windows["opened from the Finder, then closed"] = windowed(showing: false) { orca
 }
 out["windows"] = windows
 
+// A window that came by itself, and the service saying nothing is wanted in it any more.
+func away(showing: Bool, pointer: Bool = false, _ steps: (Orca, Probe) -> Void) -> Int {
+    let orca = Orca(arguments: plugin)
+    orca.policy = { _ in }
+    orca.leave = {}
+    orca.pointerOn = { pointer }
+    let window = Probe(contentRect: NSRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: false)
+    window.up = showing
+    orca.attach(window, WKWebView(), showing: showing)
+    steps(orca, window)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+    return window.putAway
+}
+/// The event as the app gets it, through its own queue's door.
+func click(_ window: NSWindow) {
+    let event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: 0,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                   pressure: 1)!
+    NSApp.sendEvent(event)
+}
+out["away"] = [
+    "came by itself": away(showing: false) { orca, _ in orca.obey(.show); orca.obey(.putaway) },
+    "clicked in": away(showing: false) { orca, window in orca.obey(.show); click(window); orca.obey(.putaway) },
+    "typed or scrolled in": away(showing: false) { orca, window in orca.obey(.show); orca.noted(window); orca.obey(.putaway) },
+    "something else clicked": away(showing: false) { orca, _ in orca.obey(.show); orca.noted(nil); orca.obey(.putaway) },
+    "the pointer on it": away(showing: false, pointer: true) { orca, _ in orca.obey(.show); orca.obey(.putaway) },
+    "was open already": away(showing: false) { orca, window in
+        orca.indicate(true); orca.opened(); window.up = true; orca.obey(.show); orca.obey(.putaway)
+    },
+    "first use": away(showing: true) { orca, _ in orca.obey(.show); orca.obey(.putaway) },
+    "never up": away(showing: false) { orca, _ in orca.obey(.putaway) },
+    "used before, brought up again": away(showing: false) { orca, window in
+        orca.obey(.show); orca.noted(window); orca.obey(.hide); orca.obey(.show); orca.obey(.putaway)
+    },
+]
+out["putaway word"] = Orca(arguments: plugin).words(in: Data("@deban putaway\\n".utf8)).map { $0.rawValue }
+
 // The plugin opens Deban hidden, and that takes hold after what launching asked for.
 func hiddenAtLaunch(_ steps: (Orca, Probe) -> Void) -> [String: Any] {
     let orca = Orca(arguments: plugin)
@@ -212,6 +250,15 @@ class MacLifecycleTests(unittest.TestCase):
         for name in ("left alone", "a card answered before it came up", "a card answered after it came up"):
             self.assertEqual(out[name], {"onScreen": True, "putAway": 0}, name)
         self.assertFalse(out["closed at once"]["onScreen"])   # closed by the person: not brought back
+
+    def test_a_window_that_came_by_itself_goes_again_unless_the_person_has_it(self):
+        out = self.results["release"]
+        self.assertEqual(out["away"], {
+            "came by itself": 1, "clicked in": 0, "typed or scrolled in": 0, "something else clicked": 1,
+            "the pointer on it": 0, "was open already": 0, "first use": 0, "never up": 0,
+            "used before, brought up again": 2,   # once by the answer, once by itself
+        })
+        self.assertEqual(out["putaway word"], ["putaway"])
 
     def test_the_service_is_told_the_person_opened_it(self):
         out = self.results["release"]

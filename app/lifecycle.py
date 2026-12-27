@@ -114,6 +114,7 @@ class Lifecycle:
                 self.recorded += awake
             self._watch_start_up(pipeline)
             self._watch_meeting(pipeline, mid, state, now)
+            self.connector.put_away_if_done()
             self._leave_if_done(pipeline, now)
 
     # --- Deban could not start up ---
@@ -169,9 +170,11 @@ class Lifecycle:
 
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None
+        before, self.connector.notice = self.connector.notice, "unattended_ended"  # first: the window stays for it
         if pipeline.end_meeting(expected_mid=mid):
             log.info("meeting %s ended: nobody answered", mid)
-            self.connector.notice = "unattended_ended"  # stays until it has been seen
+        else:
+            self.connector.notice = before
         self.connector._changed()
 
     def still_there(self) -> bool:

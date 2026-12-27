@@ -189,7 +189,7 @@ ask(who, "GET", "/v1/status"); later(2); back = seen()[0]
 later(70); second = seen()[0]["id"]
 print(json.dumps([back, first != second, told]))
 """)
-        self.assertEqual(out, [None, True, ["show", "show"]])
+        self.assertEqual(out, [None, True, ["show", "putaway", "show"]])  # the window goes with the notice
 
     def test_a_paused_meeting_is_said_to_be_paused_and_stays(self):
         out = self.run_life("""
@@ -225,6 +225,69 @@ later(2)
 print(json.dumps([put_away, at_once, seen(), settled(who, uuid)["state"]]))
 """)
         self.assertEqual(out, [[None, "recording"], [None, None], [None, None], "final"])
+
+
+class CalledWindowTests(LeaveCase):
+    """A window Deban brought up by itself is put away once nothing is wanted in it."""
+
+    def test_lost_sound_brings_it_its_return_puts_it_away_and_another_loss_brings_it_again(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+def word(w):
+    pipeline.sound_note(pipeline.meeting_id, w); return told[:]
+steps = [word("computer-ok"), word("computer-lost"), word("computer-stuck"), word("mic-missing")]
+steps += [word("mic-ok")]                                    # the computer's sound is still missing
+steps += [word("computer-ok"), word("computer-ok"), word("computer-denied")]
+later(10); steps.append(told[:])
+print(json.dumps(steps))
+""")
+        self.assertEqual(out, [[], ["show"], ["show"], ["show"], ["show"], ["show", "putaway"], ["show", "putaway"],
+                               ["show", "putaway", "show"], ["show", "putaway", "show"]])
+
+    def test_the_meeting_ending_puts_it_away_at_once_for_every_reason_it_came(self):
+        out = self.run_life("""
+out = {}
+for word in ("computer-waiting", "computer-unsure", "computer-lost", "computer-stuck", "mic-missing"):
+    if not out:
+        who, uuid = plugin_meeting()
+    else:
+        uuid = start(who); told.clear()
+    pipeline.sound_note(pipeline.meeting_id, word)
+    window.post("/api/meeting/end")
+    out[word] = [w for w in told if w in ("show", "putaway")]      # no watch has looked yet
+    settled(who, uuid)
+uuid = start(who); told.clear(); life.heard(); life.tick()
+later(70); window.post("/api/meeting/end"); later(2)
+out["the plugin gone"] = [w for w in told if w in ("show", "putaway")]
+print(json.dumps(out))
+""")
+        self.assertEqual(set(out), {"computer-waiting", "computer-unsure", "computer-lost", "computer-stuck",
+                                    "mic-missing", "the plugin gone"})
+        for name, words in out.items():
+            self.assertEqual(words, ["show", "putaway"], name)
+
+    def test_it_stays_while_something_is_still_wanted_of_the_person(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+pipeline.sound_note(pipeline.meeting_id, "computer-lost")
+pipeline.unsaved_recording = {"meeting_id": 1, "warning": "not_recorded", "partial": True}
+window.post("/api/meeting/end"); later(10); warned = told[:]
+pipeline.unsaved_recording = None; later(2); seen_it = told[:]
+T.idle = 100000
+uuid = start(who); told.clear(); life.heard(); later(3 * 3600 + 700, step=30)     # asked, unanswered, ended
+ended = [w for w in told if w == "putaway"], state()["notice"]
+print(json.dumps([[w for w in warned if w in ("show", "putaway")], [w for w in seen_it if w in ("show", "putaway")], ended]))
+""")
+        self.assertEqual(out, [["show"], ["show", "putaway"], [[], "unattended_ended"]])
+
+    def test_a_meeting_of_the_persons_own_is_left_alone(self):
+        out = self.run_life("""
+pair(); own_meeting()
+pipeline.sound_note(pipeline.meeting_id, "computer-lost"); pipeline.sound_note(pipeline.meeting_id, "computer-ok")
+later(10); window.post("/api/meeting/end"); later(2)
+print(json.dumps([w for w in told if w in ("show", "putaway")]))
+""")
+        self.assertEqual(out, [])
 
 
 class UnattendedTests(LeaveCase):
@@ -394,7 +457,8 @@ it.notice = "unattended_ended"; told.clear()
 window.post("/api/connector/notice-seen")
 print(json.dumps([kept, ended, after, view["state"], again, state()["notice"], told]))
 """)
-        self.assertEqual(out, [[], 200, ["hide"], "final", 409, "", ["hide"]])
+        # "putaway" first, as for every meeting that ends; the press's own "hide" still puts it back.
+        self.assertEqual(out, [[], 200, ["putaway", "hide"], "final", 409, "", ["hide"]])
 
     def test_end_meeting_on_a_card_never_ends_the_persons_own(self):
         out = self.run_life("""

@@ -31,6 +31,7 @@ final class Orca: NSObject {
     /// The service's words, as app/shell.py writes them after "@deban ".
     enum Word: String {
         case show, hide, keep, recording, idle
+        case putaway  // nothing is wanted in the window Deban brought up by itself
         case gone, quit  // leave: on its own, or because the plugin's panel asked
         case setupDone = "setup-done"  // the first-use guide is behind the person
         case theirs  // the person began a meeting of their own in the window
@@ -66,6 +67,12 @@ final class Orca: NSObject {
     private var toldAgain = false          // one is waiting its turn
     private(set) var asking = false        // the window is up with a question
     var broughtForward = false             // and was not up before it
+    private(set) var used = false          // clicked, typed or scrolled in since it was brought up
+    private var watching: Any?             // this app's own events, to know that
+    lazy var pointerOn: () -> Bool = { [weak self] in  // a check answers this itself
+        guard let window = self?.window, window.isVisible else { return false }
+        return window.frame.contains(NSEvent.mouseLocation)
+    }
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
     private(set) var ordinary = false      // started by the plugin, then opened by the person
     private(set) var settingUp = false     // the window Deban put up at launch: first use, or a permission
@@ -139,6 +146,9 @@ final class Orca: NSObject {
         case .show: ask(true)
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
+        case .putaway:
+            // Only a window that came by itself, that the person has not used and is not pointing at.
+            if broughtForward && !used && !pointerOn() { asking = false; putAway() }
         case .setupDone: setupDone()
         case .theirs: adopt()
         case .recording: indicate(true)
@@ -201,6 +211,12 @@ final class Orca: NSObject {
     func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {
         self.window = window
         self.webview = webview
+        // Only what reaches this app: nothing elsewhere on the computer is watched.
+        watching = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown,
+                                                               .keyDown, .scrollWheel]) { [weak self] event in
+            self?.noted(event.window)
+            return event
+        }
         if background && showing {
             settingUp = true  // Deban's own window: it does not make Deban the person's
             policy(.regular)
@@ -245,7 +261,7 @@ final class Orca: NSObject {
         if wanted {
             // The window of first use, or of a permission, is up in its own right: a card on
             // it does not make it one that goes away with the card.
-            if !settingUp && (!window.isVisible || hidden()) { broughtForward = true }
+            if !settingUp && (!window.isVisible || hidden()) { broughtForward = true; used = false }
             unhide()
             window.makeKeyAndOrderFront(nil)
             window.makeFirstResponder(webview)  // so the page knows it is in front
@@ -266,6 +282,11 @@ final class Orca: NSObject {
             self?.enterDock()
             self?.settle()
         }
+    }
+
+    /// The person did something in a window of this app.
+    func noted(_ place: NSWindow?) {
+        if let place, place === window { used = true }
     }
 
     /// Nothing is left to do in the window Deban put up for the plugin: away with it,
