@@ -308,6 +308,70 @@ print(json.dumps([w for w in told if w in ("show", "putaway")]))
         self.assertEqual(out, [])
 
 
+class TwoThingsAtOnceTests(LeaveCase):
+    """What the recording work and the leaving work each do, happening together."""
+
+    def test_the_plugin_gone_while_the_computers_sound_is_missing(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+def shown():
+    return [w for w in told if w in ("show", "putaway")]
+pipeline.sound_note(pipeline.meeting_id, "computer-lost")
+later(70); gone = [shown(), bool(seen()[0])]
+ask(who, "GET", "/v1/status"); later(4); back = [shown(), seen()[0]]      # still missing: the window stays
+pipeline.sound_note(pipeline.meeting_id, "computer-ok"); heard = shown()
+view = ask(who, "GET", f"/v1/meeting/{uuid}")[1]
+print(json.dumps([gone, back, heard, view["missing_audio"], view["state"]]))
+""")
+        self.assertEqual(out, [[["show", "show"], True], [["show", "show"], None], ["show", "show", "putaway"],
+                               ["computer"], "recording"])
+
+    def test_left_running_and_ended_while_the_computers_sound_is_being_taken_up_again(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+pipeline.sound_note(pipeline.meeting_id, "computer-lost")          # the devices are being opened again
+later(3 * 3600 + 2, step=30); asked = bool(seen()[1])
+told.clear(); later(620, step=4)
+view = settled(who, uuid)
+late = pipeline.sound_note(None, "computer-ok")                    # the capture's word comes after the end
+later(10)
+print(json.dumps([asked, pipeline.state, view["state"], view["reason"], view["missing_audio"], state()["notice"],
+                  "putaway" in told]))
+""")
+        self.assertEqual(out, [True, "idle", "incomplete", "no_computer_sound", ["computer"], "unattended_ended", False])
+
+    def test_quit_with_a_gap_still_being_noted(self):
+        out = self.run_life("""
+life.for_plugin = True
+who, uuid = plugin_meeting()
+pipeline.sound_note(pipeline.meeting_id, "computer-gap")
+it.watching.add("not noted yet")                                    # how a meeting ended is not written down yet
+ask(who, "POST", "/v1/quit", {}); settled(who, uuid)
+later(60); held = leaving()[:]
+it.watching.discard("not noted yet"); later(30)
+view = ask(who, "GET", f"/v1/meeting/{uuid}")[1]
+print(json.dumps([held, leaving()[:1], view["state"], view["reason"], view["missing_audio"]]))
+""")
+        self.assertEqual(out, [[], ["quit"], "incomplete", "no_computer_sound", ["computer"]])
+
+    def test_a_start_that_failed_and_a_meeting_that_lacks_sound(self):
+        out = self.run_life("""
+life.for_plugin = True
+who, uuid = plugin_meeting()
+pipeline.sound_note(pipeline.meeting_id, "computer-denied")
+window.post("/api/meeting/end"); settled(who, uuid); later(4); told.clear()
+pipeline.boot_error, pipeline.ready = {"code": "unknown"}, False
+later(10, heard=True)
+status = ask(who, "GET", "/v1/status")[1]
+view = ask(who, "GET", f"/v1/meeting/{uuid}")[1]
+later(600)                                                         # the plugin gone: the window holds Deban
+print(json.dumps([[w for w in told if w in ("show", "hide", "putaway")], status["start_failed"],
+                  status["models"].get("reason", "-"), view["missing_audio"], view["reason"]]))
+""")
+        self.assertEqual(out, [["show"], True, "-", ["computer"], "no_computer_sound"])
+
+
 class UnattendedTests(LeaveCase):
     def test_three_hours_recorded_and_an_hour_untouched_are_both_needed(self):
         out = self.run_life("""
