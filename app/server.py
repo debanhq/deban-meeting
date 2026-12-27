@@ -1480,7 +1480,8 @@ def events():
                 yield ": keepalive\n\n"
 
     # Unsubscribed here, not in gen(): the thread's iterator is only closed when
-    # Python happens to collect it, and a page that has gone must not count as there.
+    # Python happens to collect it, and until then a page that has gone goes on
+    # being sent events that nobody reads.
     async def stream():
         q, history = bus.subscribe()
         try:
