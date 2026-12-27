@@ -2,11 +2,16 @@
 what it would give up."""
 import os
 import pathlib
+import signal
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
+import urllib.request
 
+import test_save_before_quit as quitting
 from test_data_layer import service_python
 from test_erase import Case
 
@@ -254,6 +259,234 @@ print(json.dumps([asked, quitting.is_alive()]))
         self.assertEqual(out, [True, False])
 
 
+# A stand-in for the AI that keeps what it was sent.
+ASKED = """
+class Connected:
+    available = True
+    label = check_error = ""
+    notice_pending = can_think_less = False
+    local = True
+    connection = None
+    sent = []
+    def set_meeting_ctx(self, mid): pass
+    def chat_json(self, system, content, **options):
+        self.sent.append(content)
+        return {"summary": [{"text": "要点", "uid": 1}], "decisions": [], "todos": []}
+pipeline.llm = Connected()
+
+class Full(Refusing):
+    \"\"\"Every write is refused, as on a disk with no room.\"\"\"
+    def execute(self, sql, *params):
+        if self.left["execute"] and sql.lstrip().split()[0].upper() in ("INSERT", "UPDATE", "DELETE"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.real.execute(sql, *params)
+
+def final_requests():
+    return [c for c in Connected.sent if "=== Transcript ===" in c]
+
+def row(mid):
+    return db.query_one("SELECT status, summary_error FROM meetings WHERE id=?", (mid,))
+"""
+
+
+class ReviewedTests(Case):
+    def test_speech_that_cannot_be_written_still_counts_as_activity(self):
+        out = self.run_app(LINES + """
+mid = start()
+Refusing(execute=10**9)
+pipeline.last_activity = 0
+say(1)
+until(lambda: status()["unsaved"] == 1)
+print(json.dumps(pipeline.last_activity > time.time() - 5))
+""")
+        self.assertTrue(out)
+
+    def test_the_question_before_quitting_does_not_wait_for_the_database(self):
+        out = self.run_app(LINES + """
+from app import access
+access.set_shell_key("k" * 40)
+mid = start()
+Refusing(execute=10**9)
+say(1)
+until(lambda: status()["unsaved"] == 1)
+held, done = threading.Event(), threading.Event()
+def hold():
+    with db._lock:  # a write that is being waited for
+        held.set()
+        done.wait(20)
+threading.Thread(target=hold, daemon=True).start()
+held.wait(5)
+answer = []
+def ask():
+    began = time.monotonic()
+    got = client.get("/api/shell/status", headers={"Authorization": "Deban-Shell " + "k" * 40}).json()
+    answer.append([got["unfinished"], got["state"], time.monotonic() - began < 1])
+asking = threading.Thread(target=ask, daemon=True)
+asking.start()
+asking.join(3)
+done.set()
+print(json.dumps(answer))
+""")
+        self.assertEqual(out, [[1, "recording", True]])
+
+    def test_an_echo_of_a_waiting_line_is_recognised(self):
+        out = self.run_app(LINES + """
+NoDetector.speech_ratio = lambda self, *a: 0.0
+def hear(channel, n):
+    audio = np.full(16000 * 2, 0.1, dtype="float32")
+    audio[0] = n / 32768
+    pipeline._on_segment(channel, datetime.datetime.now(), audio)
+rows = []
+for order in (("sys", "mic"), ("mic", "sys")):
+    mid = client.post("/api/meeting/start", json={"consent": True, "record": False, "mic": True}).json()["meeting_id"]
+    refusing = Refusing(execute=10**9)
+    for channel in order:
+        hear(channel, 7)
+    until(lambda: pipeline.segments_left == 0)
+    refusing.left["execute"] = 0
+    until(lambda: not pipeline.unsaved)
+    rows.append([r["speaker_id"] for r in db.query("SELECT speaker_id FROM utterances WHERE meeting_id=?", (mid,))])
+    db._conn = refusing.real
+    finish()
+print(json.dumps(rows))
+""")
+        self.assertEqual([len(speakers) for speakers in out], [1, 1])
+        self.assertEqual(out[0], out[1])  # the other side's line is the one kept
+
+    def test_a_meeting_that_cannot_be_written_is_not_reported_as_saved(self):
+        out = self.run_app(LINES + ASKED + """
+mid = start()
+say(1, 2)
+until(lambda: saved(mid) == [1, 2])
+Full(execute=1)
+pipeline.end_meeting(by_user=True)
+until(lambda: told("meeting_done"))
+done = told("meeting_done")[0]
+print(json.dumps([done.get("failed"), done["unsaved"], row(mid)["status"]]))
+""")
+        self.assertEqual(out, [True, 0, "live"])
+
+    def test_the_summary_waits_for_the_last_lines(self):
+        out = self.run_app(LINES + ASKED + """
+pipeline.SAVE_BEFORE_SUMMARY_SEC = 5.0
+mid = start()
+refusing = Refusing(execute=10**9)
+say(1, 2, 3)
+until(lambda: status()["unsaved"] == 3)
+pipeline.end_meeting(by_user=True)
+time.sleep(0.8)
+early = len(final_requests())
+refusing.left["execute"] = 0
+until(lambda: told("meeting_done"))
+print(json.dumps([early, [f"発言番号は{n}です" in final_requests()[0] for n in (1, 2, 3)], row(mid)["summary_error"]]))
+""")
+        self.assertEqual(out, [0, [True, True, True], ""])
+
+    def test_a_summary_without_every_line_is_marked_and_can_be_made_again(self):
+        out = self.run_app(LINES + ASKED + """
+mid = start()
+say(1, 2, 3)
+until(lambda: len(saved(mid)) == 3)
+refusing = Refusing(execute=10**9)
+say(4)
+until(lambda: status()["unsaved"] == 1)
+pipeline.end_meeting(by_user=True)
+until(lambda: told("meeting_done"))
+first = [row(mid)["status"], row(mid)["summary_error"], told("meeting_done")[0]["summary_failed"]]
+too_soon = client.post(f"/api/meeting/{mid}/summary").json()
+refusing.left["execute"] = 0
+until(lambda: status()["unsaved"] == 0)
+again = client.post(f"/api/meeting/{mid}/summary").json()
+until(lambda: row(mid)["summary_error"] == "")
+print(json.dumps([first, too_soon, again, "発言番号は4です" in final_requests()[-1]]))
+""")
+        self.assertEqual(out, [["done", "lines_unsaved", True], {"error": "lines_unsaved"}, {"ok": True}, True])
+
+    def test_quitting_does_not_finish_a_meeting_without_its_lines(self):
+        out = self.run_app(LINES + ASKED + """
+rows = []
+for choice in ("wait", "now"):
+    mid = start()
+    say(1, 2, 3)
+    until(lambda: len(saved(mid)) == 3)
+    refusing = Refusing(execute=10**9)
+    say(4)
+    until(lambda: status()["unsaved"] == 1)
+    quitting = threading.Thread(target=pipeline.shutdown)
+    quitting.start()
+    time.sleep(1.5)  # longer than a summary waits when nobody is quitting
+    held = [quitting.is_alive(), row(mid)["status"]]
+    if choice == "wait":
+        refusing.left["execute"] = 0
+    else:
+        pipeline.hurry()
+    quitting.join(10)
+    until(lambda: mid not in pipeline.archiving_ids)
+    rows.append([held, row(mid)["status"], row(mid)["summary_error"], len(saved(mid))])
+    refusing.left["execute"] = 0
+    until(lambda: not pipeline.unsaved)
+    db._conn = refusing.real
+    pipeline.quitting = False
+    pipeline.hurried.clear()
+print(json.dumps(rows))
+""")
+        (waited, gave_up) = out
+        self.assertEqual(waited[0], [True, "live"])
+        self.assertEqual(waited[2:], ["", 4])  # never marked as made without the line
+        self.assertEqual(gave_up, [[True, "live"], "live", "", 3])  # the next start finishes it
+
+    def test_lines_follow_their_meeting_into_recently_deleted(self):
+        out = self.run_app(LINES + """
+def held_then_deleted():
+    mid = start()
+    say(1)
+    until(lambda: saved(mid) == [1])
+    refusing = Refusing(execute=10**9)
+    say(2, 3)
+    until(lambda: status()["unsaved"] == 2)
+    finish()
+    db._conn = refusing.real  # room for the deletion itself
+    client.delete(f"/api/meeting/{mid}")
+    db._conn = refusing
+    return mid, refusing
+def room(refusing):
+    refusing.left["execute"] = 0
+    until(lambda: status()["unsaved"] == 0)
+
+mid, refusing = held_then_deleted()
+room(refusing)
+item = client.get("/api/trash").json()[0]["id"]
+client.post(f"/api/trash/{item}/restore")
+restored = saved(mid)
+
+mid, refusing = held_then_deleted()
+client.delete("/api/trash?kind=meeting")  # erased for good while they wait
+room(refusing)
+print(json.dumps([restored, saved(mid), status()["unsaved"]]))
+""")
+        self.assertEqual(out, [[1, 2, 3], [], 0])
+
+    def test_an_unnamed_speaker_of_a_waiting_line_is_not_cleared(self):
+        out = self.run_app(LINES + """
+consent.voiceprint_allowed = lambda: True
+pipeline.speaker_recognition_ready = True
+pipeline.speakers.embed = lambda audio: np.ones(192, dtype="float32")
+nameless = db.insert("speakers", {"name": "", "count": 1, "created_at": db.now(), "embedding": VOICE})
+pipeline.speakers.match = lambda *a, **k: (nameless, False, False)
+mid = start()
+refusing = Refusing(execute=10**9)
+say(1)
+until(lambda: status()["unsaved"] == 1)
+pipeline.end_meeting(by_user=True)
+until(lambda: told("meeting_done"))
+kept = [r["id"] for r in db.query("SELECT id FROM speakers")]
+refusing.left["execute"] = 0
+until(lambda: status()["unsaved"] == 0)
+print(json.dumps(kept == [nameless]))
+""")
+        self.assertTrue(out)
+
+
 class PipeTests(unittest.TestCase):
     def test_the_words_from_the_app(self):
         code = """
@@ -264,32 +497,150 @@ def say(word):
 def then():
     say("save")
     threading.Event().wait()
-shell.when_told_to_quit(then, lambda: say("hurry"), lambda: say("gone"))
+shell.when_told_to_quit(then, lambda: say("hurry"), lambda: say("vanished"))
 time.sleep(30)
 """
-        for words, expected in ((["quit", "now"], ["save", "hurry", "gone"]),
-                                (["now"], ["hurry", "save", "gone"]),
-                                ([], ["gone", "save"])):
+        for words, expected in ((["quit", "now"], ["save", "hurry"]), (["quit"], ["save"]),
+                                (["now"], ["hurry", "save"]), ([], ["vanished", "save"])):
             with tempfile.TemporaryDirectory() as folder:
                 python, env = service_python({**os.environ, "MC_DATA_DIR": folder})
                 process = subprocess.Popen([python, "-c", code], cwd=ROOT, env=env, text=True,
                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
                 try:
-                    said = []
                     for word in words:
                         process.stdin.write(word + "\n")
                         process.stdin.flush()
                         time.sleep(1.0)
                     process.stdin.close()
-                    while len(said) < len(expected):
-                        said.append(process.stdout.readline().strip())
-                    self.assertEqual(sorted(said), sorted(expected), words)
-                    if "hurry" in expected and words[0] == "now":
-                        self.assertLess(said.index("hurry"), said.index("save"))
+                    time.sleep(3.0)
                 finally:
                     process.kill()
                     process.wait()
-                    process.stdout.close()
+                said = process.stdout.read().split()
+                process.stdout.close()
+                self.assertEqual(sorted(said), sorted(expected), words)
+                if words[:1] == ["now"]:
+                    self.assertLess(said.index("hurry"), said.index("save"))
+
+
+# The real main.py. Speech detection gives one line when the meeting ends, recognition
+# is replaced, and the database refuses lines while there is a file named "refuse".
+REFUSABLE = """
+import datetime, os, sqlite3, sys
+import numpy as np
+sys.path.insert(0, sys.argv[1])
+from app import db
+import app.pipeline as module
+from app.pipeline import pipeline
+
+class Detector:
+    def __init__(self, channel, on_segment, *a, **k):
+        self.channel, self.on_segment, self.fed = channel, on_segment, False
+    def feed(self, samples):
+        self.fed = True
+    def flush(self):
+        if self.fed and self.channel == "sys":
+            self.fed = False
+            self.on_segment(self.channel, datetime.datetime.now(), np.full(16000, 0.1, dtype="float32"))
+    def speech_ratio(self, *a):
+        return 0.0
+
+def ready():
+    pipeline.asr.engine = object()
+    pipeline.ready, pipeline.asr_loading = True, False
+
+insert = db.insert
+def refusable(table, row):
+    if table == "utterances" and os.path.exists(os.path.join(os.environ["MC_DATA_DIR"], "refuse")):
+        raise sqlite3.OperationalError("database or disk is full")
+    return insert(table, row)
+
+module.ChannelVAD = Detector
+db.insert = refusable
+pipeline.prepare_models = ready
+pipeline.asr.transcribe = lambda audio, language=None: ("検証用の発言です", "ja")
+pipeline.SAVE_AGAIN_SEC = 0.2
+pipeline.STALL_SEC = 1.0
+import main
+main.main()
+"""
+
+
+class RefusedServiceTests(unittest.TestCase):
+    setUp = quitting.ServiceTests.setUp
+    start = quitting.ServiceTests.start
+    open_link = quitting.ServiceTests.open_link
+    sign_in = quitting.ServiceTests.sign_in
+    call = quitting.ServiceTests.call
+    wait_status = quitting.ServiceTests.wait_status
+
+    def meeting(self, **options):
+        (self.data / "refuse").touch()
+        process = self.start(script=REFUSABLE, **options)
+        self.wait_status(lambda s: s.get("ready"))
+        mid = self.call("/api/meeting/start", {"consent": True, "record": False})["meeting_id"]
+        self.call(f"/api/meeting/{mid}/capture", raw=(b"\x00\x10" * 2) * 8000)
+        return process
+
+    def say(self, process, word):
+        process.stdin.write(word + b"\n")
+        process.stdin.flush()
+
+    def still_running(self, process, seconds=3.0):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            process.wait(seconds)
+
+    def lines(self):
+        connection = sqlite3.connect(self.data / "database.sqlite")
+        try:
+            return connection.execute("SELECT COUNT(*) FROM utterances").fetchone()[0]
+        finally:
+            connection.close()
+
+    def test_having_chosen_to_wait_it_is_not_given_up_and_now_ends_it(self):
+        process = self.meeting()
+        self.say(process, b"quit")
+        self.still_running(process)  # well past the time given when nobody chose
+        self.say(process, b"now")
+        self.assertEqual(process.wait(30), 0)
+        self.assertEqual(self.lines(), 0)
+
+    def test_having_chosen_to_wait_the_app_leaving_changes_nothing(self):
+        process = self.meeting()
+        self.say(process, b"quit")
+        process.stdin.close()
+        self.still_running(process)
+        (self.data / "refuse").unlink()
+        self.assertEqual(process.wait(30), 0)
+        self.assertEqual(self.lines(), 1)
+
+    def test_an_app_that_vanished_is_not_waited_for_for_ever(self):
+        process = self.meeting()
+        process.stdin.close()
+        self.assertEqual(process.wait(30), 0)
+
+    @unittest.skipIf(sys.platform == "win32", "signals as a terminal sends them")
+    def test_from_a_terminal_the_first_ctrl_c_waits_and_the_second_quits(self):
+        process = self.meeting(pipe=False, stdout=subprocess.PIPE)
+        process.send_signal(signal.SIGINT)
+        self.still_running(process)
+        process.send_signal(signal.SIGINT)
+        out = process.communicate(timeout=30)[0].decode()
+        self.assertIn("还有 1 段话没写下来", out)
+        self.assertIn("丢掉了 1 段", out)
+
+    @unittest.skipIf(sys.platform == "win32", "signals as a terminal sends them")
+    def test_two_quick_ctrl_c_with_a_page_open_still_wait(self):
+        process = self.meeting(pipe=False, stdout=subprocess.PIPE)
+        page = urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/events", headers={"Authorization": f"Bearer {self.tokens[self.port]}"}))
+        self.addCleanup(page.close)
+        process.send_signal(signal.SIGINT)
+        time.sleep(0.3)  # uvicorn is waiting for the page's connection to end
+        process.send_signal(signal.SIGINT)
+        self.still_running(process)
+        process.send_signal(signal.SIGINT)
+        self.assertIn("丢掉了 1 段", process.communicate(timeout=30)[0].decode())
 
 
 class RecordingFileTests(Case):

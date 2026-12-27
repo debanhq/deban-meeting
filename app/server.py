@@ -4,6 +4,7 @@ import logging
 import os
 import pathlib
 import queue as _q
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, access, config, consent, db, erased_files, meetings, trash, localization
+from . import answers, APP_NAME, APP_VERSION, access, config, consent, db, erased_files, meetings, trash, localization, shell
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -32,7 +33,35 @@ async def _lifespan(app):
     yield
     # SIGTERM and Ctrl+C. uvicorn raises the signal again once it has stopped, so
     # nothing after it in main.py would run.
-    pipeline.shutdown()
+    if shell.from_app():
+        pipeline.shutdown()
+    else:
+        finish_from_a_terminal()
+
+
+def finish_from_a_terminal():
+    """Run from source there is no window to ask in: say what is waited for, and
+    let another Ctrl+C stop waiting."""
+    def hurry(signum, frame):
+        pipeline.hurry()
+
+    def waiting(count):
+        print(localization.message("quit_waiting") % count, flush=True)
+
+    before = {}
+    try:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            before[number] = signal.signal(number, hurry)
+    except ValueError:  # only the main thread can
+        pass
+    pipeline.on_waiting = waiting
+    try:
+        pipeline.shutdown()
+        if pipeline.hurried.is_set() and pipeline.unfinished():
+            print(localization.message("quit_gave_up") % pipeline.unfinished(), flush=True)
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 app = FastAPI(title=APP_NAME, lifespan=_lifespan)
@@ -231,11 +260,12 @@ def status():
 
 
 @app.get("/api/shell/status")
-def shell_status():
-    """For the desktop app before it quits (see access.SHELL_PATH): nothing else."""
-    snapshot = pipeline.snapshot()
-    return {"state": snapshot["state"], "archiving": snapshot["archiving"], "ui_lang": config.get("ui_lang"),
-            "unfinished": snapshot["unfinished"]}
+async def shell_status():
+    """For the desktop app before it quits (see access.SHELL_PATH): nothing else.
+    From memory only, and not queued behind requests that wait for the database:
+    a database that is failing is when the answer matters."""
+    return {"state": pipeline.state, "archiving": sorted(pipeline.archiving_ids.copy()),
+            "ui_lang": config.get("ui_lang"), "unfinished": pipeline.unfinished()}
 
 
 @app.post("/api/quit-now")

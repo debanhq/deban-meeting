@@ -8,6 +8,8 @@ MESSAGES = {
         "open_link_file": "The one-time link to open Deban is in %s (only you can read it).",
         "waiting_for_save": "Waiting for the last recording to be saved…",
         "data_in_use": "Still waiting for the last recording to be saved. If another copy of Deban is open, quit it and this window will continue.",
+        "quit_waiting": "Pieces of speech not written down yet: %d. Waiting for them. Press Ctrl+C again to quit now and lose them.",
+        "quit_gave_up": "Quit. Pieces of speech lost: %d.",
         "prompt_language": "Follow the instructions in English. Preserve the requested output language and JSON keys.",
     },
     "zh": {
@@ -16,6 +18,8 @@ MESSAGES = {
         "open_link_file": "打开 Deban 的一次性链接在 %s（只有你本人能读）。",
         "waiting_for_save": "正在等上一次的录音保存完…",
         "data_in_use": "还在等上一次的录音保存完。如果另外开着一个 Deban，请退出它。",
+        "quit_waiting": "还有 %d 段话没写下来，正在等。再按一次 Ctrl+C 现在退出（这些话会丢掉）。",
+        "quit_gave_up": "已退出，丢掉了 %d 段没写下来的话。",
         "prompt_language": "请使用中文理解并执行下列指令，严格遵守指定的输出语言和 JSON 字段。",
     },
     "zh-Hant": {
@@ -24,6 +28,8 @@ MESSAGES = {
         "open_link_file": "開啟 Deban 的一次性連結在 %s（只有你本人能讀）。",
         "waiting_for_save": "正在等上一次的錄音儲存完…",
         "data_in_use": "還在等上一次的錄音儲存完。如果另外開著一個 Deban，請結束它。",
+        "quit_waiting": "還有 %d 段話沒有寫下來，正在等。再按一次 Ctrl+C 現在結束（這些話會遺失）。",
+        "quit_gave_up": "已結束，遺失了 %d 段沒寫下來的話。",
         "prompt_language": "請使用繁體中文理解並執行下列指示，嚴格遵守指定的輸出語言和 JSON 欄位。",
     },
     "ja": {
@@ -32,6 +38,8 @@ MESSAGES = {
         "open_link_file": "Deban を開くための 1 回限りのリンクは %s にあります（読めるのはご自身だけです）。",
         "waiting_for_save": "前回の録音の保存が終わるのを待っています…",
         "data_in_use": "前回の録音の保存が終わるのをまだ待っています。別の Deban を開いている場合、そちらを終了すると、このウィンドウで起動を続けます。",
+        "quit_waiting": "まだ書き起こしていない音声が %d 件あります。処理を待っています。もう一度 Ctrl+C を押すと今すぐ終了します（この分は失われます）。",
+        "quit_gave_up": "終了しました。書き起こせずに失われた音声は %d 件です。",
         "prompt_language": "以下の指示を日本語で理解して実行し、指定された出力言語と JSON キーを厳守してください。",
     },
 }

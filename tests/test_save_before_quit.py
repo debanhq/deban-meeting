@@ -219,15 +219,15 @@ class ServiceTests(unittest.TestCase):
         self.codes, self.tokens = {}, {}
         (self.data / "config.json").write_text(json.dumps({"ui_lang": "zh"}), encoding="utf-8")
 
-    def start(self, pipe=True, as_shipped=False):
+    def start(self, pipe=True, as_shipped=False, script=None, stdout=subprocess.DEVNULL):
         env = {**os.environ, "MC_DATA_DIR": str(self.data), "MC_PORT": str(self.port), "HOME": str(self.data),
                "PYTHONUTF8": "1", "MC_PARENT_PIPE": "1" if pipe else "",
                "MC_OPEN_CODE_STDIN": "1"}
         env.pop("MC_DESKTOP_NATIVE_AUDIO", None)
-        command = [str(ROOT / "main.py")] if as_shipped else ["-c", SERVICE, str(ROOT)]
+        command = [str(ROOT / "main.py")] if as_shipped else ["-c", script or SERVICE, str(ROOT)]
         python, env = service_python(env)
         process = subprocess.Popen([python, *command], env=env, cwd=ROOT,
-                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdin=subprocess.PIPE, stdout=stdout, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (process.kill(), process.wait(), process.stdin and process.stdin.close()))
         # What a desktop shell sends first, down the pipe it then keeps open.
         process.code, process.instance, key = (secrets.token_urlsafe(32) for _ in range(3))
