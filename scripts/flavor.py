@@ -19,9 +19,10 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RELEASE_ID = "app.deban.desktop"
+# The trial's file name says it is one: Finder shows the file name, whatever the display name.
 # flavor: (file name, bundle id, launcher lock folder, data folder, connector port, pairing folder)
 COPIES = {
-    "trial": ("Deban-Trial.app", RELEASE_ID + ".trial", "Deban-Desktop-Trial", "deban-trial", 47652, "Deban-Orca-Trial"),
+    "trial": ("Deban 测试.app", RELEASE_ID + ".trial", "Deban-Desktop-Trial", "deban-trial", 47652, "Deban-Orca-Trial"),
     "blind": ("Deban-Blind.app", RELEASE_ID + ".blind", "Deban-Desktop-Blind", "deban-blind", 47653, "Deban-Orca-Blind"),
 }
 FLAVORS = ("release", *COPIES)
@@ -104,7 +105,7 @@ def main(argv):
     if flavor not in FLAVORS:
         raise SystemExit("flavor must be one of " + ", ".join(FLAVORS))
     if command == "name":
-        print(file_name(flavor))
+        sys.stdout.buffer.write((file_name(flavor) + "\n").encode("utf-8"))
     elif command == "stage":
         stage(flavor, argv[2])
     elif command == "plist":

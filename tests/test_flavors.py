@@ -93,13 +93,13 @@ class NameTests(unittest.TestCase):
             flavor.release_name = real
 
     def test_a_trial_copy_can_be_given_the_old_name_and_a_lower_version(self):
-        with unittest.mock.patch.dict(os.environ, {"DEBAN_SHOWN_NAME": "Deban Trial", "DEBAN_BUILD_VERSION": "1.0.4"}):
-            self.check("trial", {"en": "Deban Trial"})
+        with unittest.mock.patch.dict(os.environ, {"DEBAN_SHOWN_NAME": "Deban 测试", "DEBAN_BUILD_VERSION": "1.0.6"}):
+            self.check("trial", {"en": "Deban 测试"})
             with tempfile.TemporaryDirectory() as folder:
                 app, _ = staged(folder, "trial")
                 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
                 self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleShortVersionString"]),
-                                 ("Deban-Trial.app", "app.deban.desktop.trial", "1.0.4"))
+                                 ("Deban 测试.app", "app.deban.desktop.trial", "1.0.6"))
             self.check("release", {"en": SHOWN_NAME})                # the released build takes neither
 
     def test_nothing_else_writes_the_name_out(self):
@@ -146,7 +146,7 @@ class TrialTests(unittest.TestCase):
             app, approot = staged(folder, "trial")
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleDisplayName"], info["DebanSupportFolder"]),
-                             ("Deban-Trial.app", "app.deban.desktop.trial", "Deban Meeting Trial", "Deban-Desktop-Trial"))
+                             ("Deban 测试.app", "app.deban.desktop.trial", "Deban Meeting Trial", "Deban-Desktop-Trial"))
             self.assertTrue(info["NSMicrophoneUsageDescription"].startswith("Deban Meeting Trial uses "))
             self.assertTrue(info["LSHasLocalizedDisplayName"])
             for language, shown in (("zh-Hans", "Deban Meeting 测试"), ("zh-Hant", "Deban Meeting 測試"),

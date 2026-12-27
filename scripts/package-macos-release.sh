@@ -2,7 +2,7 @@
 # Package an existing desktop build for direct distribution, then notarize it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP=dist/Deban-Trial.app
+SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP="dist/Deban 测试.app"
 NAME="$(basename "$SOURCE" .app)"
 SIGN_ID="${DEBAN_MAC_SIGN_ID:-}"
 if [ -z "$SIGN_ID" ]; then
@@ -37,10 +37,15 @@ while IFS= read -r -d '' file_path; do
 done < <(find "$BACKEND" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0)
 codesign --force --timestamp --options runtime --entitlements "$ENTS" --sign "$SIGN_ID" "$APP"
 codesign --verify --deep --strict --verbose=1 "$APP"
-DMG="$ROOT/dist/${NAME}-${VERSION}-macos-arm64.dmg"
+# A trial copy's installer is named, and looks, so that it is not taken for the released one's.
+BACKGROUND="$ROOT/native/mac/dmg-background.png"
+case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Contents/Info.plist")" in
+  *.trial) BACKGROUND="$ROOT/native/mac/dmg-background-trial.png" ;;
+esac
+DMG="$ROOT/dist/${DEBAN_DMG_NAME:-${NAME}-${VERSION}-macos-arm64}.dmg"
 command -v uv >/dev/null || { echo 'uv is required to create the installer layout' >&2; exit 1; }
 uv run --with 'dmgbuild==2.0.0' dmgbuild -s "$ROOT/native/mac/dmg_settings.py" \
-  -D "app=$APP" -D "bg=$ROOT/native/mac/dmg-background.png" Deban "$STAGE/Deban.dmg"
+  -D "app=$APP" -D "bg=$BACKGROUND" "$NAME" "$STAGE/Deban.dmg"
 codesign --force --timestamp --sign "$SIGN_ID" "$STAGE/Deban.dmg"
 xcrun notarytool submit "$STAGE/Deban.dmg" --keychain-profile "$PROFILE" --wait
 xcrun stapler staple "$STAGE/Deban.dmg"
