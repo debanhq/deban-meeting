@@ -244,7 +244,8 @@ def request_desktop_permission(body: DesktopPermissionIn):
 
 @app.get("/api/models/status")
 def models_status():
-    return {**models.status(), "asr_error": pipeline.asr_error, "pipeline_ready": pipeline.can_record,
+    return {**models.status(), "asr_error": pipeline.asr_error, "asr_error_reason": pipeline.asr_error_reason,
+            "pipeline_ready": pipeline.can_record,
             "waiting": pipeline.models_waiting}
 
 

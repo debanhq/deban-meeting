@@ -28,6 +28,11 @@ export function micMessage(problem, platform, said = false) {
   return 'micBrowser'
 }
 
+// Why the speech model is not ready, as the service tells it; where it cannot tell, nothing is guessed.
+export function modelFailedKey(reason) {
+  return reason === 'download' || reason === 'load' ? `modelFailed_${reason}` : 'modelFailed'
+}
+
 export function summaryReasonKey(code) {
   if (code === 'timeout') return 'summaryReason_timeout'
   if (['http_400', 'http_413', 'http_422'].includes(code)) return 'summaryReason_rejected'

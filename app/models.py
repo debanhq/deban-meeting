@@ -2,6 +2,7 @@ import logging
 import pathlib
 import threading
 import time
+import urllib.error
 import urllib.request
 import hashlib
 import json
@@ -68,11 +69,12 @@ def _digest(path):
 
 def intact(repo):
     """Every file is there and is what it should be, whatever was marked before.
-    Where it is not, the mark is taken off, so that the next try fetches it."""
+    Where it is not, the mark is taken off, so that the next try fetches it.
+    A file that is there and cannot be read says neither, and the error goes on."""
     d = local_dir(repo)
     try:
         good = all(_digest(d / name) == wanted for name, wanted in SHA256[repo].items())
-    except OSError:
+    except FileNotFoundError:
         good = False
     if not good:
         (d / ".complete").unlink(missing_ok=True)
@@ -153,7 +155,14 @@ def _fetch(url, dest: pathlib.Path, key=""):
     if have:
         headers["Range"] = f"bytes={have}-"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    try:
+        response = urllib.request.urlopen(req, timeout=30)
+    except urllib.error.HTTPError as e:
+        if not (have and e.code == 416):
+            raise
+        part.unlink()  # nothing comes after what is here, so no try could ever go on from it
+        return _fetch(url, dest, key)
+    with response as r:
         if have and r.status != 206:
             have = 0
         total = have + int(r.headers.get("Content-Length") or 0)
@@ -184,6 +193,7 @@ def ensure(repo, force=False):
     with _lock(repo):
         if is_ready(repo) and not force:
             return local_dir(repo)
+        _publish(error="")  # what went wrong last time is not this try's
         d = local_dir(repo)
         d.mkdir(parents=True, exist_ok=True)
         try:

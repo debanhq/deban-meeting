@@ -462,6 +462,10 @@ class Pipeline:
                     except Exception as error:
                         self.speaker_recognition_error = str(error)[:300]
                         log.exception("Speaker recognition unavailable")
+                        try:  # a bad file still marked complete would be loaded again every time
+                            models.intact(models.ECAPA)
+                        except Exception:
+                            log.exception("could not check the speaker model's files")
             finally:
                 self._model_lock.release()
 
@@ -583,6 +587,7 @@ class Pipeline:
                 **self._sound_at_risk(),
                 "ai_notice_pending": self.llm.notice_pending,
                 "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
+                "asr_error_reason": self.asr_error_reason,
                 "models_waiting": self.models_waiting,
                 "boot_error": self.boot_error, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                 "tidying": self.tidying, "upgrading_since": self.upgrading_since,
@@ -1477,6 +1482,7 @@ class Pipeline:
 
     def _pub_state(self):
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
+                     "asr_error_reason": self.asr_error_reason,
                      "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),

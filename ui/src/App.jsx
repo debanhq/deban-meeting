@@ -15,7 +15,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, modelFailedKey } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -141,6 +141,7 @@ export default function App() {
   const [copying, setCopying] = useState(null)  // since when earlier data is being copied
   const wasCopying = useRef(false)
   const [asrError, setAsrError] = useState('')
+  const [asrReason, setAsrReason] = useState('')  // 'download', 'load', or not known
   const [starting, setStarting] = useState(false)
   const capture = useRef(null)
   const startingRef = useRef(false)
@@ -170,7 +171,7 @@ export default function App() {
   const [modelsWaiting, setModelsWaiting] = useState(false)  // started for the plugin: not fetched until asked
   useEffect(() => {
     if (ready) { setModelProg(null); return }
-    const tick = () => api('/models/status').then((m) => { if (m) { setModelProg(m.total ? { done: m.done, total: m.total } : null); setReady(m.pipeline_ready); setAsrError(m.asr_error || ''); setModelsWaiting(!!m.waiting) } })
+    const tick = () => api('/models/status').then((m) => { if (m) { setModelProg(m.total ? { done: m.done, total: m.total } : null); setReady(m.pipeline_ready); setAsrError(m.asr_error || ''); setAsrReason(m.asr_error_reason || ''); setModelsWaiting(!!m.waiting) } })
     tick(); const t = setInterval(tick, 2000); return () => clearInterval(t)
   }, [ready])
   const [micOn, setMicOn] = useState(true)
@@ -296,7 +297,7 @@ export default function App() {
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
-          if ('asr_error' in ev) setAsrError(ev.asr_error || '')
+          if ('asr_error' in ev) { setAsrError(ev.asr_error || ''); setAsrReason(ev.asr_error_reason || '') }
           if ('models_waiting' in ev) setModelsWaiting(!!ev.models_waiting)
           if (ev.mode === 'idle' && capture.current) {
             capture.current.close()
@@ -451,7 +452,7 @@ export default function App() {
     start: async (opts) => {
       if (startingRef.current || capture.current) return
       if (!ready) {
-        if (!modelsWaiting) flash(tidying ? 'tidying' : asrError ? 'modelFailed' : 'modelLoadingToast')  // waiting: the notice on screen says it
+        if (!modelsWaiting) flash(tidying ? 'tidying' : asrError ? 'modelFailedShort' : 'modelLoadingToast')  // waiting: the notice on screen says it
         return
       }
       startingRef.current = true
@@ -641,7 +642,7 @@ export default function App() {
           {/* A connected app's pause can always be ended here, by the person, whatever has become of the app. */}
           {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
           <span className={'statuspill ' + pillCls}>
-            <span className="dot" />{!ready && conn === 'ok' ? (modelsWaiting ? connectorText(getUiLang(), 'conModelShort') : T(asrError ? 'modelFailed' : 'modelLoading')) : statusText}
+            <span className="dot" />{!ready && conn === 'ok' ? (modelsWaiting ? connectorText(getUiLang(), 'conModelShort') : T(asrError ? 'modelFailedShort' : 'modelLoading')) : statusText}
             {!ready && modelProg && <span className="pill-bar" title={`${Math.round(modelProg.done / 1e6)} / ${Math.round(modelProg.total / 1e6)} MB`}><span style={{ width: `${Math.min(100, Math.round(modelProg.done / modelProg.total * 100))}%` }} /></span>}
           </span>
         </header>
@@ -660,7 +661,7 @@ export default function App() {
           {modelsWaiting && <div className="live-notice" data-notice="models-waiting">{connectorText(getUiLang(), 'conModelWait')}
             {' '}<button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>
           </div>}
-          {asrError && <div className="live-notice">{T('modelFailed')}
+          {asrError && <div className="live-notice" role="alert" data-notice="model-failed" data-reason={asrReason}>{T(modelFailedKey(asrReason))}
             {' '}<button onClick={async () => { setAsrError(''); await post('/models/prepare', {}) }}>{T('fatalRetry')}</button>
           </div>}
           {archiving && <div className="live-notice" role="status" data-notice="archiving">{T('archiving')}</div>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { isImeKey } from '../keyboard.js'
 import { T, getUiLang } from '../i18n.js'
 import { connectorText } from '../connectorStrings.js'
+import { modelFailedKey } from '../liveStatus.js'
 import { api, post } from '../api.js'
 
 export default function DesktopOnboarding({ onDone }) {
@@ -72,7 +73,8 @@ export default function DesktopOnboarding({ onDone }) {
   const before = screenRelevant || computerRelevant ? 1 : 0
   const micOk = !!perm?.mic
   const readyValues = Object.values(models?.ready || {})
-  const modelOk = readyValues.length > 0 && readyValues.every(Boolean)
+  // Files that will not load are all there too: "ready" alone would tick the step and hide why.
+  const modelOk = !!models?.pipeline_ready && readyValues.length > 0 && readyValues.every(Boolean)
   const allOk = (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && names.length > 0 && modelOk
   const pct = models?.total ? Math.min(100, Math.round(models.done / models.total * 100)) : 0
   const mb = n => `${Math.round((n || 0) / 1e6)} MB`
@@ -111,7 +113,7 @@ export default function DesktopOnboarding({ onDone }) {
     </Step>
     <Step n={before + 3} ok={modelOk} title={T('obModel')} desc={T('obModelDesc')}>
       <div className="ob-model"><div className="ob-bar"><div className="ob-bar-in" style={{ width: `${pct}%` }} /></div>
-        <div className="hint">{models?.waiting ? connectorText(getUiLang(), 'conModelWait') : models?.error || models?.asr_error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
+        <div className="hint">{models?.waiting ? connectorText(getUiLang(), 'conModelWait') : models?.asr_error ? T(modelFailedKey(models.asr_error_reason)) : models?.error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
         {models?.waiting && <button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>}
         {(models?.error || models?.asr_error) && <button onClick={() => post('/models/prepare', {})}>{T('fatalRetry')}</button>}
       </div>

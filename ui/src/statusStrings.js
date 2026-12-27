@@ -3,6 +3,10 @@
 // Traditional Chinese is written out here rather than converted from Simplified.
 export const STATUS_STRINGS = {
   zh: {
+    modelFailedShort: '语音模型准备失败',
+    modelFailed: '语音模型准备失败。请点“重试”；还是不行的话，退出 {app} 再打开。',
+    modelFailed_download: '语音模型没有下载完整，或文件已损坏。请检查网络和磁盘空间后点“重试”，缺少或损坏的文件会重新下载。',
+    modelFailed_load: '语音模型的文件没有问题，但没能载入，重新下载没有用。可能是内存不够：请关掉一些占内存的应用后点“重试”；还是不行的话，退出 {app} 再打开。',
     aiLessThinking: '少思考、求快',
     aiLessThinkingHint: '自填的网上服务默认打开，本机和局域网的服务默认关。请模型少想一点再回答，提醒更可能赶得上，回答质量可能下降。服务器不认这个参数时，会自动去掉。模型只顾思考、没写出回答时，会放宽输出上限再问一次，能要求少思考的一并要求。',
     cardOutOfRoom: '回答生成失败：模型把输出额度用在思考上，没写出回答。上面的问题和上下文仍然有效，请自行判断怎么回。',
@@ -53,6 +57,10 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会后总结不完整',
   },
   'zh-Hant': {
+    modelFailedShort: '語音模型準備失敗',
+    modelFailed: '語音模型準備失敗。請按「重試」；還是不行的話，結束 {app} 再打開。',
+    modelFailed_download: '語音模型沒有下載完整，或檔案已損壞。請檢查網路和磁碟空間後按「重試」，缺少或損壞的檔案會重新下載。',
+    modelFailed_load: '語音模型的檔案沒有問題，但沒能載入，重新下載沒有用。可能是記憶體不足：請關掉一些占記憶體的應用程式後按「重試」；還是不行的話，結束 {app} 再打開。',
     aiLessThinking: '少思考、求快',
     aiLessThinkingHint: '自行填寫的網路服務預設開啟，本機和區域網路的服務預設關閉。請模型少想一點再回答，提醒比較趕得上，回答品質可能下降。伺服器不支援這個參數時，會自動拿掉。模型只顧思考、沒寫出回答時，會放寬輸出上限再問一次，能要求少思考的一併要求。',
     cardOutOfRoom: '回答產生失敗：模型把輸出額度用在思考上，沒寫出回答。上面的問題和上下文仍然有效，請自行判斷怎麼回。',
@@ -103,6 +111,10 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '會後總結不完整',
   },
   ja: {
+    modelFailedShort: '音声モデルを準備できませんでした',
+    modelFailed: '音声モデルを準備できませんでした。「再試行」を押してください。それでもできない場合は、{app} を終了して開き直してください。',
+    modelFailed_download: '音声モデルのダウンロードが完了していないか、ファイルが壊れています。ネットワークとディスクの空き容量を確認して「再試行」を押してください。足りないファイルや壊れたファイルはダウンロードし直します。',
+    modelFailed_load: '音声モデルのファイルに問題はありませんが、読み込めませんでした。ダウンロードし直しても解決しません。メモリが足りない可能性があります。メモリを多く使っているアプリを閉じてから「再試行」を押してください。それでもできない場合は、{app} を終了して開き直してください。',
     aiLessThinking: '考える量を減らして速く',
     aiLessThinkingHint: 'ご自身で入力した外部のサービスでは最初からオン、このパソコンや同じネットワーク内のサーバーではオフです。回答前の思考を減らすようモデルに依頼します。通知が間に合いやすくなりますが、回答の質が下がることがあります。サーバーがこの指定に対応していない場合は、自動的に外します。モデルが考えるだけで回答を書けなかった場合は、出力の上限を広げて（指定できる場合は思考を減らすよう依頼して）もう一度だけ依頼します。',
     cardOutOfRoom: '回答案を生成できませんでした。モデルが出力の上限を思考で使い切り、回答を書けませんでした。上の質問と前後の発言はそのまま参考にしてください。',
@@ -153,6 +165,10 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会議まとめに抜けがあります',
   },
   en: {
+    modelFailedShort: 'The speech model could not be prepared',
+    modelFailed: 'The speech model could not be prepared. Press Retry; if it still fails, quit {app} and open it again.',
+    modelFailed_download: 'The speech model did not download completely, or a file is damaged. Check your connection and free disk space, then press Retry: missing or damaged files are downloaded again.',
+    modelFailed_load: 'The speech model files are fine, but the model could not be loaded. Downloading it again won’t help. The computer may be low on memory: close apps that use a lot of it, then press Retry. If it still fails, quit {app} and open it again.',
     aiLessThinking: 'Think less, answer sooner',
     aiLessThinkingHint: 'On by default for a service of your own elsewhere, off for a server on this computer or your network. Asks the model to think less before answering, so alerts are more likely to arrive in time. Answers may be worse. If the server does not accept this, it is left out. If the model thinks without writing an answer, the request is sent once more with more room, asking it to think less where there is a way to.',
     cardOutOfRoom: 'Could not generate a reply: the model used up its output limit thinking and wrote no answer. The question and context above are still valid.',
