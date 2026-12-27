@@ -7,8 +7,9 @@ import { IcUpload, IcDoc, IcX, IcUsers, IcLive, IcLanguage, IcMic, IcSpark, IcTr
 import { modal } from './Modal.jsx'
 import InfoTip from './InfoTip.jsx'
 import PrioBadge from './PrioBadge.jsx'
+import { needsProxyNote } from '../liveStatus.js'
 
-export default function StartPanel({ onStart, starting, llmOn, llmError, aiPending }) {
+export default function StartPanel({ onStart, starting, llmOn, llmError, llmLocal, aiPending }) {
   const [selected, setSelected] = useState([])
   const [prios, setPrios] = useState({})
   const [brief, setBrief] = useState('')
@@ -328,7 +329,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, aiPendi
             <span className="tr" />
           </label>
         </div>
-        {!llmOn && !aiPending && <div className="hint">{llmError ? T('aiCheckFailed', llmError) : T('aiUnavailable')}</div>}
+        {!llmOn && !aiPending && <div className="hint">{llmError ? T('aiCheckFailed', llmError) + (needsProxyNote(llmError, llmLocal) ? ' ' + T('proxyNote') : '') : T('aiUnavailable')}</div>}
         <div className="form-row">
           <label><IcLanguage size={15} /> {T('langSrc')}</label>
           <select value={srcLang} onChange={(e) => saveLanguage({ src_lang: e.target.value })}>

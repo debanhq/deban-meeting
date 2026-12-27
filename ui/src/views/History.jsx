@@ -16,6 +16,7 @@ import PillSelect from '../components/PillSelect.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
 import { nextAnonNo } from './Live.jsx'
 import { splitFlow, deleteUtt, memberTip } from '../components/splitFlow.js'
+import { summaryReasonKey, needsProxyNote } from '../liveStatus.js'
 
 function fmtDur(sec) {
   const m = Math.round((sec || 0) / 60)
@@ -25,7 +26,7 @@ function fmtDur(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function History({ onRenamed, mode, histTick, openId, onOpened, openIv, onOpenedIv, listHidden }) {
+export default function History({ onRenamed, mode, histTick, openId, onOpened, openIv, onOpenedIv, listHidden, summarizing = [], llmLocal }) {
   const [list, setList] = useState([])
   const [loaded, setLoaded] = useState(null)  // "no meetings" only once that is known; false: unreadable
   const [sel, setSel] = useState(null)
@@ -79,6 +80,15 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
   }, [sel])
 
   const [sheet, setSheet] = useState(null)
+  const [retrying, setRetrying] = useState(null)  // the meeting whose summary was just asked for
+  const [retryError, setRetryError] = useState('')
+  useEffect(() => { setRetryError(''); setRetrying(null) }, [sel, histTick])
+  const retrySummary = async () => {
+    const mid = sel
+    setRetryError(''); setRetrying(mid)
+    const r = await post(`/meeting/${mid}/summary`)
+    if (!r || r.error) { setRetrying(null); setRetryError(r ? r.error : 'connection_error') }
+  }
   const [ivOpen, setIvOpen] = useState({})
   const [cardLang, toggleCardLang] = useCardLang()
   const trEnabled = useTranslateEnabled()
@@ -428,6 +438,18 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
               <MeetingMemo meetingId={d.meeting.id} />
             </div>
+            {d.meeting.summary_error && (() => {
+              const busy = retrying === d.meeting.id || summarizing.includes(d.meeting.id)
+              const code = retryError || d.meeting.summary_error
+              return (
+                <div className="card summary-failed" role="alert" data-notice="summary-failed">
+                  <strong>{T('summaryFailedTitle')}</strong>
+                  <div>{code === 'busy' ? T('summaryBusy') : T(summaryReasonKey(code))}{needsProxyNote(code, llmLocal) ? ' ' + T('proxyNote') : ''}</div>
+                  <div className="hint">{T('summaryUnaffected')}</div>
+                  <button className="primary" disabled={busy} onClick={retrySummary}>{T(busy ? 'summaryRetrying' : 'summaryRetry')}</button>
+                </div>
+              )
+            })()}
             {summary.length > 0 && (
               <>
                 <div className="section-title">{T('meetingSummary')}</div>

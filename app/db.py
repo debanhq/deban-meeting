@@ -304,7 +304,8 @@ def _open():
                 "ALTER TABLE interventions ADD COLUMN lane TEXT DEFAULT ''",
                 "ALTER TABLE speakers ADD COLUMN note TEXT DEFAULT ''",
                 "ALTER TABLE speakers ADD COLUMN grp TEXT DEFAULT ''",
-                "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''"):
+                "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''",
+                "ALTER TABLE meetings ADD COLUMN summary_error TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception:

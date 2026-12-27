@@ -45,6 +45,9 @@ FILLER_MAX_DUR = 4.0
 GREETING_GRACE_SEC = 180
 NOISE_MAX_CHARS = 20
 HIRA_ONLY_MAX = 3
+SOUND_FLOOR = 0.002  # a sample above this is sound from the computer, not silence
+# Failures a model that thinks for a long time produces: worth naming the switch for.
+SLOW_ANSWER = {"timeout", "no_usable_answer", "empty_response", "invalid_response"}
 
 _CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 
@@ -197,6 +200,11 @@ class Pipeline:
         self.alert_missed_told = set()  # meetings already told that an alert may be missing, and why
         self.capture_seen = None
         self.native_capture_stop = None
+        self.sys_heard = False  # whether this meeting has had any sound from the computer
+        self.mic_problem = None  # why the user's own voice is not being recorded: "denied", "unavailable"
+        self.mic_seen = None  # when the last microphone frame came in (desktop capture)
+        self.mic_since = 0.0  # since when frames are to be expected
+        self.summarizing = set()  # meetings whose summary is being made again
         self._model_lock = threading.Lock()
         self.asr_error = ""
         self.ready = False
@@ -409,11 +417,7 @@ class Pipeline:
                         self._summarize(mid, buf, brief="", last_topic=(last or {}).get("id"))
                     except Exception:
                         log.exception("orphan %s: tail topic failed", mid)
-                try:
-                    summary, todos, decisions = self._final_summary(mid, brief="")
-                except Exception:
-                    log.exception("orphan %s: final summary failed", mid)
-                    summary, todos, decisions = [], [], []
+                summary, todos, decisions, summary_error = self._summary_or_reason(mid, "")
                 prev = db.query_one("SELECT summary, todos, decisions FROM meetings WHERE id=?", (mid,)) or {}
                 summary = summary or json.loads(prev.get("summary") or "[]")
                 todos = todos or json.loads(prev.get("todos") or "[]")
@@ -430,10 +434,12 @@ class Pipeline:
                     self._refine_topics(mid)
                 except Exception:
                     log.exception("orphan %s: topic refine failed", mid)
-                db.execute("UPDATE meetings SET language=?, summary=?, todos=?, decisions=? WHERE id=?",
-                           (config.get("src_lang"), db.to_json(summary), db.to_json(todos), db.to_json(decisions), mid))
+                db.execute("UPDATE meetings SET language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?",
+                           (config.get("src_lang"), db.to_json(summary), db.to_json(todos), db.to_json(decisions),
+                            summary_error, mid))
                 title = (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title") or ""
-                bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title}, store=False)
+                bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
+                             "summary_failed": bool(summary_error)}, store=False)
                 log.info("orphan meeting %s: summaries recovered (%d points, %d todos)", mid, len(summary), len(todos))
                 self._translate_summary_later(mid)
             except Exception:
@@ -482,7 +488,8 @@ class Pipeline:
                 "started_at": self.meeting_started,
                 "title": self.live_title(),
                 "translate": self.cur_translate, "mic": self.cur_mic,
-                "archiving": sorted(self.archiving_ids),
+                "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
+                "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -547,6 +554,10 @@ class Pipeline:
             self.meeting_rules = []
             self.state = "recording"
             self.capture_seen = None  # a slow start is not audio that stopped coming
+            self.sys_heard = False
+            self.mic_problem = None
+            self.mic_seen = None
+            self.mic_since = time.monotonic()
             self.vads = {channel: ChannelVAD(channel, self._on_segment, lambda: self.state == "recording")
                          for channel in ("sys", "mic")}
             bus.clear_history()
@@ -560,7 +571,7 @@ class Pipeline:
                 self._native_record_anchor = time.monotonic()
                 self._native_record_offset = 0
                 self._native_record_samples = {"sys": 0, "mic": 0}
-            self.capture_seen = time.monotonic()
+            self.capture_seen = self.mic_since = time.monotonic()
         log.info("meeting %s started: participants=%s unknown=%s cap=%s locked=%s",
                  self.meeting_id, participants, unknown, self.cur_max_spk, self.roster_locked)
         self._pub_state()
@@ -588,6 +599,7 @@ class Pipeline:
                 self.live_since += gap
             self._pause_started = None
             self.last_activity = time.time()
+            self.mic_since = time.monotonic()
             self.state = "recording"
             if self.cur_record:
                 self._native_record_offset = max(self._native_record_samples.values())
@@ -714,9 +726,8 @@ class Pipeline:
                 log.exception("could not note the end of meeting %s", mid)
             transcription_done.wait()
             self.recognised[mid].set()
-            if not ctx["by_user"]:
-                heard = db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
-                warning = ctx["cut_off"] if heard or ctx["cut_off"] == "stalled" else "no_speech"
+            heard = db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
+            warning = ctx["cut_off"] if heard or ctx["cut_off"] == "stalled" else "no_speech"
             if self.llm.available and buf:
                 try:
                     self._summarize(mid, buf, brief=ctx["brief"], last_topic=ctx["last_topic"])
@@ -730,11 +741,7 @@ class Pipeline:
                 title = old_title
             else:
                 title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]))
-            try:
-                summary, todos, decisions = self._final_summary(mid, brief=ctx["brief"])
-            except Exception:
-                log.exception("final summary failed")
-                summary, todos, decisions = [], [], []
+            summary, todos, decisions, summary_error = self._summary_or_reason(mid, ctx["brief"])
             prev = db.query_one("SELECT summary, todos, decisions FROM meetings WHERE id=?", (mid,)) or {}
             summary = summary or json.loads(prev.get("summary") or "[]")
             todos = todos or json.loads(prev.get("todos") or "[]")
@@ -751,16 +758,16 @@ class Pipeline:
             except Exception:
                 log.exception("topic refine failed (keeping live topics)")
             db.execute("""UPDATE meetings SET status='done', ended_at=?, duration=?,
-                          title=?, audio_path=?, language=?, summary=?, todos=?, decisions=? WHERE id=?""",
+                          title=?, audio_path=?, language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?""",
                        (ctx["ended"], duration, title, audio_path,
                         config.get("src_lang"), db.to_json(summary), db.to_json(todos),
-                        db.to_json(decisions), mid))
+                        db.to_json(decisions), summary_error, mid))
             with self.lock:
                 idle_now = self.state == "idle"
             if idle_now:
                 self.speakers.purge_unnamed()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
-                         "warning": warning}, store=False)
+                         "warning": warning, "summary_failed": bool(summary_error)}, store=False)
             log.info("meeting %s archived", mid)
             self._translate_summary_later(mid)
         except Exception:
@@ -1016,7 +1023,38 @@ class Pipeline:
     def set_mic(self, on: bool):
         with self.lock:
             self.cur_mic = bool(on)
+            self.mic_since = time.monotonic()
+            if not on:
+                self.mic_problem = None
         self._pub_state()
+
+    # A microphone that is open delivers all the time, silence included.
+    MIC_SILENT_SEC = 10.0
+
+    def check_mic(self, mid, problem):
+        """Say when the user's voice is not being recorded, and when it is again.
+
+        `problem` is what the capture reports itself; frames that stopped coming,
+        or never came, are noticed here."""
+        with self.lock:
+            if mid != self.meeting_id or self.state != "recording":
+                return
+            if not self.cur_mic:
+                problem = None
+            elif problem is None and time.monotonic() - max(self.mic_seen or 0.0, self.mic_since) > self.MIC_SILENT_SEC:
+                problem = "unavailable"
+            if problem == self.mic_problem:
+                return
+            self.mic_problem = problem
+        if problem:
+            log.warning("meeting %s: the microphone is not being recorded (%s)", mid, problem)
+        bus.publish({"type": "state", "mic_problem": problem}, store=False)
+
+    def _hear(self, samples):
+        """Note the first sound from the computer. Called with the lock held."""
+        if not self.sys_heard and len(samples) and float(np.abs(samples).max()) > SOUND_FLOOR:
+            self.sys_heard = True
+            bus.publish({"type": "state", "sys_heard": True}, store=False)
 
     @property
     def can_record(self):
@@ -1027,9 +1065,11 @@ class Pipeline:
                      "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),
+                     "summarizing": sorted(self.summarizing),
                      "meeting_id": self.meeting_id, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
+                     "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                      "auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
                      "started_at": self.meeting_started, "title": self.live_title()}, store=False)
 
@@ -1172,14 +1212,65 @@ class Pipeline:
             db.execute(f"DELETE FROM topics WHERE id IN ({ph})", tuple(drop))
         log.info("topics refined: %d -> %d", len(rows), len(clean))
 
-    def _final_summary(self, mid, brief=None):
-        brief = self.cur_brief if brief is None else brief
+    def _summary_or_reason(self, mid, brief):
+        """The summary, and why there is none when one was due."""
+        try:
+            return (*self._final_summary(mid, brief=brief), "")
+        except LLMUnavailable as e:
+            log.warning("final summary failed: %s", describe(e))
+            return [], [], [], str(e)
+        except Exception as e:
+            log.error("final summary failed: %s", describe(e))
+            return [], [], [], "internal"
+
+    def retry_summary(self, mid):
+        """Start making the summary of a saved meeting again. Returns "" once started, else why not."""
+        meeting = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))
+        if not meeting:
+            return "not_found"
         if not self.llm.available:
-            return [], [], []
+            return "notice_required" if self.llm.notice_pending else self.llm.check_error or "missing_connection"
+        with self.lock:
+            if meeting["status"] != "done" or mid in self.summarizing or mid in self.archiving_ids:
+                return "busy"
+            self.summarizing.add(mid)
+        self._pub_state()
+        # Not on the request: a long summary would outlast what a window waits for.
+        threading.Thread(target=self._summarize_again, args=(mid,), daemon=True, name="summary-retry").start()
+        return ""
+
+    def _summarize_again(self, mid):
+        try:
+            self.llm.set_meeting_ctx(mid)
+            notes = (db.query_one("SELECT notes FROM meetings WHERE id=?", (mid,)) or {}).get("notes") or ""
+            summary, todos, decisions, reason = self._summary_or_reason(mid, notes)
+            if reason:
+                db.execute("UPDATE meetings SET summary_error=? WHERE id=?", (reason, mid))
+                return
+            if summary or todos or decisions:  # too few lines leave what is there as it is
+                db.execute("UPDATE meetings SET summary=?, todos=?, decisions=? WHERE id=?",
+                           (db.to_json(summary), db.to_json(todos), db.to_json(decisions), mid))
+            db.execute("UPDATE meetings SET summary_error='' WHERE id=?", (mid,))
+            self._translate_summary_later(mid)
+        except Exception as e:
+            log.error("could not make the summary of meeting %s again: %s", mid, describe(e))
+        finally:
+            self.llm.set_meeting_ctx(None)
+            self.summarizing.discard(mid)
+            bus.publish({"type": "meeting_updated", "meeting_id": mid}, store=False)
+            self._pub_state()
+
+    def _final_summary(self, mid, brief=None):
+        """Raises LLMUnavailable when a summary was due and none came."""
+        brief = self.cur_brief if brief is None else brief
         utts = db.query("""SELECT id, speaker_id, text, corrected_text
                            FROM utterances WHERE meeting_id=? ORDER BY start_time""", (mid,))
         if len(utts) < 3:
             return [], [], []
+        if not self.llm.available:
+            if self.llm.connection is None or self.llm.notice_pending:
+                return [], [], []  # no AI was asked for
+            raise LLMUnavailable(self.llm.check_error or "connection_error")
         topics = db.query("SELECT title, points FROM topics WHERE meeting_id=? ORDER BY id", (mid,))
         parts = []
         if brief:
@@ -1198,14 +1289,10 @@ class Pipeline:
         if native:
             system = f"{system}\n\n{explain.instructions('final', native)}"
             limits = {"max_tokens": 5000, "timeout": 90.0}
-        try:
-            data = self.llm.chat_json(system, "\n\n".join(parts), role="summary", **limits)
-        except Exception:
-            log.exception("final summary failed")
-            return [], [], []
+        data = self.llm.chat_json(system, "\n\n".join(parts), role="summary", **limits)
         data = answers.mapping(data, "summary answer")
         if not data:
-            return [], [], []
+            raise LLMUnavailable("no_usable_answer")
         valid = {u["id"] for u in utts}
         names = self.reasoning._names()
         def norm(field):
@@ -1307,6 +1394,8 @@ class Pipeline:
                         audio.fill(0)
                     if self.cur_record:
                         self.recorder.feed(channel, audio)
+                    if channel == "sys":
+                        self._hear(audio)
                     self.vads[channel].feed(audio)
             return True
 
@@ -1317,7 +1406,11 @@ class Pipeline:
             if mid != self.meeting_id:
                 return False
             self.capture_seen = time.monotonic()
+            if channel == "mic":
+                self.mic_seen = self.capture_seen
             if self.state == "recording":
+                if channel == "sys":
+                    self._hear(samples)
                 if self.cur_record:
                     expected = self._native_record_offset + max(0, int((time.monotonic() - self._native_record_anchor) * SAMPLE_RATE) - len(samples))
                     gap = expected - self._native_record_samples[channel]
@@ -1673,28 +1766,47 @@ class Pipeline:
                 log.error("engine failed (lane=%s): %s", why, describe(e))
                 # A fault of the program is not to be reported as a slow model.
                 reason = "error" if isinstance(e, LLMUnavailable) else "internal"
-                if pre:  # its card says so itself
+                if pre:
                     bus.publish({"type": "intervention_cancel", "uid": uid, "reason": reason}, store=False)
-                else:
-                    self._tell_alert_missed(mid, reason)
+                # Also for a name call: a newer card may already have taken the place of its card.
+                self._tell_alert_missed(mid, reason, str(e) if reason == "error" else "")
 
-    def _tell_alert_missed(self, mid, reason="error"):
+    def _tell_alert_missed(self, mid, reason="error", code="timeout"):
         """Once per meeting and cause: an alert may be missing."""
+        think_less = code in SLOW_ANSWER and self.llm.can_think_less
         with self.lock:
-            if mid != self.meeting_id or (mid, reason) in self.alert_missed_told:
+            if mid != self.meeting_id or (mid, reason, think_less) in self.alert_missed_told:
                 return
-            self.alert_missed_told.add((mid, reason))
-        bus.publish({"type": "alert_missed", "reason": reason})
+            self.alert_missed_told.add((mid, reason, think_less))
+        bus.publish({"type": "alert_missed", "reason": reason, "think_less": think_less})
 
     def _expand_stances(self, mid, iv_id, uid):
+        # A reply that has not come at the time limit is said not to have come, even
+        # while a second attempt is still running. One that does arrive replaces that.
+        limit = threading.Timer(self.reasoning.stance_limits()[1], self._give_up_on_stances, (iv_id, uid))
+        limit.daemon = True
+        limit.start()
+        replies = None
         try:
             replies = self.reasoning.expand_stances(iv_id)
             if replies and mid == self.meeting_id:
                 self.reasoning.publish_replies(iv_id, uid)
+        except Exception as e:
+            log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
+        finally:
+            limit.cancel()
+            self._give_up_on_stances(iv_id, uid)
+        try:
             if replies:
                 self.reasoning.complete_meanings(iv_id, uid)
         except Exception as e:
             log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
+
+    def _give_up_on_stances(self, iv_id, uid):
+        try:
+            self.reasoning.give_up_on_stances(iv_id, uid)
+        except Exception:
+            log.exception("could not note the missing replies of #%s", iv_id)
 
     def _summary_worker(self):
         while True:

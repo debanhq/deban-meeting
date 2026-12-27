@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { T } from '../i18n.js'
 import { post } from '../api.js'
 import { SignedLink } from './Signed.jsx'
+import { stanceGivenUp } from '../liveStatus.js'
 
 export function Cites({ sources, onDoc, onUtt }) {
   const [open, setOpen] = useState(false)
@@ -61,7 +62,9 @@ export function StanceReply({ iv, lang }) {
   useEffect(() => { setStance(iv.stance || 'neutral') }, [iv.iv_id || iv.id])
   const replies = parseJ(iv.replies, {})
   const base = { guide: iv.reply_guide, guide_src: iv.reply_guide_src, src: iv.reply_src || iv.suggested_answer, out: iv.reply_out || iv.answer_explain }
-  const r = replies[stance] || (stance === dflt ? base : null)
+  const stored = replies[stance] || (stance === dflt ? base : null)
+  const failed = stored ? !!stored.failed : stanceGivenUp(iv.created_at)
+  const r = stored && !stored.failed ? stored : null
   const guide = r ? (lang === 'src' ? (r.guide_src || r.guide) : r.guide) : ''
   const example = r ? (lang === 'src' ? r.src : (r.out || r.src)) : ''
   const meaning = r && example === r.src ? r.meaning : ''
@@ -73,7 +76,7 @@ export function StanceReply({ iv, lang }) {
           <span className="segctl" role="radiogroup" aria-label={T('stanceLbl')}>
             {[['positive', '○', T('stancePos')], ['neutral', '△', T('stanceNeu')], ['negative', '×', T('stanceNeg')]].map(([k, mk, lb]) => (
               <button key={k} type="button" role="radio" aria-checked={stance === k}
-                      className={'seg' + (stance === k ? ' on' : '') + (replies[k] || k === dflt ? '' : ' dim')} onClick={() => setStance(k)}>
+                      className={'seg' + (stance === k ? ' on' : '') + ((replies[k] && !replies[k].failed) || k === dflt ? '' : ' dim')} onClick={() => setStance(k)}>
                 <span className="mk">{mk}</span>{lb}
               </button>
             ))}
@@ -87,7 +90,7 @@ export function StanceReply({ iv, lang }) {
             {example ? <div className="reply-ex"><span className="lb">{T('exampleLbl')}</span>{r.ruby && example === r.src ? <Furigana text={example} ruby={r.ruby} /> : example}</div> : null}
             {meaning ? <div className="reply-meaning"><span className="lb">{T('explainMeaning')}</span>{meaning}</div> : null}
           </>
-        ) : <div className="reply-ex" style={{ color: 'var(--dim)' }}>{T('stancePending')}</div>}
+        ) : <div className="reply-ex" style={{ color: 'var(--dim)' }}>{T(failed ? 'stanceFailed' : 'stancePending')}</div>}
       </div>
     </>
   )
