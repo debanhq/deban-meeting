@@ -1,11 +1,11 @@
-from . import config
+from . import SHOWN_NAME, config
 
 
 MESSAGES = {
     "en": {
         "port_in_use": "Port %s is already in use. If an earlier instance was suspended with Ctrl+Z, run jobs in that terminal and stop it with kill %%1, or use pkill -f main.py.",
-        "open_link": "Open Deban with this link. It works once; press Enter for another:\n  %s",
-        "open_link_file": "The one-time link to open Deban is in %s (only you can read it).",
+        "open_link": "Open {app} with this link. It works once; press Enter for another:\n  %s",
+        "open_link_file": "The one-time link to open {app} is in %s (only you can read it).",
         "waiting_for_save": "Waiting for last time’s meeting to be saved…",
         "data_in_use": "Some of what was said last time is not written down yet. Free up disk space; this window continues by itself once it is written.",
         "quit_waiting": "Pieces of speech not written down yet: %d. Waiting for them. Press Ctrl+C again to quit now and lose them.",
@@ -14,8 +14,8 @@ MESSAGES = {
     },
     "zh": {
         "port_in_use": "端口 %s 已被占用。如果之前的实例被 Ctrl+Z 挂起，请在原终端运行 jobs 并使用 kill %%1 结束，或使用 pkill -f main.py。",
-        "open_link": "用这个链接打开 Deban。链接只能用一次，需要新的按回车：\n  %s",
-        "open_link_file": "打开 Deban 的一次性链接在 %s（只有你本人能读）。",
+        "open_link": "用这个链接打开 {app}。链接只能用一次，需要新的按回车：\n  %s",
+        "open_link_file": "打开 {app} 的一次性链接在 %s（只有你本人能读）。",
         "waiting_for_save": "正在等上一次的内容保存完…",
         "data_in_use": "上一次还有话没写下来。请腾出磁盘空间，写完后这个窗口会自动继续。",
         "quit_waiting": "还有 %d 段话没写下来，正在等。再按一次 Ctrl+C 现在退出（这些话会丢掉）。",
@@ -24,8 +24,8 @@ MESSAGES = {
     },
     "zh-Hant": {
         "port_in_use": "連接埠 %s 已被佔用。如果先前的程序被 Ctrl+Z 暫停，請在原終端機執行 jobs 並使用 kill %%1 結束，或使用 pkill -f main.py。",
-        "open_link": "用這個連結開啟 Deban。連結只能用一次，需要新的請按 Enter：\n  %s",
-        "open_link_file": "開啟 Deban 的一次性連結在 %s（只有你本人能讀）。",
+        "open_link": "用這個連結開啟 {app}。連結只能用一次，需要新的請按 Enter：\n  %s",
+        "open_link_file": "開啟 {app} 的一次性連結在 %s（只有你本人能讀）。",
         "waiting_for_save": "正在等上一次的內容儲存完…",
         "data_in_use": "上一次還有話沒有寫下來。請騰出磁碟空間，寫完後這個視窗會自動繼續。",
         "quit_waiting": "還有 %d 段話沒有寫下來，正在等。再按一次 Ctrl+C 現在結束（這些話會遺失）。",
@@ -34,8 +34,8 @@ MESSAGES = {
     },
     "ja": {
         "port_in_use": "ポート %s は使用中です。以前のプロセスを Ctrl+Z で停止した場合は、その端末で jobs を実行し kill %%1 で終了するか、pkill -f main.py を使用してください。",
-        "open_link": "このリンクで Deban を開いてください。使えるのは 1 回です。別のリンクは Enter キーで表示します：\n  %s",
-        "open_link_file": "Deban を開くための 1 回限りのリンクは %s にあります（読めるのはご自身だけです）。",
+        "open_link": "このリンクで {app} を開いてください。使えるのは 1 回です。別のリンクは Enter キーで表示します：\n  %s",
+        "open_link_file": "{app} を開くための 1 回限りのリンクは %s にあります（読めるのはご自身だけです）。",
         "waiting_for_save": "前回の内容の保存が終わるのを待っています…",
         "data_in_use": "前回の発言で、まだ記録できていないものがあります。ディスクの空き容量を増やしてください。書き込みが終わると、このウィンドウで起動を続けます。",
         "quit_waiting": "まだ記録できていない発言が %d 件あります。処理を待っています。もう一度 Ctrl+C を押すと今すぐ終了します（この分は失われます）。",
@@ -50,7 +50,7 @@ def language():
 
 
 def message(key, chosen=None):
-    return MESSAGES.get(chosen or language(), MESSAGES["en"])[key]
+    return MESSAGES.get(chosen or language(), MESSAGES["en"])[key].replace("{app}", SHOWN_NAME)
 
 
 def prompt(instructions):

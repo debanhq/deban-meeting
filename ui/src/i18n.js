@@ -300,25 +300,25 @@ meTag: 'you', micOn: 'Mic capturing', micOff: 'Mic off (Settings → General)',
 }
 
 Object.assign(I18N.zh, {
-  aboutTitle: '关于 Deban', aboutDescription: 'Deban 是一款以本地为先的 AI 会议助手。', aboutVersion: '版本', aboutWebsite: '官方网站',
+  aboutTitle: '关于 {app}', aboutDescription: '{app} 是一款以本地为先的 AI 会议助手。', aboutVersion: '版本', aboutWebsite: '官方网站',
   langChinese: '中文',
-  fatalTitle: 'Deban 无法启动', fatalDbTooNew: '这台电脑上的数据是由更新版本的 Deban 创建的，当前版本无法打开。请更新到最新版本；数据没有被修改。', fatalDbError: '打开或迁移数据时出错。迁移前的备份已保存在数据文件夹的 backups 目录中，数据不会丢失。请重试。', fatalGeneric: '启动时发生错误。请重试。', fatalRetry: '重试', fatalLogHint: '详细日志见数据目录中的 app.log',
+  fatalTitle: '{app} 无法启动', fatalDbTooNew: '这台电脑上的数据是由更新版本的 {app} 创建的，当前版本无法打开。请更新到最新版本；数据没有被修改。', fatalDbError: '打开或迁移数据时出错。迁移前的备份已保存在数据文件夹的 backups 目录中，数据不会丢失。请重试。', fatalGeneric: '启动时发生错误。请重试。', fatalRetry: '重试', fatalLogHint: '详细日志见数据目录中的 app.log',
   modelLoading: '正在加载本地语音模型…', modelLoadingToast: '正在加载本地语音模型。首次启动时需要下载模型，可能要几分钟；请稍候再开始会议。',
   alertsEnabled: '开启提醒',
   setSecLang: '语言', setSecRecord: '录音与麦克风', setSecAlerts: '提醒', setSecMeeting: '会议',
 })
 Object.assign(I18N.ja, {
-  aboutTitle: 'Deban について', aboutDescription: 'Deban はローカルファーストの AI 会議アシスタントです。', aboutVersion: 'バージョン', aboutWebsite: '公式サイト',
+  aboutTitle: '{app} について', aboutDescription: '{app} はローカルファーストの AI 会議アシスタントです。', aboutVersion: 'バージョン', aboutWebsite: '公式サイト',
   langChinese: '中国語',
-  fatalTitle: 'Deban を起動できません', fatalDbTooNew: 'この端末のデータは新しいバージョンの Deban で作成されたため、このバージョンでは開けません。最新版にアップデートしてください。データは変更されていません。', fatalDbError: 'データを開く、または移行する際にエラーが発生しました。移行前のバックアップはデータフォルダの backups に保存されており、データは失われません。', fatalGeneric: '起動時にエラーが発生しました。', fatalRetry: '再試行', fatalLogHint: '詳細ログはデータディレクトリの app.log にあります。',
+  fatalTitle: '{app} を起動できません', fatalDbTooNew: 'この端末のデータは新しいバージョンの {app} で作成されたため、このバージョンでは開けません。最新版にアップデートしてください。データは変更されていません。', fatalDbError: 'データを開く、または移行する際にエラーが発生しました。移行前のバックアップはデータフォルダの backups に保存されており、データは失われません。', fatalGeneric: '起動時にエラーが発生しました。', fatalRetry: '再試行', fatalLogHint: '詳細ログはデータディレクトリの app.log にあります。',
   modelLoading: 'ローカル音声モデルを読み込み中…', modelLoadingToast: 'ローカル音声モデルを読み込んでいます。初回起動時はダウンロードに数分かかることがあります。少し待ってから会議を開始してください。',
   alertsEnabled: '通知をオンにする',
   setSecLang: '言語', setSecRecord: '録音とマイク', setSecAlerts: '通知', setSecMeeting: '会議',
 })
 Object.assign(I18N.en, {
-  aboutTitle: 'About Deban', aboutDescription: 'Deban is a local-first AI meeting assistant.', aboutVersion: 'Version', aboutWebsite: 'Official website',
+  aboutTitle: 'About {app}', aboutDescription: '{app} is a local-first AI meeting assistant.', aboutVersion: 'Version', aboutWebsite: 'Official website',
   langChinese: 'Chinese',
-  fatalTitle: 'Deban could not start', fatalDbTooNew: 'The data on this computer was created by a newer version of Deban and cannot be opened by this one. Please update to the latest version; nothing has been changed.', fatalDbError: 'Opening or migrating your data failed. A pre-migration backup is kept in the backups folder of the data directory, so nothing is lost. Try again.', fatalGeneric: 'Something went wrong while starting. Try again.', fatalRetry: 'Retry', fatalLogHint: 'See app.log in the data directory for details.',
+  fatalTitle: '{app} could not start', fatalDbTooNew: 'The data on this computer was created by a newer version of {app} and cannot be opened by this one. Please update to the latest version; nothing has been changed.', fatalDbError: 'Opening or migrating your data failed. A pre-migration backup is kept in the backups folder of the data directory, so nothing is lost. Try again.', fatalGeneric: 'Something went wrong while starting. Try again.', fatalRetry: 'Retry', fatalLogHint: 'See app.log in the data directory for details.',
   modelLoading: 'Loading the local speech model…', modelLoadingToast: 'Loading the local speech model. The first launch downloads the speech model and may take a few minutes. Please start the meeting in a moment.',
   alertsEnabled: 'Enable alerts',
   setSecLang: 'Language', setSecRecord: 'Recording & microphone', setSecAlerts: 'Alerts', setSecMeeting: 'Meeting',
@@ -326,7 +326,7 @@ Object.assign(I18N.en, {
 
 Object.assign(I18N.zh, {
   aiUnavailable: '请在设置中配置有效的 AI 连接。',
-  askMeetingRestart: '请结束当前会议，重启 Deban 后再使用提问功能。',
+  askMeetingRestart: '请结束当前会议，重启 {app} 后再使用提问功能。',
   captureChooserHint: '选择会议标签页；桌面软件可尝试选择窗口或整个屏幕，并开启音频共享。选项因浏览器和系统而异。',
   askMeeting: '询问会议', askMeetingPlaceholder: '输入有关本场会议的问题', askMeetingSend: '提问', askMeetingLoading: '正在回答…', askMeetingError: '无法生成回答，请检查 AI 连接后重试。',
   captureUnsupported: '请在 Chrome 或 Edge 中打开本地地址后再开始会议。',
@@ -352,7 +352,7 @@ Object.assign(I18N.zh, {
 })
 Object.assign(I18N.ja, {
   aiUnavailable: '設定で有効な AI 接続を構成してください。',
-  askMeetingRestart: '現在の会議を終了し、Deban を再起動してから質問してください。',
+  askMeetingRestart: '現在の会議を終了し、{app} を再起動してから質問してください。',
   captureChooserHint: '会議のタブを選択してください。デスクトップアプリの場合はウィンドウまたは画面全体を選び、音声を共有してください。選択肢はブラウザと OS によって異なります。',
   askMeeting: '会議について質問', askMeetingPlaceholder: 'この会議について質問を入力', askMeetingSend: '質問', askMeetingLoading: '回答を生成中…', askMeetingError: '回答を生成できませんでした。AI 接続を確認して再試行してください。',
   captureUnsupported: 'Chrome または Edge でローカルアドレスを開き、会議を開始してください。',
@@ -378,7 +378,7 @@ Object.assign(I18N.ja, {
 })
 Object.assign(I18N.en, {
   aiUnavailable: 'Configure a valid AI connection in Settings.',
-  askMeetingRestart: 'End the current meeting and restart Deban to use meeting questions.',
+  askMeetingRestart: 'End the current meeting and restart {app} to use meeting questions.',
   captureChooserHint: 'Choose the meeting tab. For a desktop app, try its window or the entire screen and enable audio sharing. Options vary by browser and operating system.',
   askMeeting: 'Ask about the meeting', askMeetingPlaceholder: 'Ask a question about this meeting', askMeetingSend: 'Ask', askMeetingLoading: 'Generating answer…', askMeetingError: 'Could not generate an answer. Check your AI connection and try again.',
   captureUnsupported: 'Open the local address in Chrome or Edge to start a meeting.',
@@ -404,18 +404,18 @@ Object.assign(I18N.en, {
 })
 
 Object.assign(I18N.zh, {
-  unreadableFile: (path) => `这个文件读不了，已原样保留，Deban 不会覆盖它：${path}。请用文本编辑器另存为 UTF-8，或把它移到别处重新开始，然后重新打开设置。`,
+  unreadableFile: (path) => `这个文件读不了，已原样保留，{app} 不会覆盖它：${path}。请用文本编辑器另存为 UTF-8，或把它移到别处重新开始，然后重新打开设置。`,
 })
 Object.assign(I18N.ja, {
-  unreadableFile: (path) => `このファイルは読み込めないため、そのまま残しています。Deban が上書きすることはありません：${path}。テキストエディタで UTF-8 として保存し直すか、別の場所へ移して作り直してから、設定を開き直してください。`,
+  unreadableFile: (path) => `このファイルは読み込めないため、そのまま残しています。{app} が上書きすることはありません：${path}。テキストエディタで UTF-8 として保存し直すか、別の場所へ移して作り直してから、設定を開き直してください。`,
 })
 Object.assign(I18N.en, {
-  unreadableFile: (path) => `This file cannot be read. It has been left as it is, and Deban will not write over it: ${path}. Save it as UTF-8 in a text editor, or move it elsewhere to start again, then reopen Settings.`,
+  unreadableFile: (path) => `This file cannot be read. It has been left as it is, and {app} will not write over it: ${path}. Save it as UTF-8 in a text editor, or move it elsewhere to start again, then reopen Settings.`,
 })
 
 Object.assign(I18N.zh, {
   desktopAudioLost: '系统音频采集已停止，会议正在保存。请检查系统权限和音频设备。',
-  desktopWelcome: '欢迎使用 Deban', desktopPermissionIntro: '请设置会议所需的系统权限。会议中会采集系统声音，包括其他应用播放的声音。',
+  desktopWelcome: '欢迎使用 {app}', desktopPermissionIntro: '请设置会议所需的系统权限。会议中会采集系统声音，包括其他应用播放的声音。',
   desktopScreen: '系统音频',
   desktopMic: '麦克风（可选）', desktopMicHint: '允许麦克风以记录自己的发言。',
   desktopAllow: '设置权限', desktopGranted: '已允许', desktopContinue: '继续',
@@ -425,7 +425,7 @@ Object.assign(I18N.zh, {
 })
 Object.assign(I18N.ja, {
   desktopAudioLost: 'システム音声の取得が停止したため、会議を保存しています。システム権限と音声デバイスを確認してください。',
-  desktopWelcome: 'Deban へようこそ', desktopPermissionIntro: '会議に必要なシステム権限を設定してください。会議中は他のアプリを含むシステム音声を取得します。',
+  desktopWelcome: '{app} へようこそ', desktopPermissionIntro: '会議に必要なシステム権限を設定してください。会議中は他のアプリを含むシステム音声を取得します。',
   desktopScreen: 'システム音声',
   desktopMic: 'マイク（任意）', desktopMicHint: '自分の発言を記録する場合はマイクを許可してください。',
   desktopAllow: '権限を設定', desktopGranted: '許可済み', desktopContinue: '続ける',
@@ -435,7 +435,7 @@ Object.assign(I18N.ja, {
 })
 Object.assign(I18N.en, {
   desktopAudioLost: 'System audio capture stopped. The meeting is being saved. Check system permissions and audio devices.',
-  desktopWelcome: 'Welcome to Deban', desktopPermissionIntro: 'Set up the permissions needed for meetings. System audio, including audio from other apps, is captured during a meeting.',
+  desktopWelcome: 'Welcome to {app}', desktopPermissionIntro: 'Set up the permissions needed for meetings. System audio, including audio from other apps, is captured during a meeting.',
   desktopScreen: 'System audio',
   desktopMic: 'Microphone (optional)', desktopMicHint: 'Allow microphone access to record your own speech.',
   desktopAllow: 'Set permission', desktopGranted: 'Allowed', desktopContinue: 'Continue',

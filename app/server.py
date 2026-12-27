@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, access, config, consent, connector_ui, db, erased_files, meetings, models, trash, localization, shell
+from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, erased_files, meetings, models, trash, localization, shell
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -1511,7 +1511,7 @@ if UI_DIST.exists():
     def index():
         html = (UI_DIST / "index.html").read_text()
         if DESKTOP_NATIVE_AUDIO:
-            name = json.dumps(os.environ.get("MC_APP_NAME") or "").replace("<", "\\u003c")  # what the system calls the app
+            name = json.dumps(os.environ.get("MC_APP_NAME") or SHOWN_NAME).replace("<", "\\u003c")  # what the system calls the app
             html = html.replace("</head>", f"<script>window.__DEBAN_DESKTOP__ = true; window.__DEBAN_APP_NAME__ = {name}</script></head>")
         return HTMLResponse(html)
 else:

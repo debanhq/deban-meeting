@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { appName } from './appName.js'
 import { isImeKey } from './keyboard.js'
 import { T, getUiLang, onLangChange } from './i18n.js'
 import { connectorText } from './connectorStrings.js'
@@ -73,7 +74,7 @@ function CopyingScreen({ since }) {
   const slow = useSlow(since)
   return (
     <div className="startup-error"><div className="fatal-card" data-screen="copying">
-      <div className="fatal-title">Deban</div>
+      <div className="fatal-title">{appName()}</div>
       {slow && <p className="fatal-msg" role="status">{T('upgradeRunning')}</p>}
     </div></div>
   )

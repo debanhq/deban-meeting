@@ -331,14 +331,14 @@ class MacLifecycleTests(unittest.TestCase):
             self.assertIn(kept, body)
 
     def test_the_notification_names_the_app_as_its_window_does(self):
-        for which, name in (("release", "Deban"), ("trial", "Deban Meeting Trial")):
+        for which, name in (("release", "Deban Meeting"), ("trial", "Deban Meeting Trial")):
             bodies = [body for _, body in self.results[which]["asked"]["notes"]]
             self.assertEqual(len(bodies), 4)
             for body in bodies:
                 self.assertIn(name, body)
                 self.assertNotIn("{app}", body)
                 if which == "release":
-                    self.assertNotIn("Deban Meeting", body)
+                    self.assertNotIn("Deban Meeting Trial", body)
         # The window's name comes from the same place.
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn('env["MC_APP_NAME"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""', shell)

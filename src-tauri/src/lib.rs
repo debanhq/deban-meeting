@@ -102,9 +102,9 @@ fn splash_language() -> String {
 
 fn splash_text(lang: &str) -> (&'static str, &'static str) {
     match lang {
-        "zh" | "zh-Hant" => ("正在启动 Deban…", "正在加载本地服务（语音模型在后台加载）。"),
-        "ja" => ("Deban を起動中…", "ローカルサービスを読み込み中です（音声モデルはバックグラウンドで読み込まれます）。"),
-        _ => ("Starting Deban…", "Loading the local backend (speech models load in the background)."),
+        "zh" | "zh-Hant" => ("正在启动 Deban Meeting…", "正在加载本地服务（语音模型在后台加载）。"),
+        "ja" => ("Deban Meeting を起動中…", "ローカルサービスを読み込み中です（音声モデルはバックグラウンドで読み込まれます）。"),
+        _ => ("Starting Deban Meeting…", "Loading the local backend (speech models load in the background)."),
     }
 }
 
@@ -216,14 +216,14 @@ pub fn run() {
             // Feed the persisted UI language to the initial splash synchronously.
             // An eval from the backend thread can race the splash page load.
             let initial_splash_lang = splash_language();
-            let show = MenuItem::with_id(app, "show", "Show Deban", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Deban", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Show Deban Meeting", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Deban Meeting", true, None::<&str>)?;
             let tray_menu = Menu::with_items(app, &[&show, &quit])?;
             let quit_backend = Arc::clone(&shared_for_setup);
             let quit_port = Arc::clone(&backend_port);
             TrayIconBuilder::with_id("deban-tray")
                 .icon(app.default_window_icon().expect("missing app icon").clone())
-                .tooltip("Deban")
+                .tooltip("Deban Meeting")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -245,7 +245,7 @@ pub fn run() {
                 "main",
                 WebviewUrl::App(format!("index.html?ui_lang={initial_splash_lang}").into()),
             )
-            .title("Deban")
+            .title("Deban Meeting")
             .inner_size(1320.0, 860.0)
             .min_inner_size(900.0, 600.0)
             .resizable(true)
@@ -267,8 +267,8 @@ pub fn run() {
                     if let Some(filename) = download_filename(url.path(), requested, destination) {
                         let is_archive = filename.ends_with(".deban");
                         let path = rfd::FileDialog::new()
-                            .set_title(if is_archive { "Save Deban archive" } else { "Save Deban file" })
-                            .add_filter(if is_archive { "Deban archive" } else { "All files" }, if is_archive { &["deban"] } else { &["*"] })
+                            .set_title(if is_archive { "Save Deban Meeting archive" } else { "Save Deban Meeting file" })
+                            .add_filter(if is_archive { "Deban Meeting archive" } else { "All files" }, if is_archive { &["deban"] } else { &["*"] })
                             .set_file_name(&filename)
                             .save_file();
                         if let Some(path) = path {

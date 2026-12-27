@@ -42,42 +42,45 @@ final class QuitAfterSaving: NSObject {
     // stretches of it): 6 what happens either way, 7 wait, 8 quit now; while waiting:
     // 9 what is shown, 10 the button with it. 11 asked when the service did not answer.
     // Asked again when nothing moves: 12 with a count, 13 without, 14 keep waiting.
+    /// The name the system shows for this app, for {app} below.
+    static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban Meeting"
+
     static let wording = [
         "en": ["The meeting is still being processed",
-               "If you quit now, what is already in the transcript is kept. An unfinished summary will be made the next time Deban opens.",
+               "If you quit now, what is already in the transcript is kept. An unfinished summary will be made the next time {app} opens.",
                "Quit", "Cancel", "Saving…", "The meeting now in progress will also end.",
-               "Pieces of speech not written down yet: %d. “Finish, Then Quit” adds them to the transcript before quitting. With “Quit Now”, they will not be in the transcript; what is already written is kept. An unfinished summary will be made the next time Deban opens.",
-               "Finish, Then Quit", "Quit Now", "Pieces of speech not written down yet: %d. Deban quits when they are done.", "Quit Now (What Is Left Is Lost)",
-               "Deban did not answer, so there may still be speech not written down. “Finish, Then Quit” writes it down before quitting. With “Quit Now”, anything not yet written is lost.",
+               "Pieces of speech not written down yet: %d. “Finish, Then Quit” adds them to the transcript before quitting. With “Quit Now”, they will not be in the transcript; what is already written is kept. An unfinished summary will be made the next time {app} opens.",
+               "Finish, Then Quit", "Quit Now", "Pieces of speech not written down yet: %d. {app} quits when they are done.", "Quit Now (What Is Left Is Lost)",
+               "{app} did not answer, so there may still be speech not written down. “Finish, Then Quit” writes it down before quitting. With “Quit Now”, anything not yet written is lost.",
                "Pieces of speech not written down yet: %d. Nothing has been written for five minutes. Check the disk space. Keep waiting, or quit now and lose them?",
-               "Deban has not answered for five minutes and may have speech still to write down. Keep waiting, or quit now and lose it?",
+               "{app} has not answered for five minutes and may have speech still to write down. Keep waiting, or quit now and lose it?",
                "Keep Waiting"],
         "ja": ["会議の処理がまだ終わっていません",
-               "今終了しても、記録済みの文字起こしは残ります。まだ終わっていないまとめは、次に Deban を開いたときに作成します。",
+               "今終了しても、記録済みの文字起こしは残ります。まだ終わっていないまとめは、次に {app} を開いたときに作成します。",
                "終了", "キャンセル", "保存しています…", "現在進行中の会議も終了します。",
-               "まだ記録できていない発言が %d 件あります。「処理してから終了」を選ぶと、文字起こしに入れてから終了します。「今すぐ終了」を選ぶと、この分は文字起こしに入りません。記録済みの内容は残ります。まだ終わっていないまとめは、次に Deban を開いたときに作成します。",
-               "処理してから終了", "今すぐ終了", "まだ記録できていない発言が %d 件あります。処理が終わると Deban は終了します。", "今すぐ終了する（残りは失われます）",
-               "Deban から応答がないため、まだ記録できていない発言があるかどうか分かりません。「処理してから終了」を選ぶと、記録してから終了します。「今すぐ終了」を選ぶと、まだ記録できていない分は失われます。",
+               "まだ記録できていない発言が %d 件あります。「処理してから終了」を選ぶと、文字起こしに入れてから終了します。「今すぐ終了」を選ぶと、この分は文字起こしに入りません。記録済みの内容は残ります。まだ終わっていないまとめは、次に {app} を開いたときに作成します。",
+               "処理してから終了", "今すぐ終了", "まだ記録できていない発言が %d 件あります。処理が終わると {app} は終了します。", "今すぐ終了する（残りは失われます）",
+               "{app} から応答がないため、まだ記録できていない発言があるかどうか分かりません。「処理してから終了」を選ぶと、記録してから終了します。「今すぐ終了」を選ぶと、まだ記録できていない分は失われます。",
                "まだ記録できていない発言が %d 件あります。5 分間まったく進んでいません。ディスクの空き容量を確認してください。このまま待ちますか？今すぐ終了すると、この分は失われます。",
-               "Deban から 5 分間応答がありません。まだ記録できていない発言があるかもしれません。このまま待ちますか？今すぐ終了すると、その分は失われます。",
+               "{app} から 5 分間応答がありません。まだ記録できていない発言があるかもしれません。このまま待ちますか？今すぐ終了すると、その分は失われます。",
                "このまま待つ"],
         "zh": ["会议还在整理",
-               "现在退出，已经写下来的文字记录会保留；没做完的总结，下次打开 Deban 时补做。",
+               "现在退出，已经写下来的文字记录会保留；没做完的总结，下次打开 {app} 时补做。",
                "退出", "取消", "正在保存…", "正在开的这场会也会结束。",
-               "还有 %d 段话没写下来。选“等处理完再退出”，会先写进文字记录再退出；选“现在退出”，这些话不会出现在文字记录里，已经写下来的内容会保留。没做完的总结，下次打开 Deban 时补做。",
-               "等处理完再退出", "现在退出", "还剩 %d 段话没写下来，处理完 Deban 就退出。", "现在退出（丢掉没写下来的部分）",
-               "Deban 没有回应，不确定是不是还有话没写下来。选“等处理完再退出”，写完后退出；选“现在退出”，还没写下来的话会丢掉。",
+               "还有 %d 段话没写下来。选“等处理完再退出”，会先写进文字记录再退出；选“现在退出”，这些话不会出现在文字记录里，已经写下来的内容会保留。没做完的总结，下次打开 {app} 时补做。",
+               "等处理完再退出", "现在退出", "还剩 %d 段话没写下来，处理完 {app} 就退出。", "现在退出（丢掉没写下来的部分）",
+               "{app} 没有回应，不确定是不是还有话没写下来。选“等处理完再退出”，写完后退出；选“现在退出”，还没写下来的话会丢掉。",
                "还有 %d 段话没写下来，已经 5 分钟没有进展。请检查磁盘空间。继续等，还是现在退出、丢掉这些话？",
-               "Deban 已经 5 分钟没有回应，可能还有没写下来的话。继续等，还是现在退出、丢掉没写下来的部分？",
+               "{app} 已经 5 分钟没有回应，可能还有没写下来的话。继续等，还是现在退出、丢掉没写下来的部分？",
                "继续等"],
         "zh-Hant": ["會議還在整理",
-               "現在結束，已經寫下來的逐字稿會保留；沒做完的總結，下次開啟 Deban 時補做。",
+               "現在結束，已經寫下來的逐字稿會保留；沒做完的總結，下次開啟 {app} 時補做。",
                "結束", "取消", "正在儲存…", "正在開的這場會議也會結束。",
-               "還有 %d 段話沒有寫下來。選「處理完再結束」，會先寫進逐字稿再結束；選「現在結束」，這些話不會出現在逐字稿裡，已經寫下來的內容會保留。沒做完的總結，下次開啟 Deban 時補做。",
-               "處理完再結束", "現在結束", "還剩 %d 段話沒有寫下來，處理完 Deban 就會結束。", "現在結束（沒寫下來的部分會遺失）",
-               "Deban 沒有回應，不確定是不是還有話沒寫下來。選「處理完再結束」，寫完後結束；選「現在結束」，還沒寫下來的話會遺失。",
+               "還有 %d 段話沒有寫下來。選「處理完再結束」，會先寫進逐字稿再結束；選「現在結束」，這些話不會出現在逐字稿裡，已經寫下來的內容會保留。沒做完的總結，下次開啟 {app} 時補做。",
+               "處理完再結束", "現在結束", "還剩 %d 段話沒有寫下來，處理完 {app} 就會結束。", "現在結束（沒寫下來的部分會遺失）",
+               "{app} 沒有回應，不確定是不是還有話沒寫下來。選「處理完再結束」，寫完後結束；選「現在結束」，還沒寫下來的話會遺失。",
                "還有 %d 段話沒有寫下來，已經 5 分鐘沒有進展。請檢查磁碟空間。繼續等，還是現在結束、放棄這些話？",
-               "Deban 已經 5 分鐘沒有回應，可能還有沒寫下來的話。繼續等，還是現在結束、放棄沒寫下來的部分？",
+               "{app} 已經 5 分鐘沒有回應，可能還有沒寫下來的話。繼續等，還是現在結束、放棄沒寫下來的部分？",
                "繼續等"],
     ]
 
@@ -110,7 +113,7 @@ final class QuitAfterSaving: NSObject {
         self.port = port
         status { [weak self] archiving, inMeeting, language, unfinished in
             guard let self else { return }
-            let words = Self.wording[FilePanels.language(language)]!
+            let words = Self.wording[FilePanels.language(language)]!.map { $0.replacingOccurrences(of: "{app}", with: Self.appName) }
             self.words = words
             let also = inMeeting ? "\n" + words[5] : ""
             let cancel = { self.quitting = false; self.reply(false) }
@@ -236,7 +239,7 @@ final class QuitAfterSaving: NSObject {
     private func show(_ text: String) {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 150), styleMask: [.titled],
                             backing: .buffered, defer: false)
-        panel.title = "Deban"
+        panel.title = Self.appName
         let spinner = NSProgressIndicator(frame: NSRect(x: 24, y: 93, width: 24, height: 24))
         spinner.style = .spinning
         spinner.startAnimation(nil)

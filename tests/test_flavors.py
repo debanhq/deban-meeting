@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 from test_connector_start import free_port, listening, wait_for
 from test_data_layer import ROOT, service_python
@@ -50,14 +51,86 @@ def snapshot(folder):
                                         p.stat().st_mtime_ns) for p in sorted(folder.rglob("*"))}
 
 
+SHOWN_NAME = (ROOT / "app/appname.txt").read_text(encoding="utf-8").strip()
+
+
+def sentences(which):
+    """Every place a build says its name to the system, finished."""
+    with tempfile.TemporaryDirectory() as folder:
+        app, _ = staged(folder, which)
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        found = {"name": info["CFBundleName"], "shown": info["CFBundleDisplayName"],
+                 "mic": info["NSMicrophoneUsageDescription"], "audio": info["NSAudioCaptureUsageDescription"]}
+        for language in LANGUAGES:
+            found[language] = (app / f"Contents/Resources/{language}.lproj/InfoPlist.strings").read_text(encoding="utf-8")
+        return found
+
+
+class NameTests(unittest.TestCase):
+    def check(self, which, names):
+        found = sentences(which)
+        self.assertEqual((found["name"], found["shown"]), (names["en"], names["en"]))
+        self.assertEqual(found["mic"], f"{names['en']} uses the microphone to record your speech in meetings.")
+        self.assertTrue(found["audio"].startswith(f"{names['en']} records the sound your computer plays"), found["audio"])
+        for language in LANGUAGES:
+            name = names.get(language, names["en"])
+            line = next(l for l in found[language].splitlines() if l.startswith("NSAudioCaptureUsageDescription"))
+            self.assertTrue(line.startswith(f'NSAudioCaptureUsageDescription = "{name} '), line)
+            self.assertNotIn("{app}", found[language])
+            self.assertEqual(line.count("Deban"), 1, line)          # no name put inside a name
+
+    def test_every_identity_in_every_language(self):
+        self.check("release", {"en": SHOWN_NAME})
+        for which in ("trial", "blind"):
+            self.check(which, flavor.SHOWN[which])
+
+    def test_the_old_name_comes_back_by_changing_one_file(self):
+        real = flavor.release_name
+        flavor.release_name = lambda: "Deban"
+        try:
+            self.check("release", {"en": "Deban"})
+        finally:
+            flavor.release_name = real
+
+    def test_a_trial_copy_can_be_given_the_old_name_and_a_lower_version(self):
+        with unittest.mock.patch.dict(os.environ, {"DEBAN_SHOWN_NAME": "Deban Trial", "DEBAN_BUILD_VERSION": "1.0.4"}):
+            self.check("trial", {"en": "Deban Trial"})
+            with tempfile.TemporaryDirectory() as folder:
+                app, _ = staged(folder, "trial")
+                info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+                self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleShortVersionString"]),
+                                 ("Deban-Trial.app", "app.deban.desktop.trial", "1.0.4"))
+            self.check("release", {"en": SHOWN_NAME})                # the released build takes neither
+
+    def test_nothing_else_writes_the_name_out(self):
+        import re
+        said = re.compile(r"(?<![\w$.\\-])Deban(?![\w-])")
+        for path in ("ui/src/i18n.js", "ui/src/statusStrings.js", "ui/src/consentStrings.js", "ui/src/captureStrings.js"):
+            for line in (ROOT / path).read_text(encoding="utf-8").splitlines():
+                if not line.lstrip().startswith(("//", "import ")):
+                    self.assertIsNone(said.search(line), f"{path}: {line[:80]}")
+        # Windows: plain text in Rust, which is not built here, held to the same file.
+        for path in ("src-tauri/src/lib.rs", "src-tauri/src/quit.rs"):
+            for line in (ROOT / path).read_text(encoding="utf-8").splitlines():
+                if line.lstrip().startswith("//") or ".expect(" in line:
+                    continue
+                for text in re.findall(r'"(?:[^"\\]|\\.)*"', line):
+                    for at in re.finditer(r"(?<![\w.-])Deban(?![\w-])", text):
+                        self.assertTrue(text[at.start():].startswith(SHOWN_NAME), f"{path}: {text[:80]}")
+
+
 class TrialTests(unittest.TestCase):
-    def test_the_released_build_is_the_sources_as_they_are(self):
+    def test_the_released_build_is_the_sources_with_the_shown_name_put_in(self):
         with tempfile.TemporaryDirectory() as folder:
             app, approot = staged(folder, "release")
             self.assertEqual(app.name, "Deban.app")
             for name in ("main.py", "app/identity.py"):
                 self.assertEqual((approot / name).read_bytes(), (ROOT / name).read_bytes(), name)
-            self.assertEqual((app / "Contents/Info.plist").read_bytes(), (ROOT / "native/mac/Info.plist").read_bytes())
+            source = plistlib.loads((ROOT / "native/mac/Info.plist").read_bytes())
+            built = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            self.assertEqual(built, {key: value.replace("{app}", SHOWN_NAME) if key in flavor.NAMED else value
+                                     for key, value in source.items()})
+            self.assertEqual((built["CFBundleIdentifier"], built["CFBundleExecutable"]), ("app.deban.desktop", "Deban"))
             self.assertFalse((approot / "blind.py").exists())
         sys.path.insert(0, str(ROOT))
         from app import identity

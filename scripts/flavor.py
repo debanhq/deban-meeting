@@ -5,11 +5,13 @@
     flavor.py plist <flavor> <Info.plist> after Info.plist is copied
     flavor.py localize <flavor> <Resources> after the InfoPlist.strings are written
 
-The released build ("release") is left exactly as the sources are. "trial" is the
+The released build ("release") only has the shown name (app/appname.txt) put
+where Info.plist says {app}; its file, identifier and folders stay. "trial" is the
 one handed to someone who already has Deban. "blind" is for blind tests: it also
 takes made-up sound and pretend permissions (blindtest/), which no other build
 contains; check_blind_free.py shows that.
 """
+import os
 import pathlib
 import plistlib
 import shutil
@@ -23,6 +25,7 @@ COPIES = {
     "blind": ("Deban-Blind.app", RELEASE_ID + ".blind", "Deban-Desktop-Blind", "deban-blind", 47653, "Deban-Orca-Blind"),
 }
 FLAVORS = ("release", *COPIES)
+NAMED = ("CFBundleName", "CFBundleDisplayName", "NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription")
 # The name people see, in the system's language, so that a copy is not taken for the installed Deban.
 SHOWN = {
     "trial": {"en": "Deban Meeting Trial", "zh-Hans": "Deban Meeting 测试", "zh-Hant": "Deban Meeting 測試",
@@ -58,27 +61,42 @@ def stage(flavor, approot):
             shutil.copy(ROOT / "blindtest" / name, approot / name)
 
 
+def release_name():
+    return (ROOT / "app" / "appname.txt").read_text(encoding="utf-8").strip()
+
+
+def shown(flavor):
+    """The name by language. DEBAN_SHOWN_NAME gives a trial copy another one, to
+    see an update from the old name to the new keep its data and permissions."""
+    other = os.environ.get("DEBAN_SHOWN_NAME") if flavor == "trial" else None
+    if other:
+        return {language: other for language in SHOWN[flavor]}
+    return SHOWN[flavor] if flavor != "release" else {"en": release_name()}
+
+
 def plist(flavor, path):
     path = pathlib.Path(path)
-    if flavor == "release":
-        return
-    name = SHOWN[flavor]["en"]
-    _, bundle, support, _, _, _ = COPIES[flavor]
+    name = shown(flavor)["en"]
     info = plistlib.loads(path.read_bytes())
-    info.update({"CFBundleIdentifier": bundle, "CFBundleName": name, "CFBundleDisplayName": name,
-                 "DebanSupportFolder": support, "LSHasLocalizedDisplayName": True})
-    for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
-        info[key] = info[key].replace("Deban ", name + " ", 1)
+    for key in NAMED:
+        info[key] = info[key].replace("{app}", name)
+    if flavor != "release":
+        _, bundle, support, _, _, _ = COPIES[flavor]
+        info.update({"CFBundleIdentifier": bundle, "DebanSupportFolder": support, "LSHasLocalizedDisplayName": True})
+        version = os.environ.get("DEBAN_BUILD_VERSION") if flavor == "trial" else None
+        if version:
+            info["CFBundleShortVersionString"] = version
     path.write_bytes(plistlib.dumps(info, sort_keys=False))
 
 
 def localize(flavor, resources):
     if flavor == "release":
         return
-    for language, shown in SHOWN[flavor].items():
+    names = shown(flavor)
+    for language, name in names.items():
         path = pathlib.Path(resources) / f"{language}.lproj" / "InfoPlist.strings"
-        text = path.read_text(encoding="utf-8").replace(SHOWN[flavor]["en"], shown).rstrip("\n")
-        path.write_text(f'{text}\nCFBundleDisplayName = "{shown}";\nCFBundleName = "{shown}";\n', encoding="utf-8")
+        text = path.read_text(encoding="utf-8").replace(names["en"], name).rstrip("\n")
+        path.write_text(f'{text}\nCFBundleDisplayName = "{name}";\nCFBundleName = "{name}";\n', encoding="utf-8")
 
 
 def main(argv):

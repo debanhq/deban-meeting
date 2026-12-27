@@ -16,12 +16,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import access, config, localization
+from . import SHOWN_NAME, access, config, localization
 
 # After this long the window also says to quit another Deban, in case one has the data.
 PATIENCE_SEC = 30
 
-PAGE = """<!doctype html><meta charset="utf-8"><title>Deban</title>
+PAGE = """<!doctype html><meta charset="utf-8"><title>__NAME__</title>
 <body style="font:15px -apple-system,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;height:90vh;margin:0;padding:0 40px;color:#334;text-align:center">
 <p id="m">%s</p>
 <script>
@@ -154,7 +154,7 @@ def acquire_when_free(instance):
             elif self.path.startswith("/api/status"):
                 body, kind = json.dumps({"waiting": True, "message": message()}), "application/json"
             else:
-                body, kind = PAGE % html.escape(message()), "text/html"
+                body, kind = PAGE.replace("__NAME__", html.escape(os.environ.get("MC_APP_NAME") or SHOWN_NAME)) % html.escape(message()), "text/html"
             body = body.encode()
             self.send_response(200)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")

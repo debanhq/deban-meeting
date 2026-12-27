@@ -112,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             webview.uiDelegate = files
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban"
+            window.title = Orca.appName
             window.contentView = webview
             window.delegate = self
             window.center()
@@ -131,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             try launchBackend(pipe: pipe)
             waitForBackend(attempt: 0)
         } catch {
-            fail("Unable to start Deban: \(error.localizedDescription)")
+            fail("Unable to start \(Orca.appName): \(error.localizedDescription)")
         }
     }
 
@@ -140,7 +140,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit Deban", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban Meeting"
+        appMenu.addItem(withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         // Send standard editing commands to the focused responder, including WKWebView.
@@ -376,7 +377,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func fail(_ message: String) {
         let alert = NSAlert()
-        alert.messageText = "Deban"
+        alert.messageText = Orca.appName
         alert.informativeText = message
         alert.runModal()
         NSApp.terminate(nil)

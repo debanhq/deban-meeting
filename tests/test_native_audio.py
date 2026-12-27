@@ -114,6 +114,7 @@ print(json.dumps([channel, samples.tolist(), source.read(), said]))
         import re
         plist = plistlib.loads((ROOT / "native/mac/Info.plist").read_bytes())
         name = plist["CFBundleDisplayName"]
+        self.assertEqual(name, "{app}")   # the build puts the name in (test_flavors reads the finished ones)
         for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
             self.assertRegex(plist[key], rf"^{name} (uses|records) ", key)
         build = (ROOT / "scripts/build-macos.sh").read_text()
