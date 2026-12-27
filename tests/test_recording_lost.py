@@ -113,7 +113,7 @@ print(json.dumps(None))
         out = self.app("""
 next_start()
 notice = client.get("/api/status").json()["recording_lost"][0]
-print(json.dumps([said(1), "正常終了せず" in notice["title"]]))
+print(json.dumps([said(1), notice["title"] == db.query_one("SELECT title FROM meetings WHERE id=1")["title"] != ""]))
 """)
         self.assertEqual(out, [["lost", [True]], True])
 
@@ -299,6 +299,94 @@ print(json.dumps([[said(1), said(2)], [r["record_on"] for r in db.query("SELECT 
                   len(db.query("SELECT 1 FROM utterances"))]))
 """)
         self.assertEqual(out, [[["saved", []], ["", []]], [None, None], 2, "the copy made then", 2])
+
+
+# What makes adding the columns fail, from before the database is first opened until
+# free() is called.
+HELD = """
+import os, sqlite3
+connect = sqlite3.connect
+sqlite3.connect = lambda *a, **k: connect(*a, **{**k, "timeout": 0.2})
+holder = connect(os.path.join(os.environ["MC_DATA_DIR"], "database.sqlite"), isolation_level=None)
+holder.execute("BEGIN IMMEDIATE")  # another program in the middle of writing
+free = holder.rollback
+"""
+FULL = """
+import sqlite3
+connect, full = sqlite3.connect, [True]
+
+class FullDisk:
+    def __init__(self, real):
+        self.__dict__["real"] = real
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+    def __setattr__(self, name, value):
+        setattr(self.real, name, value)
+    def execute(self, sql, *params):
+        if full and sql.split()[0].upper() in ("ALTER", "INSERT", "UPDATE", "DELETE"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.real.execute(sql, *params)
+
+sqlite3.connect = lambda *a, **k: FullDisk(connect(*a, **k))
+free = full.clear
+"""
+
+
+class ColumnCouldNotBeAddedTests(Case):
+    def test_while_something_else_holds_the_database(self):
+        self.without_the_column(HELD)
+
+    def test_on_a_full_disk(self):
+        self.without_the_column(FULL)
+
+    def without_the_column(self, trouble):
+        # As 1.0.3 left it, with what a start would write about if it could: a meeting
+        # still live and a voiceprint without a name.
+        self.app("""
+end(meeting())
+meeting()
+db.insert("speakers", {"name": "", "created_at": time.time()})
+""" + without_the_new_columns() + """
+print(json.dumps(None))
+""")
+        out = run(trouble + PRELUDE + MEETINGS + """
+def columns():
+    return sorted({"record_on", "summary_error"} & {r["name"] for r in db.query("PRAGMA table_info(meetings)")})
+
+for name in ("prepare_models", "_recover_orphans"):
+    setattr(pipeline, name, lambda *a: None)
+pipeline._boot_guarded()
+opened = [pipeline.boot_error, pipeline.ready, columns()]
+old = [client.get("/api/history").status_code, len(client.get("/api/history").json()),
+       [said(1), said(2)],
+       [client.get(f"/api/meeting/{m}{page}").status_code for m in (1, 2)
+        for page in ("", "/roster", "/audio_segments", "/near_misses", "/memo")]]
+free()
+# Still without the columns: they are added at a start.
+done = meeting()
+end(done)
+new = [columns(), db.query_one("SELECT status FROM meetings WHERE id=?", (done,))["status"], said(done),
+       client.get("/api/history").status_code]
+disk_full()
+failed = meeting()
+end(failed)
+# Seen to fail in this run, which needs no column.
+new += [db.query_one("SELECT status FROM meetings WHERE id=?", (failed,))["status"], said(failed)]
+print(json.dumps([opened, old, new]))
+""", self.data, env={"HOME": str(self.data), "USERPROFILE": str(self.data)})
+        self.assertEqual(out, [[None, True, []],
+                               [200, 2, [["saved", []], ["", []]], [200] * 10],
+                               [[], "done", ["saved", []], 200, "done", ["lost", [True]]]])
+        # The next start adds them. Of the meetings held meanwhile it is not known
+        # whether they were to be recorded, so nothing is said.
+        after = self.app("""
+next_start()
+later = meeting()
+print(json.dumps([[r["record_on"] for r in db.query("SELECT record_on FROM meetings ORDER BY id")],
+                  [client.get(f"/api/meeting/{m}").json()["recording"] for m in (1, 2, 3, 4)],
+                  client.get("/api/status").json()["recording_lost"]]))
+""")
+        self.assertEqual(after, [[None, None, None, None, 1], ["saved", "", "saved", ""], []])
 
 
 def tagged_1_0_3(dest):

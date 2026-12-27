@@ -310,8 +310,11 @@ def _open():
                 "ALTER TABLE meetings ADD COLUMN record_on INTEGER"):
         try:
             _conn.execute(mig)
-        except Exception:
-            pass
+        except Exception as error:
+            # Already there, or it could not be added now. The app works without
+            # it (see present), and it is tried again at the next start.
+            if "duplicate column" not in str(error):
+                log.warning("db: a column was not added: %s", describe(error))
     for t in ("meetings", "speakers", "contexts"):
         try:
             _conn.execute(f"ALTER TABLE {t} ADD COLUMN uuid TEXT")
@@ -320,8 +323,12 @@ def _open():
         # Each on its own: a step that fails on damaged data rolls back the whole
         # transaction, which must not take another step's work with it.
         _conn.commit()
-        carry_on_if_damaged(lambda: _conn.execute(
-            f"UPDATE {t} SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''"))
+        def give_ids():
+            # Written only when a row lacks one: with nothing to do, the app has to
+            # open although the database cannot be written to.
+            if _conn.execute(f"SELECT 1 FROM {t} WHERE uuid IS NULL OR uuid = '' LIMIT 1").fetchone():
+                _conn.execute(f"UPDATE {t} SET uuid = lower(hex(randomblob(16))) WHERE uuid IS NULL OR uuid = ''")
+        carry_on_if_damaged(give_ids)
         _conn.commit()
         carry_on_if_damaged(lambda: _conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{t}_uuid ON {t}(uuid)"))
     # The meeting list counts lines per meeting. Without this it reads every
@@ -441,6 +448,19 @@ def insert(table, data: dict) -> int:
     ph = ",".join("?" * len(data))
     cur = execute(f"INSERT INTO {table} ({keys}) VALUES ({ph})", tuple(data.values()))
     return cur.lastrowid
+
+
+def present(table, data: dict) -> dict:
+    """data without the columns the table does not have. Adding one can fail, on a
+    full disk or while something else holds the database."""
+    have = {r["name"] for r in query(f"PRAGMA table_info({table})")}
+    return {k: v for k, v in data.items() if k in have}
+
+
+def update(table, row_id, data: dict):
+    data = present(table, data)
+    if data:
+        execute(f"UPDATE {table} SET {','.join(f'{k}=?' for k in data)} WHERE id=?", (*data.values(), row_id))
 
 
 def now():
