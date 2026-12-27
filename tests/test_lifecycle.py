@@ -280,6 +280,24 @@ print(json.dumps([[w for w in warned if w in ("show", "putaway")], [w for w in s
 """)
         self.assertEqual(out, [["show"], ["show", "putaway"], [[], "unattended_ended"]])
 
+    def test_lines_the_database_will_not_take_bring_the_window_once_and_written_put_it_away(self):
+        out = self.run_life("""
+life.for_plugin = True
+who, uuid = plugin_meeting()
+mid = pipeline.meeting_id
+pipeline.unsaved.append({"row": {"meeting_id": mid}})          # no worker here tries it again
+window.post("/api/meeting/end"); settled(who, uuid); told.clear()
+def shown():
+    return [w for w in told if w in ("show", "putaway")]
+later(20, heard=True); early = shown()
+later(20, heard=True); first = shown()
+later(300, heard=True); once = shown()
+view = ask(who, "GET", f"/v1/meeting/{uuid}")[1]
+pipeline.unsaved.clear(); later(2)
+print(json.dumps([early, first, once, view["unsaved_lines"], view["complete"], shown(), leaving()]))
+""")
+        self.assertEqual(out, [[], ["show"], ["show"], 1, False, ["show", "putaway"], []])
+
     def test_a_meeting_of_the_persons_own_is_left_alone(self):
         out = self.run_life("""
 pair(); own_meeting()

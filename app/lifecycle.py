@@ -54,6 +54,7 @@ class Lifecycle:
     answer_within = 600         # and untouched this long after the question, it ends
     ask_again_after = 2 * 3600
     remind_after = 1800         # a question still unanswered is put in front of them again
+    unwritten_after = 30        # lines the database has not taken for this long are told of
 
     def __init__(self, connector):
         self.connector = connector
@@ -65,6 +66,7 @@ class Lifecycle:
         self.quit_wanted = False
         self.said_leave = None
         self.failure_shown = False  # the window is up to say why Deban could not start
+        self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
         self.meeting = None      # the running one, with what follows about it
         self.recorded = 0.0
@@ -114,6 +116,7 @@ class Lifecycle:
                 self.recorded += awake
             self._watch_start_up(pipeline)
             self._watch_meeting(pipeline, mid, state, now)
+            self._watch_lines(pipeline, now)
             self.connector.put_away_if_done()
             self._leave_if_done(pipeline, now)
 
@@ -128,6 +131,20 @@ class Lifecycle:
         elif self.failure_shown and pipeline.ready and not pipeline.boot_error:
             self.failure_shown = False  # mended by a press there: out of the way again
             self.connector._attention(False)
+
+    # --- lines that cannot be written ---
+
+    def _watch_lines(self, pipeline, now):
+        """The window says so in its own words; a Deban kept in the background would
+        otherwise say nothing, and does not leave while they wait."""
+        if not pipeline.unsaved:
+            self.unwritten_since, self.connector.lines_said = None, False
+            return
+        if self.unwritten_since is None:
+            self.unwritten_since = now
+        if self.for_plugin and not self.by_person and not self.connector.lines_said \
+                and now - self.unwritten_since >= self.unwritten_after:
+            self.connector.say_lines_unwritten()
 
     # --- a meeting of the plugin's with the plugin gone ---
 

@@ -187,6 +187,7 @@ class Connector:
         self.plugin_meeting = None  # the last one the window agreed to for the plugin
         self.shown_for_sound = None  # the meeting whose missing sound has brought the window up
         self.called = None  # what Deban brought its window up for by itself: a meeting, or "lines"
+        self.lines_said = False  # lines that cannot be written have been told of
         self._window_lock = threading.Lock()  # so that "away again" never follows a newer "come"
         self._reset()
         self.lifecycle = Lifecycle(self)
@@ -296,6 +297,13 @@ class Connector:
             self.called = None
             self._tell("putaway")
 
+    def say_lines_unwritten(self):
+        """Once for as long as it lasts."""
+        self.lines_said = True
+        self._attention(True)
+        with self._window_lock:
+            self.called = self.called or "lines"
+
     def _wanted(self, pipeline) -> bool:
         """Is there still something in the window for the person?"""
         request, life = self.request, self.lifecycle
@@ -303,8 +311,8 @@ class Connector:
             return True  # a question to be answered
         if pipeline.boot_error or pipeline.unsaved_recording or self.notice:
             return True  # said until it has been seen
-        if self.called == "lines":
-            return bool(pipeline.unsaved)
+        if self.lines_said and pipeline.unsaved:
+            return True
         if self.called != pipeline.meeting_id or pipeline.state == "idle":
             return False  # the meeting it came for is over
         return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline))
@@ -681,6 +689,7 @@ class Connector:
         out = {
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
             "recording_failed": self._recording_failed(row),  # says nothing about the lines
+            "unsaved_lines": pipeline._unsaved_of(mid),  # said, and not yet in the database: being tried again
             "missing_audio": [part for part in (row["missing_audio"] or "").split(",") if part],
             # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.
             "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] == "silent",
