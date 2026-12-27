@@ -1,6 +1,8 @@
 """The real local server and pipeline with speech recognition and the AI stubbed,
-for notices_e2e.mjs. MC_DATA_DIR must be an empty temporary directory; UI_LANG
-chooses the interface language. The /__test addresses steer what happens.
+for notices_e2e.mjs and reload_e2e.mjs. MC_DATA_DIR must be an empty temporary
+directory; UI_LANG chooses the interface language; E2E_DESKTOP makes it the
+desktop app's service, which records by itself. The /__test addresses steer what
+happens.
 """
 import datetime
 import json
@@ -24,7 +26,8 @@ import numpy as np
 import uvicorn
 from fastapi.routing import APIRoute
 
-from app import config, consent, db
+from app import config, consent, db, server
+from app.events import bus
 from app.llm import _connection
 from app.server import app, pipeline
 
@@ -129,6 +132,11 @@ def insert_unless_refused(table, row):
 db.insert = insert_unless_refused
 
 
+def unseen():
+    """One of the desktop app's ten-second checks for a page showing the meeting."""
+    return {"listening": bus.listening(), "ended": pipeline._end_if_unseen(pipeline.meeting_id)}
+
+
 def refuse(on: int = 1):
     """The database takes no lines, or takes them again."""
     refusing["lines"] = bool(on)
@@ -164,7 +172,12 @@ def hurried():
     return {"hurried": pipeline.hurried.is_set()}
 
 
-for name, call in (("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+if os.environ.get("E2E_DESKTOP"):
+    pipeline.native_capture_stop = lambda mid: None  # there is no device to stop here
+    server.EVENTS_KEEPALIVE_SEC = 0.5
+    app.router.routes.insert(0, APIRoute("/api/desktop/onboarding", lambda: {"completed": True}, methods=["GET"]))
+
+for name, call in (("unseen", unseen), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access
