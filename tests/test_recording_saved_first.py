@@ -18,7 +18,8 @@ def hang(*a, **k):
 class Connected:
     available = True
     label = check_error = ""
-    notice_pending = False
+    notice_pending = can_think_less = False
+    local = True
     def set_meeting_ctx(self, mid): pass
     chat_json = hang
 

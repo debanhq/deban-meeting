@@ -571,6 +571,14 @@ class ReasoningEngine:
         "negative": "Polite but clear disagreement (decline, explain difficulties, or request a delay)",
     }
 
+    def stance_limits(self):
+        """Output tokens and seconds for the replies in the other attitudes."""
+        return (1800, 45.0) if explain.native_language() else (900, 25.0)
+
+    def give_up_on_stances(self, iv_id, uid):
+        """Mark the attitudes that have no reply, so none is shown as still coming."""
+        self._store_explanation(iv_id, uid, stances={style: {"failed": True} for style in self.STYLES})
+
     def expand_stances(self, iv_id):
         iv = db.query_one("SELECT * FROM interventions WHERE id=?", (iv_id,))
         if not iv:
@@ -579,7 +587,7 @@ class ReasoningEngine:
             replies = json.loads(iv["replies"] or "{}")
         except Exception:
             replies = {}
-        missing = [s for s in self.STYLES if s not in replies]
+        missing = [s for s in self.STYLES if s not in replies or replies[s].get("failed")]
         if not missing:
             return replies
         have = iv["stance"] or next(iter(replies), "neutral")
@@ -595,10 +603,9 @@ class ReasoningEngine:
         user_p = (f"Question: {iv['question_src'] or iv['question']}\n"
                   f"Existing ({have}) guidance: {cur.get('guide', '')}\nExisting example: {cur.get('src', '')}")
         native = explain.native_language()
-        max_tokens, timeout = 900, 25.0
+        max_tokens, timeout = self.stance_limits()
         if native:
             sys_p = f"{sys_p}\n\n{explain.instructions('stances', native)}"
-            max_tokens, timeout = 1800, 45.0
         data = self.llm.chat_json(sys_p, user_p, max_tokens=max_tokens, timeout=timeout, role="answer")
         data = answers.mapping(data, "attitudes")
         added = {}
@@ -618,7 +625,8 @@ class ReasoningEngine:
             row = db.query_one("SELECT replies FROM interventions WHERE id=?", (iv_id,))
             replies = json.loads((row or {}).get("replies") or "{}")
             for s, reply in added.items():
-                replies.setdefault(s, reply)
+                if s not in replies or replies[s].get("failed"):
+                    replies[s] = reply
             db.execute("UPDATE interventions SET replies=? WHERE id=?", (db.to_json(replies), iv_id))
         return replies
 

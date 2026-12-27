@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import SpeakerChip from './SpeakerChip.jsx'
 import { T } from '../i18n.js'
 
-export default function Transcript({ utterances, onSeek, onEdit, onReassign, onSplit, onDelete, activeUid }) {
+export default function Transcript({ utterances, onSeek, onEdit, onReassign, onSplit, onDelete, activeUid, empty }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -18,7 +18,7 @@ export default function Transcript({ utterances, onSeek, onEdit, onReassign, onS
     }
   }, [utterances])
 
-  if (!utterances.length) return <div className="scroll" ref={ref}><div className="empty">{T('waiting')}</div></div>
+  if (!utterances.length) return <div className="scroll" ref={ref}><div className="empty">{empty || T('waiting')}</div></div>
   return (
     <div className="scroll" ref={ref}>
       {utterances.map((u) => (

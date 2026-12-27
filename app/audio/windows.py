@@ -40,11 +40,9 @@ def _package_family_name():
 def mic_access_denied():
     import winreg
     pfn = _package_family_name()
-    keys = [(winreg.HKEY_LOCAL_MACHINE, _CONSENT_KEY)]
-    if pfn:
-        keys += [(winreg.HKEY_CURRENT_USER, _CONSENT_KEY), (winreg.HKEY_CURRENT_USER, f'{_CONSENT_KEY}\\{pfn}')]
-    else:
-        keys += [(winreg.HKEY_CURRENT_USER, f'{_CONSENT_KEY}\\NonPackaged')]
+    # The whole computer, then this user's own main switch, then apps of this kind.
+    keys = [(winreg.HKEY_LOCAL_MACHINE, _CONSENT_KEY), (winreg.HKEY_CURRENT_USER, _CONSENT_KEY),
+            (winreg.HKEY_CURRENT_USER, f'{_CONSENT_KEY}\\{pfn or "NonPackaged"}')]
     for root, path in keys:
         try:
             with winreg.OpenKey(root, path) as k:
@@ -53,6 +51,10 @@ def mic_access_denied():
         except OSError:
             pass
     return False
+
+def is_access_denied(error):
+    """Windows refused to open the device (E_ACCESSDENIED), whatever the settings say."""
+    return '0x80070005' in str(error).lower()
 
 class _Stream:
 
@@ -78,6 +80,20 @@ class WindowsAudioSource(AudioSource):
         self._next_check = 0.0
         self._mic_retry_at = 0.0
         self._mic_warned = False
+        self._mic_failed = None
+
+    def _note_mic_failure(self, error):
+        self._mic_failed = 'denied' if is_access_denied(error) else 'unavailable'
+
+    def mic_problem(self):
+        if not self._wants_mic():
+            return None
+        try:
+            if mic_access_denied():
+                return 'denied'
+        except Exception as e:
+            log.debug('Unable to read the microphone setting: %s', describe(e))
+        return self._mic_failed
 
     def _pump(self, stream, device):
         try:
@@ -89,6 +105,8 @@ class WindowsAudioSource(AudioSource):
                         break
                     stream.last = time.monotonic()
                     stream.delivered = True
+                    if stream.channel == 'mic':
+                        self._mic_failed = None
                     mono = data.mean(axis=1).astype(np.float32) if data.ndim > 1 else data.astype(np.float32)
                     try:
                         self.q.put((stream.channel, mono), timeout=1)
@@ -96,6 +114,8 @@ class WindowsAudioSource(AudioSource):
                         pass
         except Exception as e:
             stream.error = e
+            if stream.channel == 'mic' and not stream.stop.is_set():
+                self._note_mic_failure(e)
             if stream.channel == 'sys' or stream.delivered:
                 log.exception('Windows %s audio capture stopped', stream.channel)
 
@@ -155,6 +175,7 @@ class WindowsAudioSource(AudioSource):
             self._open('mic', device)
             self._mic_retry_at = now + MIC_RETRY_SEC
         except Exception as e:
+            self._note_mic_failure(e)
             if not self._mic_warned:
                 log.warning('Windows microphone is unavailable; continuing without it: %s', describe(e))
                 self._mic_warned = True

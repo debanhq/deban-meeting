@@ -10,3 +10,8 @@ class AudioSource:
 
     def stop(self):
         raise NotImplementedError
+
+    def mic_problem(self):
+        """Why the microphone is not being recorded, where the capture can tell:
+        "denied", "unavailable" or None. Frames that stop coming are noticed elsewhere."""
+        return None

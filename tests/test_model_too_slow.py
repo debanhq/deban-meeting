@@ -71,9 +71,26 @@ out = {mode: judge("name", mode) for mode in ("empty", "cut", "object", "array",
 out["none"] = judge("user_rule", "none")
 print(json.dumps(out))
 """)
+        # The card says it; the banner too, once, because a newer card may have taken its place.
         for mode in ("empty", "cut", "object", "array", "timeout"):
-            self.assertEqual([(e["type"], e["reason"]) for e in out[mode]], [("intervention_cancel", "error")], mode)
+            said = [("intervention_cancel", "error")] + ([("alert_missed", "error")] if mode == "empty" else [])
+            self.assertEqual([(e["type"], e["reason"]) for e in out[mode]], said, mode)
         self.assertEqual([(e["type"], e["reason"]) for e in out["none"]], [("intervention_cancel", "none")])
+
+
+class ThinkLessHintTests(Case):
+    def test_the_switch_is_named_only_where_there_is_one_to_turn_on(self):
+        out = self.run_app("""
+def banner(connection):
+    global mid
+    pipeline.llm.connection = _connection(connection)
+    mid = pipeline.meeting_id = db.insert("meetings", {"started_at": 3, "created_at": 3})
+    return [e.get("think_less") for e in judge("name", "timeout") if e["type"] == "alert_missed"]
+own = {"provider": "compatible", "model": "m", "base_url": "http://127.0.0.1:1/v1"}
+print(json.dumps([banner(own), banner({**own, "less_thinking": True}),
+                  banner({"provider": "openai", "model": "m", "api_key": "fixture-key"})]))
+""")
+        self.assertEqual(out, [[True], [False], [False]])
 
 
 class OtherAlertTests(Case):
