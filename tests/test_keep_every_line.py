@@ -474,6 +474,36 @@ print(json.dumps([restored, saved(mid), status()["unsaved"]]))
 """)
         self.assertEqual(out, [[1, 2, 3], [], 0])
 
+    def test_notes_are_not_thrown_away_with_a_meeting_that_has_no_line_yet(self):
+        out = self.run_app(LINES + """
+noted = start()
+client.post(f"/api/meeting/{noted}/memo", json={"memo": "金曜に確認する"})
+Refusing(execute=10**9)
+say(1)
+until(lambda: status()["unsaved"] == 1)
+pipeline.hurry()
+pipeline.shutdown()  # quit now: the only line is given up
+until(lambda: noted not in pipeline.archiving_ids)
+db._conn = db._conn.real
+empty = db.insert("meetings", {"title": "", "started_at": time.time(), "created_at": time.time(), "status": "live"})
+pipeline._close_left_open([])  # the next start
+rows = {r["id"]: (r["status"], r["memo"]) for r in db.query("SELECT id, status, memo FROM meetings")}
+print(json.dumps([rows.get(noted), empty in rows]))
+""")
+        self.assertEqual(out, [["done", "金曜に確認する"], False])
+
+    def test_the_waiting_page_says_what_can_be_done(self):
+        out = self.run_app("""
+from app import localization
+print(json.dumps({code: [localization.MESSAGES[code]["waiting_for_save"], localization.MESSAGES[code]["data_in_use"]]
+                  for code in ("zh", "zh-Hant", "ja", "en")}))
+""")
+        for code, room in (("zh", "磁盘空间"), ("zh-Hant", "磁碟空間"), ("ja", "ディスクの空き容量"), ("en", "disk space")):
+            waiting, in_use = out[code]
+            self.assertIn(room, in_use)
+            for claim in ("录音", "錄音", "録音", "recording"):
+                self.assertNotIn(claim, waiting + in_use)
+
     def test_an_unnamed_speaker_of_a_waiting_line_is_not_cleared(self):
         out = self.run_app(LINES + """
 consent.voiceprint_allowed = lambda: True

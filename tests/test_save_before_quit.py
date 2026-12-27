@@ -337,13 +337,13 @@ class ServiceTests(unittest.TestCase):
         old_port, self.port = self.port, free_port()
         second = self.start()
         status = self.wait_status(lambda s: s.get("waiting"))
-        self.assertEqual(status["message"], "正在等上一次的录音保存完…")
+        self.assertEqual(status["message"], "正在等上一次的内容保存完…")
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=10) as page:
-            self.assertIn("正在等上一次的录音保存完", page.read().decode())
+            self.assertIn("正在等上一次的内容保存完", page.read().decode())
         # The shell's health check and the window's link work while waiting.
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=10) as health:
             self.assertEqual((health.status, health.headers["X-Deban-Instance"]), (204, second.instance))
-        self.assertIn("正在等上一次的录音保存完", self.open_link(second.code))
+        self.assertIn("正在等上一次的内容保存完", self.open_link(second.code))
         self.assertIsNone(self.sign_in())
         first.stdin.close()
         first.wait(60)

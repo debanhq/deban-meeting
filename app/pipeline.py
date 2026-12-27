@@ -316,12 +316,13 @@ class Pipeline:
 
     def _close_left_open(self, orphans):
         """Meetings still marked live: Deban went away in the middle of them."""
-        for m in db.query("SELECT id, started_at FROM meetings WHERE status='live'"):
+        for m in db.query("SELECT id, started_at, memo FROM meetings WHERE status='live'"):
             last = db.query_one(
                 "SELECT MAX(ts) t FROM utterances WHERE meeting_id=?", (m["id"],))
             ended = (last and last["t"]) or m["started_at"]
             n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (m["id"],))["c"]
-            if n == 0 and not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (m["id"],)):
+            if n == 0 and not (m["memo"] or "").strip() \
+                    and not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (m["id"],)):
                 links = db.query("SELECT context_id FROM meeting_contexts WHERE meeting_id=?", (m["id"],))
                 db.execute("DELETE FROM meetings WHERE id=?", (m["id"],))
                 erase.forget_meeting(m["id"], {"meeting_contexts": links}, speakers=self.speakers)
