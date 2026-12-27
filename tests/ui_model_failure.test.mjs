@@ -8,7 +8,7 @@ const source = (path) => readFileSync(new URL('../ui/src/' + path, import.meta.u
 const said = (language, reason) => STATUS_STRINGS[language][modelFailedKey(reason)]
 
 const NETWORK = { zh: /网络/, 'zh-Hant': /網路/, ja: /ネットワーク/, en: /connection|network/i }
-const AGAIN = { zh: /重新下载没有用/, 'zh-Hant': /重新下載沒有用/, ja: /ダウンロードし直しても解決しません/, en: /Downloading it again won.t help/ }
+const AGAIN = { zh: /重新下载也没有用/, 'zh-Hant': /重新下載也沒有用/, ja: /ダウンロードし直しても解決しません/, en: /downloading them again won.t help/ }
 const MEMORY = { zh: /可能是内存不够/, 'zh-Hant': /可能是記憶體不足/, ja: /メモリが足りない可能性/, en: /may be low on memory/ }
 
 test('a download that failed: the network and the disk are named, and retry fetches', () => {

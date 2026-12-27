@@ -3,7 +3,7 @@
 ## 1.0.5 (draft)
 
 - **macOS, updating from 1.0.4: the first meeting asks once more for permission to record sound.** The computer’s sound is now recorded through the system’s audio recording permission instead of screen recording, and macOS treats it as a new one.
-- When the speech model cannot be got ready, the window now says why. If the download failed or a file is damaged, **Retry** downloads what is missing or damaged. If the files are fine but the model will not load, it says that downloading again will not help and suggests closing apps that use a lot of memory. Before, it asked you to check your connection either way. A damaged speaker recognition model is now downloaded again too.
+- When the speech model cannot be prepared, the window now tells you the cause if it is known. If the download is incomplete or a file is damaged, **Retry** downloads only what is missing or damaged. If the files are fine but the model will not load, the window says that downloading again will not help and suggests closing apps that use a lot of memory. Before, it told you to check your connection in every case. A damaged speaker recognition model is now downloaded again too.
 
 ## 1.0.4
 
