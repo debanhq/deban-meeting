@@ -143,6 +143,51 @@ out["away"] = [
         orca.obey(.show); orca.noted(window); orca.obey(.hide); orca.obey(.show); orca.obey(.putaway)
     },
 ]
+/// The same, looked at later: `steps` may move the pointer or time on.
+func looked(_ steps: (Orca, Probe) -> Void, then: (Orca) -> Void = { _ in }, wait: Double = 0.7) -> Int {
+    let orca = Orca(arguments: plugin)
+    orca.policy = { _ in }
+    orca.leave = {}
+    let window = Probe(contentRect: NSRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: false)
+    orca.attach(window, WKWebView(), showing: false)
+    orca.frontWindow = { _ in window.windowNumber }  // the pointer on it, until a step says otherwise
+    steps(orca, window)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+    then(orca)
+    RunLoop.main.run(until: Date().addingTimeInterval(wait))
+    return window.putAway
+}
+func switchedTo(_ orca: Orca, after: TimeInterval) {
+    orca.now = { Date().addingTimeInterval(after) }
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+}
+out["looked"] = [
+    "covered by another window": looked { orca, _ in orca.frontWindow = { _ in 0 }; orca.obey(.show); orca.obey(.putaway) },
+    "pointed at": looked { orca, _ in orca.obey(.show); orca.obey(.putaway) },
+    "pointed at, then not": looked({ orca, _ in orca.obey(.show); orca.obey(.putaway) },
+                                   then: { orca in orca.frontWindow = { _ in 0 } }, wait: Orca.lookAgain + 0.7),
+    "wanted again meanwhile": looked({ orca, _ in orca.obey(.show); orca.obey(.putaway) },
+                                     then: { orca in orca.obey(.show); orca.frontWindow = { _ in 0 } }, wait: Orca.lookAgain + 0.7),
+    "coming up by its own asking": looked { orca, _ in
+        orca.frontWindow = { _ in 0 }; orca.obey(.show); switchedTo(orca, after: 0); orca.obey(.putaway)
+    },
+    "switched to by the person": looked { orca, _ in
+        orca.frontWindow = { _ in 0 }; orca.obey(.show); switchedTo(orca, after: 20); orca.obey(.putaway)
+    },
+]
+if ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] != nil {  // only ever in the test's own home
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    try? FileManager.default.removeItem(at: support.appendingPathComponent(Orca.supportFolder).appendingPathComponent("setup-done"))
+}
+let later = Orca(arguments: plugin)
+let atFirst = later.showsWindow(screenAllowed: true, micAsked: false)
+later.policy = { _ in }
+later.setupDone()  // first use finished, the microphone left for later
+let next = Orca(arguments: plugin)
+out["later"] = [atFirst, next.showsWindow(screenAllowed: true, micAsked: false),
+                next.showsWindow(screenAllowed: false, micAsked: true),
+                Orca(arguments: ["Deban"]).showsWindow(screenAllowed: true, micAsked: false)]
 out["putaway word"] = Orca(arguments: plugin).words(in: Data("@deban putaway\\n".utf8)).map { $0.rawValue }
 
 // The plugin opens Deban hidden, and that takes hold after what launching asked for.
@@ -259,6 +304,17 @@ class MacLifecycleTests(unittest.TestCase):
             "used before, brought up again": 2,   # once by the answer, once by itself
         })
         self.assertEqual(out["putaway word"], ["putaway"])
+
+    def test_covered_is_not_pointed_at_and_what_cannot_go_yet_is_looked_at_again(self):
+        self.assertEqual(self.results["release"]["looked"], {
+            "covered by another window": 1, "pointed at": 0, "pointed at, then not": 1, "wanted again meanwhile": 0,
+            "coming up by its own asking": 1, "switched to by the person": 0,
+        })
+
+    def test_left_for_later_in_first_use_the_microphone_brings_no_window_at_launch(self):
+        self.assertEqual(self.results["release"]["later"], [True, False, True, True])
+        mark = self.work / "Library/Application Support/Deban-Desktop/setup-done"
+        self.assertTrue(mark.is_file())          # in the test's own home
 
     def test_the_service_is_told_the_person_opened_it(self):
         out = self.results["release"]

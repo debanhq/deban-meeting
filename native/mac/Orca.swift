@@ -69,10 +69,18 @@ final class Orca: NSObject {
     var broughtForward = false             // and was not up before it
     private(set) var used = false          // clicked, typed or scrolled in since it was brought up
     private var watching: Any?             // this app's own events, to know that
-    lazy var pointerOn: () -> Bool = { [weak self] in  // a check answers this itself
-        guard let window = self?.window, window.isVisible else { return false }
-        return window.frame.contains(NSEvent.mouseLocation)
+    private var askedAt = Date.distantPast  // when it last brought itself to the front
+    var now: () -> Date = { Date() }        // a check sets the time, the pointer and what lies under it
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
+    var frontWindow: (NSPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }  // of any app
+    /// On the window where it shows: covered by another window it is not pointed at.
+    lazy var pointerOn: () -> Bool = { [weak self] in
+        guard let self, let window = self.window, window.isVisible else { return false }
+        return self.frontWindow(self.pointer()) == window.windowNumber
     }
+    private var again: Timer?              // to look once more at a window that could not be put away
+    static let lookAgain: TimeInterval = 3
+    static let ownActivation: TimeInterval = 1  // coming to the front this soon after asking is our own doing
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
     private(set) var ordinary = false      // started by the plugin, then opened by the person
     private(set) var settingUp = false     // the window Deban put up at launch: first use, or a permission
@@ -94,9 +102,22 @@ final class Orca: NSObject {
     }
 
     /// Whether the window comes up at launch. Started by the plugin it does not,
-    /// unless a permission has still to be given in it.
+    /// unless a permission has still to be given in it. Whoever has been through first
+    /// use and left the microphone for later is asked when it is wanted, not at launch.
     func showsWindow(screenAllowed: Bool, micAsked: Bool) -> Bool {
-        !background || forceShow || !screenAllowed || !micAsked
+        !background || forceShow || !screenAllowed || (!micAsked && !setUpBefore())
+    }
+
+    /// First use has been finished here: a mark beside the lock of this build.
+    private static var setUpMark: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(supportFolder, isDirectory: true).appendingPathComponent("setup-done")
+    }
+    var setUpBefore: () -> Bool = { Orca.setUpMark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    var noteSetUp: () -> Void = {
+        guard let mark = Orca.setUpMark else { return }
+        try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: mark.path, contents: nil)
     }
 
     /// What to add to `open` when Deban restarts itself.
@@ -146,9 +167,7 @@ final class Orca: NSObject {
         case .show: ask(true)
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
-        case .putaway:
-            // Only a window that came by itself, that the person has not used and is not pointing at.
-            if broughtForward && !used && !pointerOn() { asking = false; putAway() }
+        case .putaway: putAwayIfLeft()
         case .setupDone: setupDone()
         case .theirs: adopt()
         case .recording: indicate(true)
@@ -217,6 +236,8 @@ final class Orca: NSObject {
             self?.noted(event.window)
             return event
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(cameToFront),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
         if background && showing {
             settingUp = true  // Deban's own window: it does not make Deban the person's
             policy(.regular)
@@ -259,6 +280,9 @@ final class Orca: NSObject {
         guard let window else { return }
         asking = wanted
         if wanted {
+            again?.invalidate()  // something is wanted in it again
+            again = nil
+            askedAt = now()
             // The window of first use, or of a permission, is up in its own right: a card on
             // it does not make it one that goes away with the card.
             if !settingUp && (!window.isVisible || hidden()) { broughtForward = true; used = false }
@@ -284,6 +308,27 @@ final class Orca: NSObject {
         }
     }
 
+    /// Only a window that came by itself and that the person has not used. One they are
+    /// pointing at is looked at again, not given up.
+    private func putAwayIfLeft() {
+        again?.invalidate()
+        again = nil
+        guard broughtForward, !used else { return }
+        if pointerOn() {
+            let timer = Timer(timeInterval: Self.lookAgain, repeats: false) { [weak self] _ in self?.putAwayIfLeft() }
+            RunLoop.main.add(timer, forMode: .common)
+            again = timer
+            return
+        }
+        asking = false
+        putAway()
+    }
+
+    /// The person switched to Deban themselves, with Command-Tab say: it is theirs to read.
+    @objc private func cameToFront() {
+        if now().timeIntervalSince(askedAt) > Self.ownActivation { used = true }
+    }
+
     /// The person did something in a window of this app.
     func noted(_ place: NSWindow?) {
         if let place, place === window { used = true }
@@ -292,6 +337,7 @@ final class Orca: NSObject {
     /// Nothing is left to do in the window Deban put up for the plugin: away with it,
     /// unless a question is still on it or the person has opened Deban meanwhile.
     func setupDone() {
+        noteSetUp()
         guard background, settingUp, !byPerson, !asking else { return }
         settingUp = false
         putAway()

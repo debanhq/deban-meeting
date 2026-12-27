@@ -188,6 +188,7 @@ class Connector:
         self.shown_for_sound = None  # the meeting whose missing sound has brought the window up
         self.called = None  # what Deban brought its window up for by itself: a meeting, or "lines"
         self.lines_said = False  # lines that cannot be written have been told of
+        self.came_for = None  # the meeting the window last came for, kept after it has gone again
         self._window_lock = threading.Lock()  # so that "away again" never follows a newer "come"
         self._reset()
         self.lifecycle = Lifecycle(self)
@@ -276,7 +277,7 @@ class Connector:
             if wanted:
                 from .pipeline import pipeline
                 if pipeline.meeting_id is not None and pipeline.state != "idle":
-                    self.called = pipeline.meeting_id
+                    self.called = self.came_for = pipeline.meeting_id
             self._tell(word)
         if word == "hide" and config.get("desktop_onboarded"):
             self._tell("setup-done")  # nor is the window of the plugin's start needed any more
@@ -314,7 +315,9 @@ class Connector:
         if self.lines_said and pipeline.unsaved:
             return True
         if self.called != pipeline.meeting_id or pipeline.state == "idle":
-            return False  # the meeting it came for is over
+            # The meeting it came for is over, but not put away before all of it has been
+            # seen to: writing the recording comes last, and its failure is said there.
+            return self.called in pipeline.archiving_ids or bool(self.watching)
         return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline))
 
     SOUND_CALLS = ("waiting", "denied", "unsure", "lost", "stuck")  # said of the computer's sound
@@ -549,7 +552,11 @@ class Connector:
                     bus.unsubscribe(events)
                     self.watching.discard(uuid)
                     return None
-                self.put_away_if_done()  # at once, not at the watch's next look
+                if cut_off and self.came_for == mid:
+                    # It stopped by itself: the window that came for it says so, also if it
+                    # had gone again meanwhile, and is the person's to close.
+                    self.called = None
+                    self._attention(True)
                 written = threading.Event()
                 pipeline.transcribe_q.put((None, None, None, written))  # behind every line of this meeting
                 threading.Thread(target=self._judge, daemon=True, name="connector-verdict",
@@ -571,6 +578,8 @@ class Connector:
                     title = event.get("title") or ""
             heard = written.wait(5)
             lost = pipeline.recordings_lost.get(mid)  # None: written; else whether a copy falls short
+            if lost is not None:
+                self._attention(True)  # a recording that could not be written is told of
             row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
             if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost or pipeline._unsaved_of(mid):
@@ -590,6 +599,7 @@ class Connector:
             bus.unsubscribe(events)
             self.watching.discard(uuid)
             self._changed()
+            self.put_away_if_done()  # all of it done: at once, not at the watch's next look
 
     # --- what a connected app may ask ---
 

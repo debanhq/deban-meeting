@@ -114,7 +114,11 @@ function BackupFailedScreen({ error }) {
 export default function App() {
   const [desktopOnboarding, setDesktopOnboarding] = useState(window.__DEBAN_DESKTOP__ === true ? null : false)
   useEffect(() => {
-    if (window.__DEBAN_DESKTOP__ === true) api('/desktop/onboarding').then(value => setDesktopOnboarding(!value?.completed))
+    if (window.__DEBAN_DESKTOP__ === true) api('/desktop/onboarding').then(value => {
+      setDesktopOnboarding(!value?.completed)
+      // Finished before, the microphone perhaps left for later: a window that came for first use may go.
+      if (value?.completed) macBridge()?.postMessage('onboardingDone').catch(() => {})
+    })
   }, [])
   const [aiPending, setAiPending] = useState(false)
   const [tidying, setTidying] = useState(false)

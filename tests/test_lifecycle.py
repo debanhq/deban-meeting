@@ -244,7 +244,7 @@ print(json.dumps(steps))
         self.assertEqual(out, [[], ["show"], ["show"], ["show"], ["show"], ["show", "putaway"], ["show", "putaway"],
                                ["show", "putaway", "show"], ["show", "putaway", "show"]])
 
-    def test_the_meeting_ending_puts_it_away_at_once_for_every_reason_it_came(self):
+    def test_the_meeting_ending_puts_it_away_as_soon_as_it_is_seen_to_for_every_reason_it_came(self):
         out = self.run_life("""
 out = {}
 for word in ("computer-waiting", "computer-unsure", "computer-lost", "computer-stuck", "mic-missing"):
@@ -254,24 +254,24 @@ for word in ("computer-waiting", "computer-unsure", "computer-lost", "computer-s
         uuid = start(who); told.clear()
     pipeline.sound_note(pipeline.meeting_id, word)
     window.post("/api/meeting/end")
+    settled(who, uuid); time.sleep(.2)
     out[word] = [w for w in told if w in ("show", "putaway")]      # no watch has looked yet
-    settled(who, uuid)
 uuid = start(who); told.clear(); life.heard(); life.tick()
-later(70); window.post("/api/meeting/end"); later(2)
+later(70); window.post("/api/meeting/end"); settled(who, uuid); time.sleep(.2)
 out["the plugin gone"] = [w for w in told if w in ("show", "putaway")]
 print(json.dumps(out))
 """)
         self.assertEqual(set(out), {"computer-waiting", "computer-unsure", "computer-lost", "computer-stuck",
                                     "mic-missing", "the plugin gone"})
         for name, words in out.items():
-            self.assertEqual(words, ["show", "putaway"], name)
+            self.assertEqual(words, ["show", "putaway"], f"{name}: {out}")
 
     def test_it_stays_while_something_is_still_wanted_of_the_person(self):
         out = self.run_life("""
 who, uuid = plugin_meeting()
 pipeline.sound_note(pipeline.meeting_id, "computer-lost")
 pipeline.unsaved_recording = {"meeting_id": 1, "warning": "not_recorded", "partial": True}
-window.post("/api/meeting/end"); later(10); warned = told[:]
+window.post("/api/meeting/end"); settled(who, uuid); time.sleep(.2); later(10); warned = told[:]
 pipeline.unsaved_recording = None; later(2); seen_it = told[:]
 T.idle = 100000
 uuid = start(who); told.clear(); life.heard(); later(3 * 3600 + 700, step=30)     # asked, unanswered, ended
@@ -293,7 +293,7 @@ later(20, heard=True); early = shown()
 later(20, heard=True); first = shown()
 later(300, heard=True); once = shown()
 view = ask(who, "GET", f"/v1/meeting/{uuid}")[1]
-pipeline.unsaved.clear(); later(2)
+pipeline.unsaved.clear(); settled(who, uuid); time.sleep(.2); later(2)
 print(json.dumps([early, first, once, view["unsaved_lines"], view["complete"], shown(), leaving()]))
 """)
         self.assertEqual(out, [[], ["show"], ["show"], 1, False, ["show", "putaway"], []])
@@ -539,8 +539,7 @@ it.notice = "unattended_ended"; told.clear()
 window.post("/api/connector/notice-seen")
 print(json.dumps([kept, ended, after, view["state"], again, state()["notice"], told]))
 """)
-        # "putaway" first, as for every meeting that ends; the press's own "hide" still puts it back.
-        self.assertEqual(out, [[], 200, ["putaway", "hide"], "final", 409, "", ["hide"]])
+        self.assertEqual(out, [[], 200, ["hide"], "final", 409, "", ["hide"]])
 
     def test_end_meeting_on_a_card_never_ends_the_persons_own(self):
         out = self.run_life("""
