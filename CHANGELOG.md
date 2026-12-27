@@ -14,6 +14,7 @@
 - A recording that cannot be written no longer leaves half a file on the disk.
 - Windows: Deban now also reads the switch “Let apps access your microphone”. With it off, the microphone could not be used and nothing said so; only the other side was recorded.
 - After 30 seconds without captions, the meeting says whether any sound is arriving from the computer and what to check.
+- Desktop app: reloading the window during a meeting (the Reload menu, F5 or Ctrl+R) no longer ends it. The meeting carries on and the window picks it up again; if no window is connected to it for about a minute, it is ended and saved, and a note says so.
 - Ending a meeting in which nothing was said now says that no speech was recorded, instead of “saved”. A recording is kept as before.
 - When the AI service cannot be reached, the message now says that Deban’s AI connection does not use the system proxy.
 
