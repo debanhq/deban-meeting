@@ -1372,7 +1372,7 @@ class LessThinkingIn(BaseModel):
 def ai_less_thinking_default(base_url: str = ""):
     try:
         return {"on": pipeline.llm.default_thinks_less(base_url.strip())}
-    except ValueError:  # an address still being typed, such as "https://["
+    except ValueError:  # an address still being typed, with a bracket not closed yet
         return {"error": "invalid_url"}
 
 
