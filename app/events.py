@@ -29,11 +29,6 @@ class EventBus:
             for q in list(self._clients):
                 q.put(ev)
 
-    def listening(self):
-        """Whether any page is receiving events."""
-        with self._lock:
-            return bool(self._clients)
-
     def clear_history(self):
         with self._lock:
             self._history.clear()

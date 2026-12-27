@@ -212,7 +212,6 @@ class Pipeline:
         self.alert_missed_told = set()  # meetings already told that an alert may be missing, and why
         self.capture_seen = None
         self.native_capture_stop = None
-        self.unseen_checks = 0
         self.sys_heard = False  # whether this meeting has had any sound from the computer
         self.mic_problem = None  # why the user's own voice is not being recorded: "denied", "unavailable"
         self.mic_seen = None  # when the last microphone frame came in (desktop capture)
@@ -587,7 +586,6 @@ class Pipeline:
                 self._native_record_offset = 0
                 self._native_record_samples = {"sys": 0, "mic": 0}
             self.capture_seen = self.mic_since = time.monotonic()
-            self.unseen_checks = 0
         log.info("meeting %s started: participants=%s unknown=%s cap=%s locked=%s",
                  self.meeting_id, participants, unknown, self.cur_max_spk, self.roster_locked)
         self._pub_state()
@@ -823,7 +821,7 @@ class Pipeline:
                 self.speakers.purge_unnamed()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
                          "warning": warning, "summary_failed": bool(summary_error),
-                         "unsaved": self._unsaved_of(mid)}, store=ctx["cut_off"] == "page_gone")
+                         "unsaved": self._unsaved_of(mid)}, store=False)
             log.info("meeting %s archived", mid)
             self._translate_summary_later(mid)
         except Exception:
@@ -835,8 +833,7 @@ class Pipeline:
                 log.exception("could not mark meeting %s as ended", mid)
             transcription_done.wait()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": "", "failed": True,
-                         "warning": warning, "unsaved": self._unsaved_of(mid)},
-                        store=ctx["cut_off"] == "page_gone")
+                         "warning": warning, "unsaved": self._unsaved_of(mid)}, store=False)
         finally:
             self.llm.set_meeting_ctx(None)
             self.archiving_ids.discard(mid)
@@ -1429,24 +1426,6 @@ class Pipeline:
         finally:
             self.llm.set_meeting_ctx(None)
 
-    # Checks, ten seconds apart, that find no page receiving events before the
-    # desktop app's meeting is ended. A reloaded page is back within seconds.
-    NO_PAGE_CHECKS = 6
-
-    def _end_if_unseen(self, mid):
-        """The desktop app records here whether or not anything shows the meeting.
-        One that no window has shown for a minute is ended, not recorded unseen.
-        Counted in checks, not time, so that a computer that slept ends nothing.
-        In a browser the page is what records, and closing it ends the meeting."""
-        if not self.native_capture_stop or bus.listening():
-            self.unseen_checks = 0
-            return False
-        self.unseen_checks += 1
-        if self.unseen_checks < self.NO_PAGE_CHECKS:
-            return False
-        log.warning("meeting %s: no window has been connected to it; ending it", mid)
-        return bool(self.end_meeting(expected_mid=mid, cut_off="page_gone"))
-
     def _auto_end_loop(self):
         while True:
             time.sleep(10)
@@ -1457,8 +1436,6 @@ class Pipeline:
                 if self.capture_seen is not None and time.monotonic() - self.capture_seen > 45:
                     if self.end_meeting(expected_mid=mid, cut_off="interrupted"):
                         bus.publish({"type": "notice", "text": "audio_lost"}, store=False)
-                    continue
-                if self._end_if_unseen(mid):
                     continue
                 mins = float(config.get("auto_end_min") or 0)
                 if mins <= 0 or not self.cur_auto_end or not self.last_activity:

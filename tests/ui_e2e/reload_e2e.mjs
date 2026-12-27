@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { authorised, launchCodes, openWindow } from './access.mjs'
-import { CAPTURE_STRINGS } from '../../ui/src/captureStrings.js'
 
 const root = resolve(import.meta.dirname, '../..')
 const { chromium } = createRequire(join(root, 'ui/package.json'))('playwright')
@@ -154,23 +153,18 @@ try {
     step('it goes on being captioned, and the end button ends it')
   })
 
-  await app(browser, true, async ({ context, page, state, test }) => {
-    await start(page, state)
+  await app(browser, true, async ({ context, page, state, test, json }) => {
+    const mid = await start(page, state)
     await test('say')
     await captions(page, 3)
-    for (let i = 0; i < 8; i++) assert.deepEqual(await test('unseen'), { listening: true, ended: false })
     await page.close()
-    let first
-    await until(async () => (first = await test('unseen')), (r) => !r.listening, 'the closed page was never noticed')
-    for (let i = 0; i < 4; i++) assert.deepEqual(await test('unseen'), { listening: false, ended: false })
-    assert.deepEqual(await test('unseen'), { listening: false, ended: true })
-    step('a meeting no page is connected to is ended at the sixth check')
-
+    await test('say')  // with no window at all
     const next = await context.newPage()
     await next.goto(BASE + '/')
-    await next.locator('[data-notice="ended-early"][data-reason="page_gone"]').filter({ hasText: CAPTURE_STRINGS.en.ended_page_gone }).waitFor()
-    await next.locator('.start-btn').waitFor()
-    step('the next window says why it ended')
+    await next.locator('.end-btn').waitFor()
+    await captions(next, 6)
+    assert.deepEqual([(await state()).state, (await json(`/api/meeting/${mid}`)).utterances.length], ['recording', 6])
+    step('a page that is closed leaves the meeting running, and the next one takes it up')
   })
 
   await app(browser, false, async ({ page, state, json, posts }) => {

@@ -565,7 +565,7 @@ export default function App() {
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {!['stalled', 'not_saved', 'page_gone'].includes(warning) && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && warning !== 'not_saved' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}

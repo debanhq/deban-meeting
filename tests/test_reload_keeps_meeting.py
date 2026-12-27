@@ -1,38 +1,45 @@
-"""The desktop app's meeting outlives its page, but is not recorded out of sight.
+"""The desktop app's meeting does not depend on its page.
 
-The service records there, so a window that reloads ends nothing. One that no
-page is connected to any more is ended. In a browser the page is what records,
-and nothing here changes that (tests/ui_e2e/reload_e2e.mjs drives both pages).
+The service records there, so a window that reloads, is hidden or loses its
+connection ends nothing. tests/ui_e2e/reload_e2e.mjs drives the page itself, and
+a browser's, where the page records and reloading it still ends the meeting.
 """
 import unittest
 
 from test_erase import PRELUDE
 from test_mic_not_recorded import Case
 
-MEETING = """
+# Two minutes of the service's ten-second checks, at once, with the sound from the
+# desktop capture going on. Only the pipeline's clock is moved.
+TWO_MINUTES = """
 import threading
+import numpy as np
+import app.pipeline as module
 from app.events import bus
-threading.Thread(target=pipeline._asr_worker, daemon=True).start()
 
-def start():
-    mid = client.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
-    db.insert("utterances", {"meeting_id": mid, "speaker_id": -2, "start_time": 1.0, "ts": time.time(), "text": "次回は金曜日です"})
-    return mid
+mid = client.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
+pipeline.native_capture_stop = lambda mid: None   # as in the desktop app
+real, ahead, checks, done = time, [0.0], [], threading.Event()
 
-def checks(n):
-    return [pipeline._end_if_unseen(pipeline.meeting_id) for _ in range(n)]
+class Clock:
+    def __getattr__(self, name): return getattr(real, name)
+    def monotonic(self): return real.monotonic() + ahead[0]
+    def sleep(self, seconds):
+        if seconds != 10:
+            return real.sleep(seconds)
+        if len(checks) == 12:
+            done.set()
+            threading.Event().wait()   # no more checks
+        ahead[0] += seconds
+        pipeline.receive_native_audio(mid, "sys", np.zeros(1600, dtype=np.float32))
+        checks.append(seconds)
 
-def archived():
-    for _ in range(500):
-        if not pipeline.archiving_ids:
-            return
-        time.sleep(0.02)
-    raise AssertionError("still archiving")
-
-def done_events():
-    q, history = bus.subscribe()
-    bus.unsubscribe(q)
-    return [e for e in history if e["type"] == "meeting_done"]
+module.time = Clock()
+threading.Thread(target=pipeline._auto_end_loop, daemon=True).start()
+assert done.wait(30), "the checks did not run"
+print(json.dumps({"listening": len(bus._clients), "seconds": sum(checks), "state": pipeline.state,
+                  "same": pipeline.meeting_id == mid,
+                  "status": db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))["status"]}))
 """
 
 # A real server, so that a page going away is a connection that closes.
@@ -56,7 +63,7 @@ def open_page():
 
 def wait_for(listening):
     for _ in range(500):
-        if bus.listening() == listening:
+        if bool(bus._clients) == listening:
             return True
         time.sleep(0.02)
     return False
@@ -64,43 +71,11 @@ def wait_for(listening):
 
 
 class ReloadTests(Case):
-    def run_meeting(self, code):
-        return self.run_app(MEETING + code, prelude=PRELUDE)
+    def test_a_meeting_goes_on_with_no_page_connected_for_over_a_minute(self):
+        out = self.run_app(TWO_MINUTES, prelude=PRELUDE)
+        self.assertEqual(out, {"listening": 0, "seconds": 120, "state": "recording", "same": True, "status": "live"})
 
-    def test_a_meeting_no_page_shows_is_ended_and_says_so(self):
-        out = self.run_meeting("""
-pipeline.native_capture_stop = lambda mid: None  # the desktop app records in the service
-mid = start()
-q, _ = bus.subscribe()
-watched = checks(20)
-bus.unsubscribe(q)
-away = checks(5)
-q, _ = bus.subscribe()      # reloaded in time: the count starts again
-back = checks(3)
-bus.unsubscribe(q)
-away_again = checks(5)
-still = pipeline.meeting_id == mid and pipeline.state == "recording"
-ended = checks(1)
-archived()
-print(json.dumps({"ended_early": any(watched + away + back + away_again), "still": still, "ended": ended,
-                  "state": pipeline.state, "status": db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))["status"],
-                  "warnings": [e["warning"] for e in done_events()]}))
-""")
-        self.assertEqual(out, {"ended_early": False, "still": True, "ended": [True], "state": "idle",
-                               "status": "done", "warnings": ["page_gone"]})
-
-    def test_in_a_browser_the_page_records_and_no_check_ends_the_meeting(self):
-        out = self.run_meeting("""
-mid = start()
-ended = checks(20)
-kept = pipeline.meeting_id == mid
-client.post(f"/api/meeting/{mid}/capture-ended")   # what closing the page sends there
-archived()
-print(json.dumps({"ended": any(ended), "kept": kept, "state": pipeline.state, "replayed": done_events()}))
-""")
-        self.assertEqual(out, {"ended": False, "kept": True, "state": "idle", "replayed": []})
-
-    def test_a_page_that_has_gone_is_no_longer_counted(self):
+    def test_a_page_that_has_gone_is_unsubscribed_at_once(self):
         out = self.run_app(SERVER + """
 import json
 seen = []
@@ -115,20 +90,21 @@ first, second = open_page(), open_page()   # a reload: the new page before the o
 first.recv(100); second.recv(100)
 first.close()
 time.sleep(1)
-reloaded = bus.listening()
+reloaded = len(bus._clients) == 1
 second.close()
 print(json.dumps({"seen": all(seen), "reloaded": reloaded, "none_left": wait_for(False)}))
 """, prelude="")
         self.assertEqual(out, {"seen": True, "reloaded": True, "none_left": True})
 
     def test_a_name_guess_turned_down_is_not_asked_again_after_a_reload(self):
-        out = self.run_meeting("""
-start()
+        out = self.run_app("""
+from app.events import bus
+client.post("/api/meeting/start", json={"consent": True})
 bus.publish({"type": "spk_suggest", "spk": 7, "member": 1, "name": "デバン"})
 client.post("/api/meeting/spk_suggest", json={"spk": 7, "member": 1, "accept": False})
 q, history = bus.subscribe()
 print(json.dumps([e["type"] for e in history if e["type"].startswith("spk_suggest")]))
-""")
+""", prelude=PRELUDE)
         self.assertEqual(out, ["spk_suggest", "spk_suggest_clear"])
 
 
