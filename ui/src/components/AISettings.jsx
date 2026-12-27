@@ -33,7 +33,7 @@ export default function AISettings({ live, toSwitch }) {
     if (!compatible || draft.chose) return
     let current = true
     api(`/ai/less-thinking?${new URLSearchParams({ base_url: draft.base_url })}`, { quiet: true })
-      .then((answer) => { if (current && answer) setUsual(!!answer.on) })
+      .then((answer) => { if (current && answer && !answer.error) setUsual(!!answer.on) })
     return () => { current = false }
   }, [compatible, draft.base_url, draft.chose, stored])
   useEffect(() => {  // sent here by a notice about thinking: go to the switch
@@ -59,11 +59,18 @@ export default function AISettings({ live, toSwitch }) {
   )
   // During a meeting the connection is locked, but this one switch can still be set.
   const switchNow = async (on) => {
-    const response = await post('/ai/less-thinking', { on })
-    if (!response || response.error) { setMessage({ text: T('aiError', response?.error || ''), error: true }); return }
-    setStored(response)
-    setDraft({ ...response, api_key: '' })
-    setMessage({ text: T('settingsSaved') })
+    setBusy(true)
+    setMessage(null)
+    try {
+      const response = await post('/ai/less-thinking', { on })  // checks the connection again if it was not in use
+      if (!response || response.error) { setMessage({ text: T('aiError', response?.error || ''), error: true }); return }
+      setStored(response)
+      setDraft({ ...response, api_key: '' })
+      if (response.available) setMessage({ text: T('settingsSaved') })
+      else setMessage({ text: response.check_error ? T('aiCheckFailed', response.check_error) : T('aiNoticePending'), error: true })
+    } finally {
+      setBusy(false)
+    }
   }
   const act = async (action) => {
     setBusy(true)
@@ -136,7 +143,7 @@ export default function AISettings({ live, toSwitch }) {
           {stored?.configured && <button onClick={() => act('clear')}>{T('aiClear')}</button>}
         </div>
       </fieldset>
-      {live && stored?.provider === 'compatible' && <fieldset>
+      {live && stored?.provider === 'compatible' && <fieldset disabled={busy}>
         <label className="ai-switch" title={T('aiLessThinkingHint')}>
           <input type="checkbox" ref={lessSwitch} checked={!!stored.less_thinking}
                  onChange={(event) => switchNow(event.target.checked)} />

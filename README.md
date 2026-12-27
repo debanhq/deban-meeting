@@ -169,7 +169,7 @@ In the web app, capture uses browser tab sharing; desktop apps capture system au
 
 ## Connect AI
 
-Open **Settings → AI connection** and choose OpenAI, Anthropic, Google Gemini, Grok, Kimi, DeepSeek, OpenRouter, OpenCode Zen or an OpenAI-compatible provider. Enter the model ID and API key, test the connection and save. For an OpenAI-compatible connection, enter the service's API base URL, such as `http://127.0.0.1:11434/v1` for a local service. Remote URLs use HTTPS. For an OpenAI-compatible service elsewhere, **Think less, answer sooner** is on by default so that alerts arrive in time; for a server on this computer or your network it is off. A connection saved by an earlier version gets the same default.
+Open **Settings → AI connection** and choose OpenAI, Anthropic, Google Gemini, Grok, Kimi, DeepSeek, OpenRouter, OpenCode Zen or an OpenAI-compatible provider. Enter the model ID and API key, test the connection and save. For an OpenAI-compatible connection, enter the service's API base URL, such as `http://127.0.0.1:11434/v1` for a local service. Remote URLs use HTTPS. For an OpenAI-compatible service elsewhere, **Think less, answer sooner** is on by default so that alerts are more likely to arrive in time; for a server on this computer or your network it is off. A connection saved by an earlier version gets the same default.
 
 The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
 

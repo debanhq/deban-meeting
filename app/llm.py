@@ -39,6 +39,7 @@ class LLMUnavailable(Exception):
 _HURRIED = {"opportunity", "answer", "translation"}
 # Room for a model that can only be told to think less: the answer comes after the thinking.
 _ROOM_TO_THINK = 4000
+_NOT_ACCEPTED = ("http_400", "http_422")
 _LOW = {"reasoning_effort": "low"}
 # For the user's own endpoint. Servers and models differ in which of the two they heed, so both are sent.
 _LESS = {**_LOW, "chat_template_kwargs": {"enable_thinking": False}}
@@ -228,13 +229,16 @@ class LLM:
         return chosen if chosen is not None else not consent.is_own_network(base_url)
 
     def choose_less_thinking(self, on):
-        """The switch alone, with no connection test, so that it works during a meeting."""
+        """The switch alone, so that it works during a meeting. A connection that is not
+        in use, its check failed or not back yet, is checked again with the new setting."""
         with self._lock:
             if self.connection is None or self.connection.provider != "compatible":
                 raise ValueError("invalid_connection")
             connection = replace(self.connection, less_thinking=bool(on))
             self._write(connection)
             self.connection = connection
+        if not self._valid:
+            self.verify_saved()
         return self.settings()
 
     def clear(self):
@@ -270,6 +274,7 @@ class LLM:
         # Sent as an alert is: the same controls, room and time, and the same second try.
         from .engine.reasoning import alert_limits
         limits = alert_limits()
+        self._tls.retried = False
         text, _usage = self._ask(connection, 'Reply with OK. Answer only with JSON: {"ok": true}', "Connection test.",
                                  limits["max_tokens"], limits["timeout"], True, None, "opportunity")
         if not text:
@@ -459,39 +464,53 @@ class LLM:
         """One answer, with the thinking controls unless this provider refuses them.
 
         A request someone is waiting for, whose answer is empty or half there because
-        the room ran out, is sent once more asking the model to think less, where
-        that was not asked already and there is a way to ask. Still short, it fails
-        as "out_of_room"."""
+        the room ran out, is sent once more: with more room, and asking the model to
+        think less where that was not asked yet. Never the same request again. Still
+        short, it fails as "out_of_room"."""
         hurried = role in _HURRIED
         fields, may_think = thinking_controls(connection) if hurried else ({}, False)
         meeting = self._meeting()
-        refused = self._refused_controls == (connection, meeting)
-        if refused:
-            fields, may_think = {}, False
-        limit = max(max_tokens, _ROOM_TO_THINK) if may_think else max_tokens
+        if hurried and self._refused_controls == (connection, meeting):
+            fields, may_think = {}, True  # the model thinks as it usually does, so it keeps the room
+
+        def send(room, extra):
+            return self._send(connection, system, user, room, timeout, json_mode, on_text, extra), room
+
+        def send_in_room(room, extra):
+            """Without controls, in the request's own size if the server will not take more."""
+            try:
+                return send(room, extra)
+            except LLMUnavailable as error:
+                if extra or room == max_tokens or str(error) not in _NOT_ACCEPTED:
+                    raise
+                return send(max_tokens, extra)
+
         try:
-            answer = self._send(connection, system, user, limit, timeout, json_mode, on_text, fields)
+            answer, room = send_in_room(max(max_tokens, _ROOM_TO_THINK) if may_think else max_tokens, fields)
         except LLMUnavailable as error:
-            if not fields or str(error) not in ("http_400", "http_422"):
+            if not fields or str(error) not in _NOT_ACCEPTED:
                 raise
-            # Asked again as before. Remembered only if that works: the fault was then in what was added.
-            answer = self._send(connection, system, user, max_tokens, timeout, json_mode, on_text, {})
+            # Asked again without. Remembered only if that works: the fault was then in what was added.
+            fields = {}
+            answer, room = send_in_room(max(max_tokens, _ROOM_TO_THINK), fields)
             self._refused_controls = (connection, meeting)
-            fields, refused = {}, True
             log.warning("AI provider refused the thinking controls; leaving them out for this meeting")
         if not hurried or not self._ran_out(answer[0], json_mode):
             return answer
-        # What was already shown from a streamed answer is not asked for again.
-        if fields or refused or connection.provider != "compatible" or getattr(on_text, "used", None):
+        # Once for each answer asked for. What a streamed answer has already shown stands.
+        if getattr(self._tls, "retried", False) or getattr(on_text, "used", None):
             raise LLMUnavailable("out_of_room")
-        log.warning("AI answer ran out of room; asking once more to think less")
+        self._tls.retried = True
+        added = not fields and connection.provider == "compatible" and self._refused_controls != (connection, meeting)
+        room = _ROOM_TO_THINK if room < _ROOM_TO_THINK else 2 * room
+        log.warning("AI answer ran out of room; asking once more with room for %d", room)
         try:
-            answer = self._send(connection, system, user, max(max_tokens, _ROOM_TO_THINK), timeout, json_mode,
-                                on_text, _LESS)
+            answer, _ = send(room, _LESS if added else fields)
         except LLMUnavailable as error:
-            if str(error) not in ("http_400", "http_422"):
+            if str(error) not in (*_NOT_ACCEPTED, "timeout"):
                 raise
-            self._refused_controls = (connection, meeting)
+            if added and str(error) != "timeout":
+                self._refused_controls = (connection, meeting)
             raise LLMUnavailable("out_of_room") from None
         if self._ran_out(answer[0], json_mode):
             raise LLMUnavailable("out_of_room")
@@ -565,6 +584,7 @@ class LLM:
 
             on_text.used = used
 
+        self._tls.retried = False
         for _ in range(2):
             self._tls.cut = False
             extra = {"on_text": on_text} if on_text else {}

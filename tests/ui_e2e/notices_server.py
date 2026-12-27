@@ -35,12 +35,14 @@ consent.set_recording_notice(False)
 consent.set_voiceprint(False)
 
 # Invented sample content. These are not real model outputs.
-modes = {"alert": "good", "stances": "good", "summary": "good"}
+modes = {"alert": "good", "stances": "good", "summary": "good", "check": "good"}
 
 
 def provider(request):
     body = json.loads(request.content)
     system, user = body["messages"][0]["content"], body["messages"][-1]["content"]
+    if user == "Connection test." and modes["check"] != "good":
+        return httpx.Response(500, json={"error": "down"})
     if "=== Triggering utterance ===" in user:
         kind = "alert"
         content = {"type": "RESPOND", "confidence": 0.95, "question": "資料の確認はいつできるか", "why": "名前を呼ばれた",
@@ -170,6 +172,13 @@ def hurried():
     return {"hurried": pipeline.hurried.is_set()}
 
 
+def unchecked():
+    """The connection is not in use: its last check failed."""
+    pipeline.llm._valid, pipeline.llm.check_error = False, "timeout"
+    pipeline._pub_state()
+    return {}
+
+
 def event(kind: str, uid: int = 0):
     """An event on its own, for what the window does when nothing follows it."""
     extra = {"kind": "RESPOND", "by": "A", "question": "q", "question_src": "q", "lane": "name",
@@ -178,7 +187,7 @@ def event(kind: str, uid: int = 0):
     return {}
 
 
-for name, call in (("event", event), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+for name, call in (("unchecked", unchecked), ("event", event), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access

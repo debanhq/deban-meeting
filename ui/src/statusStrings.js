@@ -4,7 +4,7 @@
 export const STATUS_STRINGS = {
   zh: {
     aiLessThinking: '少思考、求快',
-    aiLessThinkingHint: '自填的网上服务默认打开，本机和局域网的服务默认关。请模型少想一点再回答，提醒更可能赶得上，回答质量可能下降。服务器不认这个参数时，会自动去掉。关着时，如果模型只顾思考、没写出回答，会带上这个要求再问一次。',
+    aiLessThinkingHint: '自填的网上服务默认打开，本机和局域网的服务默认关。请模型少想一点再回答，提醒更可能赶得上，回答质量可能下降。服务器不认这个参数时，会自动去掉。模型只顾思考、没写出回答时，会放宽输出上限再问一次，能要求少思考的一并要求。',
     cardOutOfRoom: '回答生成失败：模型把输出额度用在思考上，没写出回答。上面的问题和上下文仍然有效，请自行判断怎么回。',
     stanceOutOfRoom: '这个态度的回答没生成出来：模型把输出额度用在思考上了。',
     translationMissed: '有译文没生成出来：模型把输出额度用在思考上了。',
@@ -51,7 +51,7 @@ export const STATUS_STRINGS = {
   },
   'zh-Hant': {
     aiLessThinking: '少思考、求快',
-    aiLessThinkingHint: '自行填寫的網路服務預設開啟，本機和區域網路的服務預設關閉。請模型少想一點再回答，提醒比較趕得上，回答品質可能下降。伺服器不支援這個參數時，會自動拿掉。關閉時，如果模型只顧思考、沒寫出回答，會帶上這個要求再問一次。',
+    aiLessThinkingHint: '自行填寫的網路服務預設開啟，本機和區域網路的服務預設關閉。請模型少想一點再回答，提醒比較趕得上，回答品質可能下降。伺服器不支援這個參數時，會自動拿掉。模型只顧思考、沒寫出回答時，會放寬輸出上限再問一次，能要求少思考的一併要求。',
     cardOutOfRoom: '回答產生失敗：模型把輸出額度用在思考上，沒寫出回答。上面的問題和上下文仍然有效，請自行判斷怎麼回。',
     stanceOutOfRoom: '這個態度的回答沒有產生出來：模型把輸出額度用在思考上了。',
     translationMissed: '有譯文沒有產生出來：模型把輸出額度用在思考上了。',
@@ -98,7 +98,7 @@ export const STATUS_STRINGS = {
   },
   ja: {
     aiLessThinking: '考える量を減らして速く',
-    aiLessThinkingHint: 'ご自身で入力した外部のサービスでは最初からオン、このパソコンや同じネットワーク内のサーバーではオフです。回答前の思考を減らすようモデルに依頼します。通知が間に合いやすくなりますが、回答の質が下がることがあります。サーバーがこの指定に対応していない場合は、自動的に外します。オフのときでも、モデルが考えるだけで回答を書けなかった場合は、この指定を付けてもう一度だけ依頼します。',
+    aiLessThinkingHint: 'ご自身で入力した外部のサービスでは最初からオン、このパソコンや同じネットワーク内のサーバーではオフです。回答前の思考を減らすようモデルに依頼します。通知が間に合いやすくなりますが、回答の質が下がることがあります。サーバーがこの指定に対応していない場合は、自動的に外します。モデルが考えるだけで回答を書けなかった場合は、出力の上限を広げて（指定できる場合は思考を減らすよう依頼して）もう一度だけ依頼します。',
     cardOutOfRoom: '回答案を生成できませんでした。モデルが出力の上限を思考で使い切り、回答を書けませんでした。上の質問と前後の発言はそのまま参考にしてください。',
     stanceOutOfRoom: 'この態度の回答は生成できませんでした。モデルが出力の上限を思考で使い切りました。',
     translationMissed: '生成できなかった訳文があります。モデルが出力の上限を思考で使い切りました。',
@@ -145,7 +145,7 @@ export const STATUS_STRINGS = {
   },
   en: {
     aiLessThinking: 'Think less, answer sooner',
-    aiLessThinkingHint: 'On by default for a service of your own elsewhere, off for a server on this computer or your network. Asks the model to think less before answering, so alerts are more likely to arrive in time. Answers may be worse. If the server does not accept this, it is left out. When it is off and the model thinks without writing an answer, the request is sent once more asking it to think less.',
+    aiLessThinkingHint: 'On by default for a service of your own elsewhere, off for a server on this computer or your network. Asks the model to think less before answering, so alerts are more likely to arrive in time. Answers may be worse. If the server does not accept this, it is left out. If the model thinks without writing an answer, the request is sent once more with more room, asking it to think less where there is a way to.',
     cardOutOfRoom: 'Could not generate a reply: the model used up its output limit thinking and wrote no answer. The question and context above are still valid.',
     stanceOutOfRoom: 'The reply for this stance could not be generated: the model used up its output limit thinking.',
     translationMissed: 'Some translations are missing: the model used up its output limit thinking.',
