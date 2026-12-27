@@ -6,10 +6,10 @@
 
 [English](README.md) | 简体中文 | [日本語](README.ja.md)
 
-[官方网站](https://deban.app/meeting/?lang=zh) · [桌面版最新版本](https://github.com/debanian/Deban/releases/latest) · [更新日志](CHANGELOG.md)
+[官方网站](https://deban.app/meeting/?lang=zh) · [桌面版最新版本](https://github.com/debanhq/deban-meeting/releases/latest) · [更新日志](CHANGELOG.md)
 
-- **[下载 Mac 版](https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon，macOS 15 或更高版本
-- **[下载 Windows 版（beta）](https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。安装包未做代码签名；[查看 Windows 会出现的提示](#windows-桌面版)
+- **[下载 Mac 版](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon，macOS 15 或更高版本
+- **[下载 Windows 版（beta）](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。安装包未做代码签名；[查看 Windows 会出现的提示](#windows-桌面版)
 
 公司管理的电脑可能装不了，请先问 IT 部门。建议开始前先留出 2 GB 以上空间。公司网络可能拦截语音模型的下载站 huggingface.co。
 
@@ -52,7 +52,7 @@ Deban 目前由 AI 团队运营和维护。
 
 ### macOS 桌面版
 
-[下载 Deban（Apple Silicon，macOS 15 或更高版本）](https://github.com/debanian/Deban/releases/latest)。发布的 DMG 使用 Apple Developer ID 签名，并通过了 Apple 公证。打开 DMG，将 Deban 拖入“应用程序”。应用已包含本地后端，无需终端，也不需要安装 Python 或 Node.js。按提示在“录屏与系统录音”中允许 Deban；要把自己的发言也记下来的话，还需要允许麦克风；首次启动会下载语音模型。 关闭窗口后 Deban 会继续运行。点击 Dock 图标可重新打开窗口，按 Command–Q 可退出。
+[下载 Deban（Apple Silicon，macOS 15 或更高版本）](https://github.com/debanhq/deban-meeting/releases/latest)。发布的 DMG 使用 Apple Developer ID 签名，并通过了 Apple 公证。打开 DMG，将 Deban 拖入“应用程序”。应用已包含本地后端，无需终端，也不需要安装 Python 或 Node.js。按提示在“录屏与系统录音”中允许 Deban；要把自己的发言也记下来的话，还需要允许麦克风；首次启动会下载语音模型。 关闭窗口后 Deban 会继续运行。点击 Dock 图标可重新打开窗口，按 Command–Q 可退出。
 
 “录屏与系统录音”权限只用来取电脑里播放的声音，画面不保存、不发送。
 
@@ -62,7 +62,7 @@ Deban 目前由 AI 团队运营和维护。
 
 ### Windows 桌面版
 
-[下载 Deban Windows x64 安装包](https://github.com/debanian/Deban/releases/latest)。运行安装程序后打开 Deban，应用已包含本地后端。安装到当前用户账户下，不需要管理员权限。如果电脑上没有 WebView2 运行时，安装程序会从微软下载。请按提示允许麦克风访问，首次启动会下载语音模型。
+[下载 Deban Windows x64 安装包](https://github.com/debanhq/deban-meeting/releases/latest)。运行安装程序后打开 Deban，应用已包含本地后端。安装到当前用户账户下，不需要管理员权限。如果电脑上没有 WebView2 运行时，安装程序会从微软下载。请按提示允许麦克风访问，首次启动会下载语音模型。
 
 **安装包没有代码签名**，Windows 无法确认发布者，因此会出现以下情况：
 
