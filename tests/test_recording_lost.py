@@ -1,0 +1,376 @@
+"""A recording that was asked for and is not there is said to be missing, and only then."""
+import io
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+from test_data_layer import PY, ROOT, run
+from test_erase import PRELUDE
+
+MEETINGS = """
+import errno, pathlib, sqlite3, threading, wave
+
+def until(check, seconds=10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    raise AssertionError("waited in vain")
+
+# Only the end of the recognition queue, which nothing is put on here.
+threading.Thread(target=pipeline._asr_worker, daemon=True).start()
+
+def meeting(record=True, seconds=4.0, lines=((1.0, 3.0),)):
+    mid = client.post("/api/meeting/start", json={"consent": True, "record": record}).json()["meeting_id"]
+    if record and seconds:
+        pipeline.recorder.feed("sys", np.full(int(16000 * seconds), 0.1, dtype="float32"))
+    for start, end in lines:
+        db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": start, "end_time": end,
+                                 "ts": time.time(), "text": "おはようございます"})
+    return mid
+
+def end(mid):
+    pipeline.end_meeting(by_user=True)
+    until(lambda: mid not in pipeline.archiving_ids)
+
+real_writeframes = wave.Wave_write.writeframes
+
+def disk_full(on=True):
+    def refuse(self, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    wave.Wave_write.writeframes = refuse if on else real_writeframes
+
+def said(mid):
+    \"\"\"What History says of the recording, and the notices on the window about it.\"\"\"
+    notices = client.get("/api/status").json()["recording_lost"]
+    return [client.get(f"/api/meeting/{mid}").json()["recording"], [n["text"] for n in notices if n["id"] == mid]]
+
+def next_start():
+    for name in ("prepare_models", "_recover_orphans"):
+        setattr(pipeline, name, lambda *a: None)
+    pipeline._boot()
+"""
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = pathlib.Path(folder.name)
+
+    def app(self, code, data=None):
+        """One run of the app on the data. What it held in memory goes with it."""
+        data = data or self.data
+        return run(PRELUDE + MEETINGS + code, data, env={"HOME": str(data), "USERPROFILE": str(data)})
+
+
+class RecordingLostTests(Case):
+    def test_a_recording_that_cannot_be_written_is_said_at_the_end_and_in_history(self):
+        out = self.app("""
+disk_full()
+from app.events import bus
+events, _ = bus.subscribe()
+mid = meeting()
+end(mid)
+told = []
+while not events.empty():
+    told.append(events.get())
+print(json.dumps([said(mid), [e["recording_lost"][0]["id"] == mid for e in told if e.get("recording_lost")][-1:],
+                  sorted(p.name for p in (data / "audio").iterdir())]))
+""")
+        self.assertEqual(out, [["lost", [True]], [True], []])
+
+    def test_a_saved_recording_and_a_meeting_that_asked_for_none_say_nothing(self):
+        out = self.app("""
+saved = meeting()
+end(saved)
+off = meeting(record=False)
+end(off)
+disk_full()
+off_on_a_full_disk = meeting(record=False)
+end(off_on_a_full_disk)
+print(json.dumps([said(saved), said(off), said(off_on_a_full_disk)]))
+""")
+        self.assertEqual(out, [["saved", []], ["", []], ["", []]])
+        again = self.app("""
+next_start()
+print(json.dumps([said(1), said(2), said(3)]))
+""")
+        self.assertEqual(again, [["saved", []], ["", []], ["", []]])
+
+    def test_a_meeting_cut_off_is_told_at_the_next_start(self):
+        # The process goes with the meeting live: nothing of the recording was ever written.
+        self.app("""
+meeting()
+print(json.dumps(None))
+""")
+        out = self.app("""
+next_start()
+notice = client.get("/api/status").json()["recording_lost"][0]
+print(json.dumps([said(1), "正常終了せず" in notice["title"]]))
+""")
+        self.assertEqual(out, [["lost", [True]], True])
+
+    def test_a_full_disk_the_database_cannot_be_written_to_either(self):
+        out = self.app("""
+pipeline.SAVE_BEFORE_SUMMARY_SEC = 0.3
+
+class Full:
+    \"\"\"In front of the database: it can be read, and nothing can be written.\"\"\"
+    def __init__(self):
+        self.real = db.conn()
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+    def execute(self, sql, *params):
+        if sql.lstrip().split()[0].upper() in ("INSERT", "UPDATE", "DELETE"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.real.execute(sql, *params)
+
+mid = meeting()
+db.insert("meeting_anon_labels", {"meeting_id": mid, "speaker_id": 0, "n": 1})  # as recognition does
+db._conn = Full()
+disk_full()
+pipeline._keep_line({"row": {"meeting_id": mid, "speaker_id": 0, "start_time": 3.0, "end_time": 4.0,
+                             "ts": time.time(), "lang": "ja", "text": "まだ書けていない"},
+                     "emb": None, "dur": 1.0, "newcomer": False, "temp": None, "since": time.monotonic()})
+end(mid)
+status = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))["status"]
+print(json.dumps([said(mid), status]))
+""")
+        # Not "the text is still there" while a line is waiting.
+        self.assertEqual(out, [["lost", [False]], "live"])
+        again = self.app("""
+next_start()
+print(json.dumps(said(1)))
+""")
+        self.assertEqual(again, ["lost", [True]])
+
+    def test_after_quitting_it_is_said_at_the_next_start(self):
+        self.app("""
+disk_full()
+mid = meeting()
+pipeline.shutdown()
+until(lambda: mid not in pipeline.archiving_ids)  # marked done: not a meeting that was cut off
+print(json.dumps(None))
+""")
+        out = self.app("""
+next_start()
+print(json.dumps([db.query_one("SELECT status FROM meetings WHERE id=1")["status"], said(1)]))
+""")
+        self.assertEqual(out, ["done", ["lost", [True]]])
+        # Once a later meeting has its recording, the earlier one is only said in History.
+        later = self.app("""
+end(meeting())
+print(json.dumps(None))
+""")
+        self.assertIsNone(later)
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps(said(1)))
+"""), ["lost", []])
+
+    def test_a_meeting_too_short_for_a_recording_is_not_called_lost(self):
+        out = self.app("""
+disk_full()
+short = meeting(seconds=0.5, lines=((0.0, 0.7),))
+end(short)
+# Paused at once and ended much later, say: the times are long and the sound is not.
+brief_sound = meeting(seconds=0.5, lines=((0.0, 30.0),))
+end(brief_sound)
+silent = meeting(seconds=0, lines=())
+end(silent)
+print(json.dumps([said(short), said(brief_sound), said(silent)]))
+""")
+        self.assertEqual(out, [["", []], ["", []], ["", []]])
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps([said(1), said(3)]))
+"""), [["", []], ["", []]])
+
+    def test_cut_off_before_there_is_anything_to_show_for_it(self):
+        # Two left live: one with a line 0.7 seconds in, one with nothing but a memo.
+        self.app("""
+for memo, ends in (("", 0.7), ("メモ", None)):
+    mid = db.insert("meetings", {"title": "", "started_at": time.time(), "created_at": time.time(), "status": "live",
+                                 "record_on": 1, "memo": memo})
+    if ends:
+        db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": 0.0, "end_time": ends,
+                                 "ts": time.time(), "text": "はい"})
+print(json.dumps(None))
+""")
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps([client.get("/api/status").json()["recording_lost"],
+                  [client.get(f"/api/meeting/{r['id']}").json()["recording"] for r in db.query("SELECT id FROM meetings")]]))
+"""), [[], ["", ""]])
+
+    def test_a_recording_the_user_removed_is_not_called_lost(self):
+        self.app("""
+mid = meeting()
+end(mid)
+(data / "audio" / f"meeting-{mid}.wav").unlink()
+print(json.dumps(None))
+""")
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps(said(1)))
+"""), ["", []])
+
+    def test_a_file_the_database_would_not_list_is_neither_saved_nor_lost(self):
+        out = self.app("""
+mid = meeting()
+end(mid)
+db.execute("DELETE FROM audio_segments")
+db.execute("UPDATE meetings SET audio_path=NULL")
+print(json.dumps(said(mid)))
+""")
+        self.assertEqual(out, ["", []])
+
+    def test_importing_and_restoring_do_not_report_what_was_not_lost(self):
+        out = self.app("""
+from app import exporter
+saved = meeting()
+end(saved)
+disk_full()
+lost = meeting()
+end(lost)
+disk_full(False)
+removed = meeting()
+end(removed)
+for mid in (saved, lost, removed):
+    client.delete(f"/api/meeting/{mid}")
+banner = client.get("/api/status").json()["recording_lost"]
+for item in db.query("SELECT id FROM trash"):
+    client.post(f"/api/trash/{item['id']}/restore")
+restored = [said(saved), said(lost)]
+# An archive made after one recording had gone from the disk: it holds no file for it.
+(data / "audio" / f"meeting-{removed}.wav").unlink()
+exporter.export_archive(data / "all.deban")
+print(json.dumps([banner, restored]))
+""")
+        self.assertEqual(out, [[], [["saved", []], ["lost", []]]])
+        other = self.data / "other"
+        other.mkdir()
+        archive = str(self.data / "all.deban")
+        imported = self.app(f"""
+from app import exporter
+summary = exporter.import_archive(pathlib.Path({archive!r}))
+next_start()
+rows = db.query("SELECT id FROM meetings ORDER BY started_at")
+print(json.dumps([summary["meetings"], [said(r["id"]) for r in rows]]))
+""", other)
+        self.assertEqual(imported, [3, [["saved", []], ["", []], ["", []]]])
+
+
+def without_the_new_columns():
+    """1.0.3's tables are today's without the two columns added since."""
+    return """
+import sqlite3
+for column in ("record_on", "summary_error"):
+    db.conn().execute(f"ALTER TABLE meetings DROP COLUMN {column}")
+db.conn().commit()
+"""
+
+
+class UpgradeFrom103Tests(Case):
+    def test_a_database_of_1_0_3_opens_and_the_copies_kept_before_it_stay(self):
+        self.app("""
+mid = meeting()
+end(mid)
+disk_full()
+end(meeting())
+""" + without_the_new_columns() + """
+kept = data / "backups" / "before-1.0.3-20260101-000000"
+kept.mkdir(parents=True)
+(kept / "database.sqlite").write_bytes(b"the copy made then")
+print(json.dumps(None))
+""")
+        out = self.app("""
+next_start()
+kept = data / "backups" / "before-1.0.3-20260101-000000" / "database.sqlite"
+print(json.dumps([[said(1), said(2)], [r["record_on"] for r in db.query("SELECT record_on FROM meetings")],
+                  db.user_version(), kept.read_bytes().decode(),
+                  len(db.query("SELECT 1 FROM utterances"))]))
+""")
+        self.assertEqual(out, [[["saved", []], ["", []]], [None, None], 2, "the copy made then", 2])
+
+
+def tagged_1_0_3(dest):
+    """The released 1.0.3 service, or None where the tag was not fetched (a shallow clone)."""
+    archive = subprocess.run(["git", "archive", "v1.0.3", "app"], cwd=ROOT, capture_output=True)
+    if archive.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(dest, filter="data") if sys.version_info >= (3, 12) else tar.extractall(dest)
+    return dest
+
+
+class OpenedBy103Tests(Case):
+    def released(self, code):
+        env = {**os.environ, "MC_DATA_DIR": str(self.data), "HOME": str(self.data), "USERPROFILE": str(self.data),
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        done = subprocess.run([PY, "-c", PRELUDE + MEETINGS + code], cwd=self.old, env=env,
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_between_1_0_3_and_this_version_and_back_nothing_is_lost(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.old = tagged_1_0_3(folder.name)
+        if not self.old:
+            self.skipTest("the v1.0.3 tag is not in this clone")
+        counts = """
+def counts():
+    return [db.query_one(f"SELECT COUNT(*) c FROM {t}")["c"] for t in ("meetings", "utterances", "audio_segments")]
+"""
+        # 1.0.3 writes the data: one recording saved, one lost on a full disk.
+        self.assertEqual(self.released(counts + """
+end(meeting())
+disk_full()
+end(meeting())
+print(json.dumps(counts()))
+"""), [2, 2, 1])
+        # This version opens it, says nothing of the old meetings, and adds three of its own.
+        self.assertEqual(self.app(counts + """
+next_start()
+before = [counts(), client.get("/api/status").json()["recording_lost"],
+          [client.get(f"/api/meeting/{m}").json()["recording"] for m in (1, 2)]]
+end(meeting())
+disk_full()
+end(meeting())
+disk_full(False)
+meeting()  # left live
+print(json.dumps([before, counts()]))
+"""), [[[2, 2, 1], [], ["saved", ""]], [5, 5, 2]])
+        # 1.0.3 again: it opens, closes the live meeting, and reads, restores, exports and records.
+        out = self.released(counts + """
+for name in ("prepare_models", "_recover_orphans"):
+    setattr(pipeline, name, lambda *a: None)
+pipeline._boot()
+read = [client.get("/api/history").status_code, [len(client.get(f"/api/meeting/{m}").json()["utterances"]) for m in range(1, 6)]]
+client.delete("/api/meeting/4")
+client.post(f"/api/trash/{db.query_one('SELECT id FROM trash')['id']}/restore")
+from app import exporter
+exporter.export_archive(data / "from-103.deban")
+end(meeting())
+print(json.dumps([read, counts(), db.query_one("PRAGMA integrity_check")["integrity_check"]]))
+""")
+        self.assertEqual(out, [[200, [1, 1, 1, 1, 1]], [6, 6, 3], "ok"])
+        back = self.app(counts + """
+next_start()
+print(json.dumps([counts(), [r["record_on"] for r in db.query("SELECT record_on FROM meetings ORDER BY started_at")],
+                  [client.get(f"/api/meeting/{r['id']}").json()["recording"]
+                   for r in db.query("SELECT id FROM meetings ORDER BY started_at")]]))
+""")
+        self.assertEqual(back, [[6, 6, 3], [None, None, 1, 1, 1, None], ["saved", "", "saved", "lost", "lost", "saved"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

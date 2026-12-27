@@ -167,6 +167,9 @@ class Pipeline:
         self.archiving_ids = set()
         self.written = {}  # ended meeting -> set once its recording is written
         self.recognised = {}  # ended meeting -> set once its last lines are in the database
+        self.recording_lost = set()  # ended meetings whose recording could not be written
+        self.recording_short = set()  # or had too little sound for one to be written
+        self.recording_notices = {}  # meeting -> what the window says about its lost recording
         self.quitting = False
         self._quit_lock = threading.Lock()
         self._ai_check = None
@@ -340,6 +343,10 @@ class Pipeline:
         db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
         db.carry_on_if_damaged(self.speakers.purge_unnamed)
         try:
+            self._note_recordings_lost_before(orphans)
+        except Exception:
+            log.exception("could not look for recordings that were lost")
+        try:
             from . import memory as _mem0
             _mem0.backfill_people()
         except Exception:
@@ -504,6 +511,7 @@ class Pipeline:
                 "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
+                "recording_lost": list(self.recording_notices.values()),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -523,10 +531,12 @@ class Pipeline:
                 self.cur_max_spk = int(max_spk or 0)
             digest = meetings.meeting_digest(prev_meeting_id) if prev_meeting_id else ""
             self.series_digest = digest
+            self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
             self.meeting_id = db.insert("meetings", {
                 "title": "", "started_at": db.now(), "created_at": db.now(),
                 "status": "live", "max_spk": self.cur_max_spk, "role": role or "",
                 "translate_on": int(self.cur_translate),
+                "record_on": int(self.cur_record),  # so that a missing recording can be told apart
                 "prev_meeting_id": prev_meeting_id, "series_digest": digest,
                 "notes": (brief or "").strip()[:2000]})
             prios = {int(k): v for k, v in (context_prios or {}).items()}
@@ -559,7 +569,6 @@ class Pipeline:
             self.speakers.pending_new = []
             self.topic_buffer = []
             self.last_topic = None
-            self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
             self.cur_auto_end = float(config.get("auto_end_min") or 0) > 0
             self.roster_locked = bool(participants or unknown)
             self.last_activity = db.now()
@@ -734,8 +743,11 @@ class Pipeline:
             seg = self.recorder.save_segment(mid, snap, part=part)
         except Exception:
             log.exception("could not write the recording of meeting %s", mid)
+            if not earlier:
+                self.recording_lost.add(mid)
             return earlier
         if not seg:
+            self.recording_short.add(mid)
             return earlier
         path, dur = seg
         try:
@@ -840,6 +852,54 @@ class Pipeline:
             self.ended_ctx.pop(mid, None)
             self.written[mid].set()  # also when it failed: there is nothing left to wait for
             self.recognised[mid].set()
+            self._note_lost_recording(mid)
+            self._pub_state()
+
+    def recording_of(self, mid):
+        """What can be said of a meeting's recording: "saved", "lost" (one was asked
+        for and was never written), or "" when neither is certain."""
+        written = self.written.get(mid)
+        if mid == self.meeting_id or (written and not written.is_set()):
+            return ""  # not due yet
+        if mid in self.recording_lost:  # seen to fail, whatever the database can tell
+            return "lost"
+        state = meetings.recording_state(mid)
+        return "" if state == "lost" and mid in self.recording_short else state
+
+    def text_kept(self, mid):
+        """Whether "the text is still there" can be said: there are lines, all written."""
+        recognised = self.recognised.get(mid)
+        if self._unsaved_of(mid) or (recognised and not recognised.is_set()):
+            return False
+        return bool(db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)))
+
+    def _note_lost_recording(self, mid):
+        """Has the window say that this meeting's recording is not there, if so."""
+        notice = {"id": mid, "at": 0, "title": "", "text": False}
+        try:
+            if self.recording_of(mid) != "lost":
+                return
+            m = db.query_one("SELECT title, started_at FROM meetings WHERE id=?", (mid,))
+            if not m:
+                return
+            title = m["title"] or self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]))
+            notice.update(at=m["started_at"], title=title, text=self.text_kept(mid))
+        except Exception as e:  # said without them when the failure was seen here
+            log.warning("recording of meeting %s: not all could be looked up: %s", mid, describe(e))
+            if mid not in self.recording_lost:
+                return
+        self.recording_notices[mid] = notice
+
+    def _note_recordings_lost_before(self, orphans):
+        """At a start, for meetings nobody may have been told about: those that were
+        cut off, and the last one, which quitting may have ended."""
+        last = db.query_one("SELECT id FROM meetings ORDER BY started_at DESC LIMIT 1")
+        for mid in sorted({*orphans, *([last["id"]] if last else [])}):
+            self._note_lost_recording(mid)
+
+    def forget_recording_notice(self, mid):
+        """The meeting was deleted: its title is not to stay on screen."""
+        if self.recording_notices.pop(mid, None):
             self._pub_state()
 
     def bind_speaker(self, src_id: int, dst_id: int):
@@ -1126,6 +1186,7 @@ class Pipeline:
                      "summarizing": sorted(self.summarizing),
                      "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                      "meeting_id": self.meeting_id, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
+                     "recording_lost": list(self.recording_notices.values()),
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
