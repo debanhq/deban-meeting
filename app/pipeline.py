@@ -204,6 +204,7 @@ class Pipeline:
         self.recorder.changed = lambda: self._pub_state()
         self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
         self.recordings_lost = {}     # meeting -> True if the copy cannot give the whole recording back
+        self.told_in_part = set()     # unrecovered at this start and said on their own, not counted
         self.unsaved_recording = None  # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
@@ -984,7 +985,8 @@ class Pipeline:
     def recording_of(self, mid):
         """What can be said of a meeting's recording: "saved", "lost" (one was asked
         for and was never written), "copy" (not written yet, and its running copy
-        is still there), or "" when none is certain."""
+        is still there), "copy_part" (the same, and the copy holds only the first
+        part), or "" when none is certain."""
         written = self.written.get(mid)
         if mid == self.meeting_id or (written and not written.is_set()):
             return ""  # not due yet
@@ -995,7 +997,16 @@ class Pipeline:
             if state == "lost" and mid in self.recording_short:
                 state = ""
         # Not "lost" while its sound is still in the running copy: a later start tries again.
-        return "copy" if state == "lost" and mid in partial_audio.with_sound() else state
+        copy = self.copy_of(mid) if state == "lost" else ""
+        return {"all": "copy", "part": "copy_part"}.get(copy, state)
+
+    def copy_of(self, mid):
+        """The running copy left of a meeting's sound: "all" of it, only the first
+        "part", or "" for none that a recording could be made from."""
+        copies = partial_audio.with_sound()
+        if mid not in copies:
+            return ""
+        return "part" if copies[mid] or self.recordings_lost.get(mid) else "all"
 
     def text_kept(self, mid):
         """Whether "the text is still there" can be said: every line was seen to be
@@ -1389,10 +1400,14 @@ class Pipeline:
         mid = note["meeting_id"]
         there = db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,))
         whole = not note.get("partial") and db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,))
-        if there and mid in self.unrecovered_ids & partial_audio.with_sound():
-            # Its copy could not be made into the recording yet: that is what is said
-            # (unrecovered). A warning of a part that is lost for good waits on disk.
-            if not note.get("partial"):
+        copies = partial_audio.with_sound()
+        if there and mid in self.unrecovered_ids and mid in copies:
+            # Its copy could not be made into the recording yet. All of it there, the
+            # count of those (unrecovered) says so; only the first part, this does.
+            if note.get("partial") or copies[mid]:
+                self.unsaved_recording = {**note, "partial": True}
+                self.told_in_part.add(mid)
+            else:
                 partial_audio.note_unsaved(None)
         elif there and not whole:
             self.unsaved_recording = note
@@ -1409,8 +1424,9 @@ class Pipeline:
         if ours and ours["meeting_id"] in self.recording_notices:
             ours = None
         warning = ours["warning"] if ours else ""
-        if warning and ours["meeting_id"] in partial_audio.with_sound():
-            warning = "in_copy"  # not to be called unsaved while the copy is there
+        copy = self.copy_of(ours["meeting_id"]) if warning else ""
+        if copy:  # not to be called unsaved while the copy is there
+            warning = "in_copy_part" if copy == "part" or ours.get("partial") else "in_copy"
         return {"not_saved": warning,
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
@@ -1419,7 +1435,7 @@ class Pipeline:
     def _unrecovered_count(self):
         """Meetings in the list whose sound is still only a copy. One in Recently
         deleted is not counted; restored, it is again."""
-        left = self.unrecovered_ids & partial_audio.held() if self.unrecovered_ids else set()
+        left = self.unrecovered_ids & partial_audio.held() - self.told_in_part if self.unrecovered_ids else set()
         if not left:
             return 0
         try:

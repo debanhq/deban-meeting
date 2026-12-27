@@ -442,9 +442,9 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
               <MeetingMemo meetingId={d.meeting.id} />
             </div>
-            {d.recording === 'copy' && (
+            {(d.recording === 'copy' || d.recording === 'copy_part') && (
               <div className="card summary-failed" role="alert" data-notice="recording-in-copy">
-                <strong>{T('unrecoveredBanner', 1)}</strong>
+                <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T('copyPartBanner')}</strong>
               </div>
             )}
             {d.recording === 'lost' && (

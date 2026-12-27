@@ -447,15 +447,51 @@ print(json.dumps([said(), pipeline.unsaved_recording, partial_audio.unsaved_note
     def test_a_copy_that_had_stopped_says_what_is_missing_once_it_is_used_up(self):
         with tempfile.TemporaryDirectory() as folder:
             data = pathlib.Path(folder)
-            now = self.run_app(ONLY_A_COPY.replace("end()\n", "pipeline.recorder.unprotected = True\nend()\n") + SAID + """
+            now = self.run_app(ONLY_A_COPY.replace("end()\n", "pipeline.recorder.unprotected = pipeline.recorder.mirror.failed = True\nend()\n") + SAID + """
 print(json.dumps(said()))
 """, data)
-            self.assertEqual(now, ["in_copy", [], 0, "copy"])
+            self.assertEqual(now, ["in_copy_part", [], 0, "copy_part"])
+            still_full = self.run_app(SAID + """
+import wave
+real = wave.open
+def full(*a, **k):
+    if len(a) > 1 and a[1] == "wb":
+        raise OSError(28, "No space left on device")
+    return real(*a, **k)
+wave.open = full
+boot()
+print(json.dumps(said()))
+""", data)
+            self.assertEqual(still_full, ["in_copy_part", [], 0, "copy_part"])   # said on its own, not counted too
             later = self.run_app(SAID + """
 boot()
 print(json.dumps(said()))
 """, data)
             self.assertEqual(later, ["not_recorded", [], 0, "saved"])
+
+    def test_a_copy_that_stopped_says_so_after_a_crash_too(self):
+        # Stopped, and ended before anything but the copy itself could note it.
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.crash(data, """
+mid = begin()
+hear(mid, 2.0)
+pipeline.recorder.mirror.failed = True
+pipeline.recorder.mirror.close()
+print("ready-to-die")
+""")
+            out = self.run_app("""
+import wave
+real = wave.open
+def full(*a, **k):
+    if len(a) > 1 and a[1] == "wb":
+        raise OSError(28, "No space left on device")
+    return real(*a, **k)
+wave.open = full
+boot()
+print(json.dumps([pipeline.copy_of(1), partial_audio.with_sound()]))
+""", data)
+            self.assertEqual(out, ["part", {"1": True}])
 
     def test_without_a_second_of_sound_in_the_copy_it_is_lost(self):
         out = self.run_app(ONLY_A_COPY + SAID + """

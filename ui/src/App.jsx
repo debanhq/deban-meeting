@@ -649,7 +649,7 @@ export default function App() {
           {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}</div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
-            {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : T(`ended_${notSaved}`)}
+            {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : notSaved === 'in_copy_part' ? T('copyPartBanner') : T(`ended_${notSaved}`)}
             {' '}<button className="ghost" onClick={() => { setNotSaved(''); void post('/recording-warning/seen', {}) }} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
@@ -704,7 +704,8 @@ export default function App() {
           {view === 'people' && <People />}
           {settingsOpen && (
             <>
-              <div className="iv-backdrop" style={{ zIndex: 120 }} onClick={() => setSettingsOpen(false)} />
+              {/* Under a connector card (117), so that what asks for the person is seen and answered with Settings open. */}
+              <div className="iv-backdrop" style={{ zIndex: 115 }} onClick={() => setSettingsOpen(false)} />
               <div className="modal settings-dialog" onKeyDown={(e) => { if (e.key === 'Escape' && !isImeKey(e)) setSettingsOpen(false) }}>
                 <div className="m-title settings-dialog-title">{T('settings')}<button className="drawer-x" onClick={() => setSettingsOpen(false)} aria-label={T('close')}><IcX size={15} /></button></div>
                 <div className="m-body settings-body"><Settings mode={mode} llmOn={llmOn} initialTab={settingsTab} /></div>

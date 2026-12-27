@@ -7,7 +7,7 @@
 //   node tests/ui_e2e/notices_e2e.mjs <screenshot-directory>
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
@@ -21,6 +21,7 @@ mkdirSync(out, { recursive: true })
 const python = process.env.PYTHON || join(root, '.venv/bin/python')
 const PORT = Number(process.env.E2E_PORT || 28767)
 const BASE = `http://127.0.0.1:${PORT}`
+const APP = readFileSync(join(root, 'app/appname.txt'), 'utf8').trim()  // the page puts it where the texts say {app}
 
 async function serve(dir, env) {
   const codes = launchCodes()
@@ -59,7 +60,7 @@ try {
       const shot = (step) => page.screenshot({ path: join(out, `${ui}-${step}.png`), animations: 'disabled' })
       const test = async (path) => (await call('/__test/' + path)).json()
       const shows = async (selector, text) => {
-        await page.locator(selector).filter({ hasText: text }).first().waitFor({ timeout: 15000 })
+        await page.locator(selector).filter({ hasText: text.replaceAll('{app}', APP) }).first().waitFor({ timeout: 15000 })
       }
 
       await openWindow(page, BASE, codes.E2E_CODE_BROWSER)

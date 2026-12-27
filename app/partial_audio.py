@@ -102,6 +102,15 @@ class Mirror(Left):
         self._done = threading.Event()
         threading.Thread(target=self._sync, daemon=True, name="recording-sync").start()
 
+    def _note_partial(self):
+        """Noted in the copy itself: a later start says that only the first part is in it."""
+        if not self.meta.get("partial"):
+            self.meta["partial"] = True
+            try:
+                _write_meta(self.folder, self.meta)
+            except OSError as error:
+                log.warning("could not note that the unfinished recording stopped early: %s", describe(error))
+
     def feed(self, channel: str, samples):
         with self._lock:
             if self.failed or not self._files:
@@ -124,6 +133,7 @@ class Mirror(Left):
                 log.warning("meeting %s: little space left, the unfinished recording stops here", self.meta["meeting_id"])
             if self.failed and not said:
                 said = True
+                self._note_partial()
                 self._stopped()
             self._flush_to_disk()
 
@@ -141,6 +151,8 @@ class Mirror(Left):
         if self._done.is_set():
             return
         self._done.set()
+        if self.failed:
+            self._note_partial()
         self._flush_to_disk()
         with self._lock:
             files, self._files = self._files, {}
@@ -218,10 +230,11 @@ def held() -> set:
     return ids
 
 
-def with_sound() -> set:
+def with_sound() -> dict:
     """The meetings whose copy still has something to make a recording from: a
-    second of sound or more, or a recording already written under the name it notes."""
-    ids = set()
+    second of sound or more, or a recording already written under the name it notes.
+    For each, whether the copy stopped before the meeting did."""
+    found = {}
     for folder, meta in pending():
         if not meta:
             continue
@@ -230,10 +243,10 @@ def with_sound() -> set:
             final = meta.get("final")
             if max(sizes, default=0) >= 2 * SAMPLE_RATE or \
                     (final and (config.DATA_DIR / "audio" / pathlib.PurePath(str(final)).name).is_file()):
-                ids.add(meta["meeting_id"])
+                found[meta["meeting_id"]] = found.get(meta["meeting_id"], False) or bool(meta.get("partial"))
         except OSError:
-            ids.add(meta["meeting_id"])  # it is there, and cannot be looked at
-    return ids
+            found[meta["meeting_id"]] = bool(meta.get("partial"))  # it is there, and cannot be looked at
+    return found
 
 
 def discard_temps(meeting_id=None):

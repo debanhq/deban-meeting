@@ -17,6 +17,7 @@ data.mkdir(parents=True, exist_ok=True)
 os.environ["MC_DESKTOP_NATIVE_AUDIO"] = "1"  # the window then behaves as in the app
 os.environ["MC_APP_NAME"] = "Deban"         # as the Mac app gives it, from its Info.plist
 
+import numpy as np
 import uvicorn
 
 import app.pipeline as meeting_pipeline
@@ -89,6 +90,10 @@ def app_says():
             store.tempfile.mkstemp = full if word == "disk-full" else mkstemp
         elif word.startswith("sound "):  # the capture's word about sound that is missing or back
             pipeline.sound_note(pipeline.meeting_id, word.split()[1])
+        elif word in ("heard", "heard-in-part"):  # two seconds of sound, kept in the running copy too
+            pipeline.recorder.feed("sys", np.zeros(32000, dtype="float32"))
+            if word == "heard-in-part":
+                pipeline.recorder.unprotected = True
         elif word in ("wav-full", "wav-ok"):  # the finished recording cannot be written
             pipeline.recorder.save_segment = full if word == "wav-full" else save_segment
         elif word in ("low-space", "space-ok"):

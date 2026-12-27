@@ -195,7 +195,7 @@ try {
   assert.equal((await askStart()).error, 'turned_off')
   await askAgain()
 
-  // Settings stay reachable with a question up, and a dialog of Deban's own lies over it.
+  // Settings stay reachable with a question up and do not cover it; a dialog of Deban's own does.
   await call('/api/desktop/onboarding', { method: 'POST' })
   await page.reload()
   const waiting = await askStart()
@@ -210,7 +210,10 @@ try {
   assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), false)
   await page.locator('.modal .m-btns button').first().click()
   await until('their dialog gone', async () => (await page.locator('.modal .m-btns').count()) === 0)
-  assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), false)   // Settings is one too
+  assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), true)   // Settings is not
+  await ready('connector-start').waitFor()                                             // and it can be answered there
+  await settled()
+  await page.screenshot({ path: join(out, 'card-over-settings.png') })
   await page.locator('.settings-dialog .drawer-x').click()
   assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), true)
   assert.equal(await statusOf(waiting.request), 'waiting')
@@ -271,7 +274,6 @@ try {
   await page.locator('.hist-item').first().click()
   await page.locator('.spk-chip').first().waitFor()
   const overlays = [
-    ['settings', () => page.locator('.nav-foot button.navlink').click(), '.settings-dialog'],
     ['a confirm dialog', () => page.locator('.hist-item span[title="删除"]').first().dispatchEvent('click'), '.modal .m-btns'],  // the ✕ shows on hover only
     ['the speaker panel', () => page.locator('.spk-chip').first().click(), '.spk-sheet'],
   ]
@@ -414,15 +416,17 @@ try {
   await say('space-ok')
   await call('/api/meeting/end', { method: 'POST' })
   await until('banner gone', async () => (await page.locator('[data-notice="copy-stopped"]').count()) === 0)
-  // The finished recording cannot be written: said so, not "saved", and held until it is closed.
+  // The finished recording cannot be written and there is no copy of the sound: said
+  // so, not "saved", once (1.0.4's notice; ours waits behind it), and until closed.
   await say('wav-full')
-  for (const [spoken, reason, words] of [[true, 'not_recorded', '文字记录还在'], [false, 'not_recorded_no_text', '文字记录也可能不全']]) {
+  for (const [spoken, words] of [[true, '文字还在'], [false, '这场的录音没有存下。']]) {
     await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true,"record":true}' })
     if (spoken) await say('say')
     await call('/api/meeting/end', { method: 'POST' })
-    const banner = page.locator(`[data-notice="not-saved"][data-reason="${reason}"]`)
+    const banner = page.locator('[data-notice="recording-lost"]')
     await banner.waitFor()
     assert.match(await banner.innerText(), new RegExp(words))
+    assert.equal(await page.locator('[data-notice="not-saved"]').count(), 0)
     assert.equal(await page.getByText('上一场会议已归档').count(), 0)
     await page.reload()                       // as for a window that was not on screen
     await banner.waitFor()
@@ -432,7 +436,20 @@ try {
     await page.reload()
     await page.locator('.sidenav').waitFor()
     await pause(800)
-    assert.equal(await page.locator('[data-notice="not-saved"]').count(), 0)
+    assert.equal(await page.locator('[data-notice="recording-lost"], [data-notice="not-saved"]').count(), 0)
+  }
+  // With the sound still in the copy it is not called unsaved, whole or only the first part.
+  for (const [word, reason, words] of [['heard', 'in_copy', '备份还在'], ['heard-in-part', 'in_copy_part', '备份里只有前面一部分']]) {
+    await call('/api/meeting/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"consent":true,"record":true}' })
+    await say(word)
+    await call('/api/meeting/end', { method: 'POST' })
+    const banner = page.locator(`[data-notice="not-saved"][data-reason="${reason}"]`)
+    await banner.waitFor()
+    assert.match(await banner.innerText(), new RegExp(words))
+    assert.equal(await page.locator('[data-notice="recording-lost"]').count(), 0)
+    await page.screenshot({ path: join(out, `${reason}.png`) })
+    await banner.locator('button.ghost').click()
+    await until('closed', async () => (await banner.count()) === 0)
   }
   await say('wav-ok')
   // The Mac app with its first-use guide not done: a running meeting is shown all the same.
@@ -480,7 +497,7 @@ try {
   assert.match(await computer.innerText(), /打开 Deban。/)                   // the name the system lists, from the app itself
   assert.doesNotMatch(await mac.locator('body').innerText(), /\{app\}|Deban Meeting/)
   await mac.screenshot({ path: join(out, 'computer-denied.png') })
-  const pressed = () => mac.evaluate(() => window.__asked.filter((w) => w !== 'status'))
+  const pressed = () => mac.evaluate(() => window.__asked.filter((w) => !['status', 'onboardingDone'].includes(w)))  // said by the page itself
   assert.deepEqual(await pressed(), [])                                 // nothing is pressed for the person
   await computer.locator('button', { hasText: '打开系统设置' }).click()
   await computer.locator('[data-action="old-way"]').click()

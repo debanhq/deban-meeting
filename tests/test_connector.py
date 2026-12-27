@@ -1058,7 +1058,7 @@ who = pair()
 def full(*a, **k): raise OSError(28, "No space left on device")
 def view(uuid):
     v = settled(who, uuid)
-    return [v["state"], v["complete"], v["recording_failed"], v["recording_in_copy"]]
+    return [v["state"], v["complete"], v["recording_failed"], v["recording_in_copy"], v["recording_copy_partial"]]
 uuid = start(who); say(uuid, "x"); pipeline.end_meeting(by_user=True)
 results = [view(uuid)]
 time.sleep(0.3)
@@ -1081,11 +1081,17 @@ uuid = start(who); say(uuid, "x")
 pipeline.recorder.feed("sys", np.zeros(32000, dtype="float32"))  # two seconds, in the running copy too
 pipeline.end_meeting(by_user=True)
 results.append(view(uuid))                              # not written, and the copy is there
+time.sleep(0.3)
+uuid = start(who); say(uuid, "x")
+pipeline.recorder.feed("sys", np.zeros(32000, dtype="float32"))
+pipeline.recorder.unprotected = True                    # and here the copy had stopped early
+pipeline.end_meeting(by_user=True)
+results.append(view(uuid))
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [["final", True, False, False], ["final", True, True, False],
-                               ["final", True, False, False], ["final", True, True, False],
-                               ["final", True, True, True]])
+        self.assertEqual(out, [["final", True, False, False, False], ["final", True, True, False, False],
+                               ["final", True, False, False, False], ["final", True, True, False, False],
+                               ["final", True, True, True, False], ["final", True, True, True, True]])
 
 
 class MissingSoundTests(Case):
