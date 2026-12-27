@@ -441,11 +441,12 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             {d.meeting.summary_error && (() => {
               const busy = retrying === d.meeting.id || summarizing.includes(d.meeting.id)
               const code = retryError || d.meeting.summary_error
+              const incomplete = d.meeting.summary_error === 'lines_unsaved'  // made, without some lines
               return (
                 <div className="card summary-failed" role="alert" data-notice="summary-failed">
-                  <strong>{T('summaryFailedTitle')}</strong>
+                  <strong>{T(incomplete ? 'summaryIncompleteTitle' : 'summaryFailedTitle')}</strong>
                   <div>{code === 'busy' ? T('summaryBusy') : T(summaryReasonKey(code))}{needsProxyNote(code, llmLocal) ? ' ' + T('proxyNote') : ''}</div>
-                  <div className="hint">{T('summaryUnaffected')}</div>
+                  {!incomplete && <div className="hint">{T('summaryUnaffected')}</div>}
                   <button className="primary" disabled={busy} onClick={retrySummary}>{T(busy ? 'summaryRetrying' : 'summaryRetry')}</button>
                 </div>
               )

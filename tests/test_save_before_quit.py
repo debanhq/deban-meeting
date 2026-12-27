@@ -143,9 +143,8 @@ print(json.dumps([wav(mid).read_bytes() == b"EARLIER", seconds(wav(mid, "-p1"))]
 """)
         self.assertEqual(out, [True, 4.0])
 
-    def test_a_slow_write_is_waited_for_beyond_the_time_given_to_recognition(self):
+    def test_a_slow_write_of_the_recording_is_waited_for(self):
         out = self.run_app(FAILING + """
-pipeline.QUIT_WAIT_SEC = 0.1
 write = pipeline.recorder.save_segment
 def slow(*args, **kwargs):
     time.sleep(2)
@@ -220,15 +219,15 @@ class ServiceTests(unittest.TestCase):
         self.codes, self.tokens = {}, {}
         (self.data / "config.json").write_text(json.dumps({"ui_lang": "zh"}), encoding="utf-8")
 
-    def start(self, pipe=True, as_shipped=False):
+    def start(self, pipe=True, as_shipped=False, script=None, stdout=subprocess.DEVNULL):
         env = {**os.environ, "MC_DATA_DIR": str(self.data), "MC_PORT": str(self.port), "HOME": str(self.data),
                "PYTHONUTF8": "1", "MC_PARENT_PIPE": "1" if pipe else "",
                "MC_OPEN_CODE_STDIN": "1"}
         env.pop("MC_DESKTOP_NATIVE_AUDIO", None)
-        command = [str(ROOT / "main.py")] if as_shipped else ["-c", SERVICE, str(ROOT)]
+        command = [str(ROOT / "main.py")] if as_shipped else ["-c", script or SERVICE, str(ROOT)]
         python, env = service_python(env)
         process = subprocess.Popen([python, *command], env=env, cwd=ROOT,
-                                   stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdin=subprocess.PIPE, stdout=stdout, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (process.kill(), process.wait(), process.stdin and process.stdin.close()))
         # What a desktop shell sends first, down the pipe it then keeps open.
         process.code, process.instance, key = (secrets.token_urlsafe(32) for _ in range(3))
@@ -338,13 +337,13 @@ class ServiceTests(unittest.TestCase):
         old_port, self.port = self.port, free_port()
         second = self.start()
         status = self.wait_status(lambda s: s.get("waiting"))
-        self.assertEqual(status["message"], "正在等上一次的录音保存完…")
+        self.assertEqual(status["message"], "正在等上一次的内容保存完…")
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/", timeout=10) as page:
-            self.assertIn("正在等上一次的录音保存完", page.read().decode())
+            self.assertIn("正在等上一次的内容保存完", page.read().decode())
         # The shell's health check and the window's link work while waiting.
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=10) as health:
             self.assertEqual((health.status, health.headers["X-Deban-Instance"]), (204, second.instance))
-        self.assertIn("正在等上一次的录音保存完", self.open_link(second.code))
+        self.assertIn("正在等上一次的内容保存完", self.open_link(second.code))
         self.assertIsNone(self.sign_in())
         first.stdin.close()
         first.wait(60)
