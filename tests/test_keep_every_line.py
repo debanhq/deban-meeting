@@ -113,6 +113,29 @@ print(json.dumps([shown, during, saved(mid), renamed, times == sorted(times),
         self.assertEqual(out, [[[1, False], [2, True], [3, True], [4, True]], [3, [1]],
                                [1, 2, 3, 4, 5], [2, 3, 4], True, [1, 2, 3, 4, 5]])
 
+    def test_a_database_that_cannot_be_read_either_does_not_stop_recognition(self):
+        out = self.run_app(LINES + """
+mid = start()
+broken = {"on": True}
+query = db.query_one
+def unreadable(sql, params=()):
+    if broken["on"] and sql.startswith("SELECT title"):
+        raise sqlite3.OperationalError("disk I/O error")
+    return query(sql, params)
+db.query_one = unreadable
+refusing = Refusing(execute=10**9)
+say(1, 2)
+until(lambda: pipeline.unfinished() == 2 and len(pipeline.unsaved) == 2)
+during = len(pipeline.unsaved)
+time.sleep(0.4)  # tried again, with the state still unreadable
+refusing.left["execute"] = 0
+say(3)
+until(lambda: len(saved(mid)) == 3)
+print(json.dumps([during, saved(mid), [number(e["text"]) for e in told("utterance")],
+                  client.get("/api/status").status_code]))
+""")
+        self.assertEqual(out, [2, [1, 2, 3], [1, 2, 3], 200])
+
     def test_one_failed_write_or_commit_saves_the_line_once(self):
         out = self.run_app(LINES + """
 rows = []

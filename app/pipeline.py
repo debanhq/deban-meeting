@@ -1120,7 +1120,11 @@ class Pipeline:
     def live_title(self):
         if not self.meeting_id or not self.meeting_started:
             return ""
-        cur = (db.query_one("SELECT title FROM meetings WHERE id=?", (self.meeting_id,)) or {}).get("title") or ""
+        try:
+            cur = (db.query_one("SELECT title FROM meetings WHERE id=?", (self.meeting_id,)) or {}).get("title") or ""
+        except Exception as e:  # the state still has to be told, above all when the database is failing
+            log.warning("title of meeting %s not read: %s", self.meeting_id, describe(e))
+            cur = ""
         return cur or self._fallback_title(datetime.datetime.fromtimestamp(self.meeting_started))
 
     def src_lang_name(self, mid):
@@ -1485,7 +1489,7 @@ class Pipeline:
                 mid, channel, started_at, audio = self.transcribe_q.get(timeout=self.SAVE_AGAIN_SEC)
             except queue.Empty:
                 if self.unsaved:
-                    self._save_unsaved()
+                    self._save_again()
                 continue
             if mid is None:
                 audio.set()
@@ -1498,7 +1502,13 @@ class Pipeline:
                 with self._left_lock:
                     self.segments_left = max(0, self.segments_left - 1)
             if self.unsaved and time.monotonic() >= self._save_again_at:
-                self._save_unsaved()
+                self._save_again()
+
+    def _save_again(self):
+        try:
+            self._save_unsaved()
+        except Exception:  # this thread recognises everything that follows
+            log.exception("could not try again to save lines")
 
     # A line the database will not take is tried again this often, for as long as
     # the app runs.
