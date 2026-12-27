@@ -93,7 +93,7 @@ plain = added()[0]
 use("compatible", base_url=LOCAL, less_thinking=True)
 asked = added()[0]
 use("openai", less_thinking=True)
-print(json.dumps([plain, asked, added()[0], pipeline.llm.connection.less_thinking]))
+print(json.dumps([plain, asked, added()[0], "less_thinking" in pipeline.llm.connection.public()]))
 """)
         self.assertEqual(out, [[{}, 1400], [BOTH, 4000], [{}, 1400], False])
 
@@ -108,9 +108,10 @@ first, second = added(), added()
 pipeline.meeting_id = 2
 print(json.dumps([first, second, added()]))
 """)
-        self.assertEqual(out[0], [[BOTH, 4000], [{}, 1400]])
-        self.assertEqual(out[1], [[{}, 1400]])
-        self.assertEqual(out[2], [[BOTH, 4000], [{}, 1400]])
+        # Left without them, the model thinks as it usually does: the room stays.
+        self.assertEqual(out[0], [[BOTH, 4000], [{}, 4000]])
+        self.assertEqual(out[1], [[{}, 4000]])
+        self.assertEqual(out[2], [[BOTH, 4000], [{}, 4000]])
 
     def test_a_400_for_another_reason_is_still_an_error(self):
         out = self.run_app("""

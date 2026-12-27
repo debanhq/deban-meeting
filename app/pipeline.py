@@ -168,6 +168,10 @@ class Pipeline:
         self.archiving_ids = set()
         self.written = {}  # ended meeting -> set once its recording is written
         self.recognised = {}  # ended meeting -> set once its last lines are in the database
+        self.recording_lost = set()  # ended meetings whose recording could not be written
+        self.recording_short = set()  # or had too little sound for one to be written
+        self.lines_dropped = set()  # meetings with speech that failed on its way to a line
+        self.recording_notices = {}  # meeting -> what the window says about its lost recording
         self.quitting = False
         self._quit_lock = threading.Lock()
         self._ai_check = None
@@ -199,7 +203,6 @@ class Pipeline:
         self.recorder = Recorder()
         self.recorder.changed = lambda: self._pub_state()
         self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
-        self.lines_lost = set()       # meetings with something said that could not be written down
         self.recordings_lost = {}     # meeting -> True if the copy cannot give the whole recording back
         self.unsaved_recording = None  # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
@@ -365,14 +368,26 @@ class Pipeline:
             orphans.append(m["id"])
             log.info("recovered orphan meeting %s (%d utterances)", m["id"], n)
 
+    def _if_writable(self, step):
+        """A step the app can open without. If the database cannot be written to now,
+        a later start does it."""
+        try:
+            db.carry_on_if_damaged(step)
+        except sqlite3.OperationalError as e:
+            log.warning("a start-up step was left for later: %s", describe(e))
+
     def _boot(self):
         orphans = []
         # Before meetings left open are closed: one with sound and no line is kept.
-        db.carry_on_if_damaged(lambda: partial_audio.recover(db, self.recorder))
+        self._if_writable(lambda: partial_audio.recover(db, self.recorder))
         self.unrecovered_ids = partial_audio.held()
-        db.carry_on_if_damaged(self._bring_back_unsaved)
-        db.carry_on_if_damaged(lambda: self._close_left_open(orphans))
-        db.carry_on_if_damaged(self.speakers.purge_unnamed)
+        self._if_writable(self._bring_back_unsaved)
+        self._if_writable(lambda: self._close_left_open(orphans))
+        self._if_writable(self.speakers.purge_unnamed)
+        try:
+            self._note_recordings_lost_before(orphans)
+        except Exception:
+            log.exception("could not look for recordings that were lost")
         try:
             from . import memory as _mem0
             _mem0.backfill_people()
@@ -518,9 +533,9 @@ class Pipeline:
                     self._refine_topics(mid)
                 except Exception:
                     log.exception("orphan %s: topic refine failed", mid)
-                db.execute("UPDATE meetings SET language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?",
-                           (config.get("src_lang"), db.to_json(summary), db.to_json(todos), db.to_json(decisions),
-                            summary_error, mid))
+                db.update("meetings", mid, {
+                    "language": config.get("src_lang"), "summary": db.to_json(summary), "todos": db.to_json(todos),
+                    "decisions": db.to_json(decisions), "summary_error": summary_error})
                 title = (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title") or ""
                 bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
                              "summary_failed": bool(summary_error)}, store=False)
@@ -577,6 +592,7 @@ class Pipeline:
                 "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
+                "recording_lost": list(self.recording_notices.values()),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -596,12 +612,14 @@ class Pipeline:
                 self.cur_max_spk = int(max_spk or 0)
             digest = meetings.meeting_digest(prev_meeting_id) if prev_meeting_id else ""
             self.series_digest = digest
-            self.meeting_id = db.insert("meetings", {
+            self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
+            self.meeting_id = db.insert("meetings", db.present("meetings", {
                 "title": "", "started_at": db.now(), "created_at": db.now(),
                 "status": "live", "max_spk": self.cur_max_spk, "role": role or "",
                 "translate_on": int(self.cur_translate),
+                "record_on": int(self.cur_record),  # so that a missing recording can be told apart
                 "prev_meeting_id": prev_meeting_id, "series_digest": digest,
-                "notes": (brief or "").strip()[:2000]})
+                "notes": (brief or "").strip()[:2000]}))
             prios = {int(k): v for k, v in (context_prios or {}).items()}
             for cid in list(context_ids or [])[:5]:
                 c = db.query_one("SELECT name FROM contexts WHERE id=?", (cid,))
@@ -632,7 +650,6 @@ class Pipeline:
             self.speakers.pending_new = []
             self.topic_buffer = []
             self.last_topic = None
-            self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
             self.cur_auto_end = float(config.get("auto_end_min") or 0) > 0
             self.roster_locked = bool(participants or unknown)
             self.last_activity = db.now()
@@ -718,6 +735,8 @@ class Pipeline:
             transcription_done = threading.Event()
             self.transcribe_q.put((None, None, None, transcription_done))
             snap = self.recorder.stop_snapshot()
+            self.written[mid] = threading.Event()  # before it stops being the live one
+            self.recognised[mid] = threading.Event()
             self.state = "idle"
             self.meeting_id = None
             buf, self.topic_buffer = self.topic_buffer, []
@@ -728,8 +747,6 @@ class Pipeline:
                    "by_user": by_user, "cut_off": cut_off, "ended": db.now()}
             self.ended_ctx[mid] = ctx
             self.archiving_ids.add(mid)
-            self.written[mid] = threading.Event()
-            self.recognised[mid] = threading.Event()
             self._pause_started = None
             self.meeting_terms = []
             self.meeting_rules = []
@@ -823,8 +840,11 @@ class Pipeline:
         except Exception:
             log.exception("could not write the recording of meeting %s", mid)
             self.recordings_lost[mid] = bool(ctx.get("copy_partial"))
+            if not earlier:
+                self.recording_lost.add(mid)
             return earlier
         if not seg:
+            self.recording_short.add(mid)
             return earlier
         path, dur = seg
         try:
@@ -846,7 +866,7 @@ class Pipeline:
         if mid not in self.recordings_lost:
             return cut_off
         try:
-            kept = mid not in self.lines_lost and not self._unsaved_of(mid) and db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
+            kept = mid not in self.lines_dropped and not self._unsaved_of(mid) and db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
         except Exception:
             kept = False
         return "not_recorded" if kept else "not_recorded_no_text"
@@ -864,6 +884,7 @@ class Pipeline:
     def _archive(self, mid, buf, snap, ctx, transcription_done):
         self.llm.set_meeting_ctx(mid)
         warning = None  # why it ended on its own, said instead of "saved"
+        told = False  # whether the window has been told about the recording
         try:
             # The recording first: it is held only in memory, and what follows can
             # take minutes, fail, or be cut short by quitting.
@@ -886,6 +907,10 @@ class Pipeline:
                 time.sleep(0.2)
             if self.hurried.is_set():
                 return  # left unfinished: the next start finishes it from what is written
+            # Now, not after the summary, which can take minutes.
+            told = True
+            if self._note_lost_recording(mid):
+                self._pub_state()
             lines_missing = self._unsaved_of(mid)
             heard = self._unsaved_of(mid) or \
                 db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
@@ -921,11 +946,10 @@ class Pipeline:
                 self._refine_topics(mid)
             except Exception:
                 log.exception("topic refine failed (keeping live topics)")
-            db.execute("""UPDATE meetings SET status='done', ended_at=?, duration=?,
-                          title=?, audio_path=?, language=?, summary=?, todos=?, decisions=?, summary_error=? WHERE id=?""",
-                       (ctx["ended"], duration, title, audio_path,
-                        config.get("src_lang"), db.to_json(summary), db.to_json(todos),
-                        db.to_json(decisions), summary_error, mid))
+            db.update("meetings", mid, {
+                "status": "done", "ended_at": ctx["ended"], "duration": duration, "title": title,
+                "audio_path": audio_path, "language": config.get("src_lang"), "summary": db.to_json(summary),
+                "todos": db.to_json(todos), "decisions": db.to_json(decisions), "summary_error": summary_error})
             with self.lock:
                 idle_now = self.state == "idle"
             if idle_now and not self.unsaved:  # a waiting line may be an unnamed speaker's
@@ -953,6 +977,86 @@ class Pipeline:
             self.ended_ctx.pop(mid, None)
             self.written[mid].set()  # also when it failed: there is nothing left to wait for
             self.recognised[mid].set()
+            if not told:
+                self._note_lost_recording(mid)
+            self._pub_state()
+
+    def recording_of(self, mid):
+        """What can be said of a meeting's recording: "saved", "lost" (one was asked
+        for and was never written), or "" when neither is certain."""
+        written = self.written.get(mid)
+        if mid == self.meeting_id or (written and not written.is_set()):
+            return ""  # not due yet
+        if mid in self.recording_lost:  # seen to fail, whatever the database can tell
+            return "lost"
+        state = meetings.recording_state(mid)
+        return "" if state == "lost" and mid in self.recording_short else state
+
+    def text_kept(self, mid):
+        """Whether "the text is still there" can be said: every line was seen to be
+        written. Only the run that ended the meeting can have seen that: lines that
+        were waiting when a process ended are gone without a trace."""
+        recognised = self.recognised.get(mid)
+        if not recognised or not recognised.is_set() or self.hurried.is_set() \
+                or mid in self.lines_dropped or self._unsaved_of(mid):
+            return False
+        return bool(db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)))
+
+    def _note_lost_recording(self, mid):
+        """Has the window say that this meeting's recording is not there, if so.
+        Returns whether it does."""
+        notice = {"id": mid, "at": 0, "title": "", "text": False}
+        try:
+            if self.recording_of(mid) != "lost":
+                return False
+            m = db.query_one("SELECT title, started_at FROM meetings WHERE id=?", (mid,))
+            if not m:
+                return False
+            if self._notice_key(mid, m["started_at"]) in config.get("recording_lost_seen"):
+                self._forget_ours(mid)
+                return False  # closed already; History goes on saying it
+            title = m["title"] or self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]))
+            notice.update(at=m["started_at"], title=title, text=self.text_kept(mid))
+        except Exception as e:  # said without them when the failure was seen here
+            log.warning("recording of meeting %s: not all could be looked up: %s", mid, describe(e))
+            if mid not in self.recording_lost:
+                return False
+        self.recording_notices[mid] = notice
+        return True
+
+    def _forget_ours(self, mid):
+        """The notice about this meeting has been closed: ours about it goes too."""
+        if self.unsaved_recording and self.unsaved_recording["meeting_id"] == mid:
+            self.unsaved_recording = None
+            partial_audio.note_unsaved(None)
+
+    @staticmethod
+    def _notice_key(mid, started_at):
+        return f"{mid}:{int(started_at)}"  # the time too: another database counts from 1 again
+
+    def recording_notice_seen(self, mid):
+        """The window closed the notice: not to be shown at a later start."""
+        notice = self.recording_notices.pop(mid, None)
+        if not notice:
+            return
+        self._forget_ours(mid)
+        seen = [*config.get("recording_lost_seen"), self._notice_key(mid, notice["at"])]
+        try:
+            config.update({"recording_lost_seen": seen[-50:]})
+        except OSError as e:  # closed for this run, and shown again at the next start
+            log.warning("that a notice was closed could not be saved: %s", describe(e))
+        self._pub_state()
+
+    def _note_recordings_lost_before(self, orphans):
+        """At a start, for meetings nobody may have been told about: those that were
+        cut off, and the last one, which quitting may have ended."""
+        last = db.query_one("SELECT id FROM meetings ORDER BY started_at DESC LIMIT 1")
+        for mid in sorted({*orphans, *([last["id"]] if last else [])}):
+            self._note_lost_recording(mid)
+
+    def forget_recording_notice(self, mid):
+        """The meeting was deleted: its title is not to stay on screen."""
+        if self.recording_notices.pop(mid, None):
             self._pub_state()
 
     def bind_speaker(self, src_id: int, dst_id: int):
@@ -1145,13 +1249,13 @@ class Pipeline:
     def spk_suggest_decision(self, spk, member, accept):
         self.suggest_done.add((spk, member))
         if not accept:
-            bus.publish({"type": "spk_suggest_clear", "spk": spk}, store=False)
+            bus.publish({"type": "spk_suggest_clear", "spk": spk})  # or a reload asks again
             return {"ok": True}
         old_label = self.disp(spk)
         self.bind_speaker(spk, member)
         name = self.speakers.name(member)
         self.refresh_topic_labels(old_label, name)
-        bus.publish({"type": "spk_suggest_clear", "spk": spk}, store=False)
+        bus.publish({"type": "spk_suggest_clear", "spk": spk})
         return {"ok": True, "name": name}
 
     def refresh_topic_labels(self, old_name, new_name, mid=None):
@@ -1286,7 +1390,12 @@ class Pipeline:
         """What the window says about recordings: the running one has no copy on
         disk, an earlier one could not be recovered, or one could not be written."""
         running = self.state != "idle"
-        return {"not_saved": self.unsaved_recording["warning"] if self.unsaved_recording else "",
+        # Told once: where 1.0.4's notice about a meeting is up, ours waits behind it,
+        # and shows where that notice cannot tell, at a later start for one.
+        ours = self.unsaved_recording
+        if ours and ours["meeting_id"] in self.recording_notices:
+            ours = None
+        return {"not_saved": ours["warning"] if ours else "",
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
                 "unrecovered": len(self.unrecovered_ids & partial_audio.held()) if self.unrecovered_ids else 0}
@@ -1332,6 +1441,7 @@ class Pipeline:
                      "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                      "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available,
                      **self._sound_at_risk(), "llm_error": self.llm.check_error,
+                     "recording_lost": list(self.recording_notices.values()),
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
@@ -1516,12 +1626,12 @@ class Pipeline:
             notes = (db.query_one("SELECT notes FROM meetings WHERE id=?", (mid,)) or {}).get("notes") or ""
             summary, todos, decisions, reason = self._summary_or_reason(mid, notes)
             if reason:
-                db.execute("UPDATE meetings SET summary_error=? WHERE id=?", (reason, mid))
+                db.update("meetings", mid, {"summary_error": reason})
                 return
             if summary or todos or decisions:  # too few lines leave what is there as it is
                 db.execute("UPDATE meetings SET summary=?, todos=?, decisions=? WHERE id=?",
                            (db.to_json(summary), db.to_json(todos), db.to_json(decisions), mid))
-            db.execute("UPDATE meetings SET summary_error='' WHERE id=?", (mid,))
+            db.update("meetings", mid, {"summary_error": ""})
             self._translate_summary_later(mid)
         except Exception as e:
             log.error("could not make the summary of meeting %s again: %s", mid, describe(e))
@@ -1721,7 +1831,7 @@ class Pipeline:
             try:
                 self._process_segment(mid, channel, started_at, audio)
             except Exception:
-                self.lines_lost.add(mid)
+                self.lines_dropped.add(mid)
                 log.exception("asr segment failed")
             finally:
                 if not self._counted_as_waiting:
@@ -2151,6 +2261,8 @@ class Pipeline:
                 except Exception as e:
                     log.warning("translate failed for #%s: %s", uid, describe(e))
                     zh = ""
+                    if isinstance(e, LLMUnavailable) and str(e) == "out_of_room":
+                        self._tell_translation_missed(mid)
             entry["zh"] = zh
             if zh:
                 db.execute("UPDATE utterances SET translation=? WHERE id=?", (zh, uid))
@@ -2194,8 +2306,9 @@ class Pipeline:
                 log.error("engine failed (lane=%s): %s", why, describe(e))
                 # A fault of the program is not to be reported as a slow model.
                 reason = "error" if isinstance(e, LLMUnavailable) else "internal"
-                if pre:
-                    bus.publish({"type": "intervention_cancel", "uid": uid, "reason": reason}, store=False)
+                if pre:  # the card says which failure it was
+                    on_card = "out_of_room" if reason == "error" and str(e) == "out_of_room" else reason
+                    bus.publish({"type": "intervention_cancel", "uid": uid, "reason": on_card}, store=False)
                 # Also for a name call: a newer card may already have taken the place of its card.
                 self._tell_alert_missed(mid, reason, str(e) if reason == "error" else "")
 
@@ -2208,31 +2321,40 @@ class Pipeline:
             self.alert_missed_told.add((mid, reason, think_less))
         bus.publish({"type": "alert_missed", "reason": reason, "think_less": think_less})
 
+    def _tell_translation_missed(self, mid):
+        """Once per meeting: a translation is missing because thinking used up the room."""
+        with self.lock:
+            if mid != self.meeting_id or (mid, "translation") in self.alert_missed_told:
+                return
+            self.alert_missed_told.add((mid, "translation"))
+        bus.publish({"type": "translation_missed"})
+
     def _expand_stances(self, mid, iv_id, uid):
         # A reply that has not come at the time limit is said not to have come, even
         # while a second attempt is still running. One that does arrive replaces that.
         limit = threading.Timer(self.reasoning.stance_limits()[1], self._give_up_on_stances, (iv_id, uid))
         limit.daemon = True
         limit.start()
-        replies = None
+        replies, reason = None, ""
         try:
             replies = self.reasoning.expand_stances(iv_id)
             if replies and mid == self.meeting_id:
                 self.reasoning.publish_replies(iv_id, uid)
         except Exception as e:
             log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
+            reason = "out_of_room" if isinstance(e, LLMUnavailable) and str(e) == "out_of_room" else ""
         finally:
             limit.cancel()
-            self._give_up_on_stances(iv_id, uid)
+            self._give_up_on_stances(iv_id, uid, reason)
         try:
             if replies:
                 self.reasoning.complete_meanings(iv_id, uid)
         except Exception as e:
             log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
 
-    def _give_up_on_stances(self, iv_id, uid):
+    def _give_up_on_stances(self, iv_id, uid, reason=""):
         try:
-            self.reasoning.give_up_on_stances(iv_id, uid)
+            self.reasoning.give_up_on_stances(iv_id, uid, reason)
         except Exception:
             log.exception("could not note the missing replies of #%s", iv_id)
 

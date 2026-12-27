@@ -48,6 +48,13 @@ export function stanceGivenUp(createdAt, now = Date.now() / 1000) {
   return typeof createdAt === 'number' && now - createdAt > STANCE_GIVE_UP_SEC
 }
 
+// Asks the window to show Settings at the AI connection, where the switch is.
+export const openAiSettings = () => window.dispatchEvent(new Event('deban:ai-settings'))
+
+// A card still waiting after this long is not going to be answered: the word that
+// it failed can be lost when the window reconnects.
+export const ALERT_GIVE_UP_SEC = 180
+
 // Deban's AI connection uses no proxy, which matters only for a server elsewhere.
 export function needsProxyNote(code, local) {
   return code === 'connection_error' && !local

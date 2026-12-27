@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import sys
+import threading
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -50,6 +51,8 @@ pipeline.speakers.reload()
 pipeline.speakers._load_self()
 pipeline.ready = True
 pipeline.asr.engine = object()
+# An ended meeting is only written once this has run; stopping the server waits for that.
+threading.Thread(target=pipeline._asr_worker, daemon=True).start()
 
 
 class SilentDetector:

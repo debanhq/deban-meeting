@@ -1,9 +1,11 @@
 import base64
 import json
 import logging
+import re
 import time
+import wave
 
-from . import db, erase, erased_files, partial_audio, upgrade_backup
+from . import config, db, erase, erased_files, partial_audio, upgrade_backup
 
 log = logging.getLogger("trash")
 
@@ -48,7 +50,6 @@ def trash_meeting(mid: int):
     _put("meeting", mid, m["title"] or f"#{mid}", payload, sorted(set(files)))
     db.execute("DELETE FROM meetings WHERE id=?", (mid,))
     partial_audio.discard_meeting(mid)  # sound that never became a recording is not kept
-    partial_audio.discard_temps(mid)
     return True
 
 
@@ -136,18 +137,55 @@ def _names_in_use():
     return {erased_files.name_of(path).casefold() for path in used if path}
 
 
+def _sound_began(path, written):
+    """When the sound in a recording began, or None where the file does not say."""
+    try:
+        with wave.open(str(path), "rb") as w:
+            return written - w.getnframes() / w.getframerate()
+    except (wave.Error, EOFError, ZeroDivisionError):
+        return None
+
+
+def _unlisted_recordings(meeting):
+    """Recording files of an erased meeting that no entry names: written when the
+    database would not take the entry. Only the meeting's number is in the name, and
+    a database that was replaced counts from the start again, so a file is taken for
+    this meeting only if it was last written between its start and a day after its end,
+    and its sound had begun by a minute after the end. A meeting with no end noted
+    counts as ended when it started."""
+    mid, started = meeting.get("id"), meeting.get("started_at")
+    if not isinstance(mid, int) or not started or db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,)):
+        return []
+    name = re.compile(rf"meeting-{mid}(-p\d+)?\.wav(\.tmp)?")  # .tmp: cut off while written
+    ended = meeting.get("ended_at") or started
+    found = []
+    for path in (config.DATA_DIR / "audio").glob(f"meeting-{mid}*"):
+        try:
+            written = path.stat().st_mtime
+            if name.fullmatch(path.name) and started - 5 <= written <= ended + 86400:
+                began = _sound_began(path, written)
+                if began is None or began <= ended + 60:
+                    found.append(str(path))
+        except OSError:
+            log.warning("a recording file could not be looked at")
+    return found
+
+
 def _purge(trash_id: int, store=None, undeleted=None):
     r = db.query_one("SELECT * FROM trash WHERE id=?", (trash_id,))
     if not r:
         return False
     db.execute("DELETE FROM trash WHERE id=?", (trash_id,))
     used = _names_in_use()
-    left = [erased_files.remove(FOLDERS[r["kind"]], f, used) for f in json.loads(r["files"] or "[]")]
+    payload = json.loads(r["payload"])
+    files = json.loads(r["files"] or "[]")
+    if r["kind"] == "meeting":
+        files += _unlisted_recordings((payload.get("meetings") or [{}])[0])
+    left = [erased_files.remove(FOLDERS[r["kind"]], f, used) for f in files]
     left = [entry for entry in left if entry]
     erased_files.record(left)  # at once: the row that named these files is gone
     if undeleted is not None:
         undeleted += left
-    payload = json.loads(r["payload"])
     if r["kind"] == "meeting":
         partial_audio.discard_temps(r["ref_id"])
         erase.forget_meeting(r["ref_id"], payload, speakers=store)

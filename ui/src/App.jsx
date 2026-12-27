@@ -15,6 +15,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
+import { ALERT_GIVE_UP_SEC } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -156,6 +157,8 @@ export default function App() {
   const [llmOn, setLlmOn] = useState(false)
   const [llmError, setLlmError] = useState('')
   const [alertMissed, setAlertMissed] = useState('')
+  const [translationMissed, setTranslationMissed] = useState(false)
+  const [settingsTab, setSettingsTab] = useState(null)  // where Settings opens when a notice sends there
   const [thinkLess, setThinkLess] = useState(false)  // a missed alert that the "think less" switch could help
   const [llmLocal, setLlmLocal] = useState(true)
   const [sysHeard, setSysHeard] = useState(null)  // sound from the computer in this meeting; null: not known
@@ -189,6 +192,11 @@ export default function App() {
   const [notSaved, setNotSaved] = useState('')  // a recording that was not saved: held by the service until closed
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
   const [unsaved, setUnsaved] = useState(0)  // captions the database has not taken yet
+  const [recLost, setRecLost] = useState([])  // meetings whose recording was not saved
+  const dismissRecLost = (id) => {
+    setRecLost((list) => list.filter((m) => m.id !== id))
+    post(`/meeting/${id}/recording-notice/seen`)  // remembered by the service, not the window
+  }
   const [quitting, setQuitting] = useState(false)
   const [unfinished, setUnfinished] = useState(0)  // stretches of speech not written down yet
   const [rosterTick, setRosterTick] = useState(0)
@@ -205,6 +213,11 @@ export default function App() {
   const preRef = useRef(new Set())
 
   const rerender = useCallback(() => forceRender((x) => x + 1), [])
+  useEffect(() => {
+    const open = () => { setSettingsTab('ai'); setSettingsOpen(true) }
+    window.addEventListener('deban:ai-settings', open)
+    return () => window.removeEventListener('deban:ai-settings', open)
+  }, [])
   useEffect(() => onLangChange(rerender), [rerender])
   useEffect(() => {
     let timer
@@ -261,6 +274,7 @@ export default function App() {
           if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
           if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
           if ('unsaved' in ev) setUnsaved(ev.unsaved || 0)
+          if ('recording_lost' in ev) setRecLost(ev.recording_lost || [])
           if ('quitting' in ev) setQuitting(!!ev.quitting)
           if ('unfinished' in ev) setUnfinished(ev.unfinished || 0)
           if ('mic_problem' in ev) setMicProblem(ev.mic_problem || null)
@@ -321,11 +335,14 @@ export default function App() {
           if (ev.text === 'audio_lost') flash(window.__DEBAN_DESKTOP__ === true ? 'desktopAudioLost' : 'captureLost')
           break
         case 'reset':
-          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setMicLost(false)
+          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setTranslationMissed(false); setMicLost(false)
           break
         case 'alert_missed':
           setAlertMissed(ev.reason || 'error')
           setThinkLess(!!ev.think_less)
+          break
+        case 'translation_missed':
+          setTranslationMissed(true)
           break
         case 'spk_suggest':
           setSuggests((m) => ({ ...m, [ev.spk]: { member: ev.member, name: ev.name } }))
@@ -358,6 +375,11 @@ export default function App() {
           setIvs((l) => [pre, ...l.filter((x) => x.uid !== ev.uid)])
           setCurrentIv(pre)
           beep(3)
+          setTimeout(() => {
+            if (!preRef.current.delete(ev.uid)) return
+            setIvs((l) => l.filter((x) => !(x.pending && x.uid === ev.uid)))
+            setCurrentIv((c) => (c && c.pending && c.uid === ev.uid) ? { ...c, cancelled: true, cancelReason: 'error' } : c)
+          }, ALERT_GIVE_UP_SEC * 1000)
           break
         }
         case 'intervention': {
@@ -477,6 +499,9 @@ export default function App() {
       }
     },
     mic: async (on) => {
+      // In the desktop app the service records the microphone: the page, which may have
+      // been reloaded during the meeting, only says whether to.
+      if (window.__DEBAN_DESKTOP__ === true) { await post('/meeting/mic', { on }); return }
       const active = capture.current
       if (!active) {
         // In the app the service holds the sound, also for a meeting this window
@@ -517,6 +542,8 @@ export default function App() {
 
   useEffect(() => {
     const closeCapture = () => {
+      // The desktop app records in the service, so reloading its page ends nothing.
+      if (window.__DEBAN_DESKTOP__ === true) return
       capture.current?.close()
       const mid = startMeetingRef.current
       if (mid) authFetch(`/api/meeting/${mid}/capture-ended`, { method: 'POST', keepalive: true }).catch(() => {})
@@ -556,8 +583,9 @@ export default function App() {
       <div className="hint">{T('fatalLogHint')}</div>
     </div></div>
   )
-  if (desktopOnboarding === null) return null
-  // A meeting that is running is shown, with its End button, even before the first-use guide is done.
+  // Never in place of a meeting that is being recorded, whatever the answer about
+  // the first run was: it must stay in sight, with the button that ends it.
+  if (desktopOnboarding === null && mode === 'idle') return null
   if (desktopOnboarding && mode === 'idle') return <DesktopOnboarding onDone={async () => {
     const result = await post('/desktop/onboarding', {})
     if (result?.completed) setDesktopOnboarding(false)
@@ -581,7 +609,7 @@ export default function App() {
           ))}
         </nav>
         <div className="nav-foot">
-          <button className="navlink" onClick={() => setSettingsOpen(true)} aria-label={T('settings')} title={T('settings')}>
+          <button className="navlink" onClick={() => { setSettingsTab(null); setSettingsOpen(true) }} aria-label={T('settings')} title={T('settings')}>
             <IcSettings size={17} /><span className="lbl">{T('settings')}</span>
           </button>
           <button className="nav-toggle" onClick={toggleNav} title={navHidden ? T('showNav') : T('hideNav')} aria-label={navHidden ? T('showNav') : T('hideNav')}>
@@ -653,12 +681,18 @@ export default function App() {
             {T('sound_microphone')}
             {macBridge() && <>{' '}<button onClick={() => macBridge().postMessage('micSettings').catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
           </div>}
+          {recLost.map((m) => (
+            <div key={m.id} className="live-notice warn" role="alert" data-notice="recording-lost">
+              {m.title && <strong>{m.title} · </strong>}{T(m.text ? 'recordingLostTextKept' : 'recordingLost')}
+              {' '}<button className="ghost" onClick={() => dismissRecLost(m.id)} aria-label={T('close')}><IcX size={13} /></button>
+            </div>
+          ))}
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}
           {view === 'live' && (
             <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
-                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed}
+                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   computerSaid={!!sound.computer} micSaid={!!sound.microphone}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
@@ -673,7 +707,7 @@ export default function App() {
               <div className="iv-backdrop" style={{ zIndex: 120 }} onClick={() => setSettingsOpen(false)} />
               <div className="modal settings-dialog" onKeyDown={(e) => { if (e.key === 'Escape' && !isImeKey(e)) setSettingsOpen(false) }}>
                 <div className="m-title settings-dialog-title">{T('settings')}<button className="drawer-x" onClick={() => setSettingsOpen(false)} aria-label={T('close')}><IcX size={15} /></button></div>
-                <div className="m-body settings-body"><Settings mode={mode} llmOn={llmOn} /></div>
+                <div className="m-body settings-body"><Settings mode={mode} llmOn={llmOn} initialTab={settingsTab} /></div>
               </div>
             </>
           )}

@@ -54,6 +54,9 @@ DEFAULTS = {
     "topic_pause_sec": 20,
     "topic_max_chars": 400,
     "auto_end_min": 10,
+    # Notices of a lost recording that were closed. Kept here: the desktop window
+    # has a new address at every start, so what it stores itself is gone by then.
+    "recording_lost_seen": [],
 }
 
 _lock = threading.Lock()
@@ -197,8 +200,18 @@ def update(patch: dict):
         # While the earlier data has no copy, its settings file is part of what
         # must stay as it is (the page saves its language as soon as it opens).
         if not hold_defaults:
-            _config_path().write_text(json.dumps(disk, ensure_ascii=True, indent=2), encoding="utf-8")
+            _write(_config_path(), disk)
     return cfg
+
+
+def _write(path, settings):
+    """In one step, so that a full disk leaves the settings as they were and not empty."""
+    temp = path.with_suffix(".tmp")
+    try:
+        temp.write_text(json.dumps(settings, ensure_ascii=True, indent=2), encoding="utf-8")
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 _ANON_LABEL = {"ja": "話者{}", "zh": "发言人{}", "zh-Hant": "發言人{}", "en": "Speaker {}"}

@@ -10,7 +10,7 @@ import Transcript from '../components/Transcript.jsx'
 import TopicList from '../components/TopicList.jsx'
 import { useCardLang, useTranslateEnabled } from '../components/contentLang.jsx'
 import { pick } from '../components/InterventionCard.jsx'
-import { captionHint, captionCheck, micMessage, needsProxyNote } from '../liveStatus.js'
+import { captionHint, captionCheck, micMessage, needsProxyNote, openAiSettings } from '../liveStatus.js'
 import { macBridge } from '../macShell.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
@@ -30,7 +30,7 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem, computerSaid, micSaid }) {
+export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem, computerSaid, micSaid }) {
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -199,6 +199,10 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, iv
       {mode !== 'idle' && !llmOn && !aiPending && <div className="live-notice">{llmError ? T('aiCheckFailed', llmError) + ' ' + (needsProxyNote(llmError, llmLocal) ? T('proxyNote') + ' ' : '') : ''}{T('localAiOff')}</div>}
       {mode !== 'idle' && alertMissed && <div className="live-notice" role="status" data-notice="alert-missed">
         {T(alertMissed === 'internal' ? 'alertFailed' : 'alertMissed')}{thinkLess ? ' ' + T('alertThinkLessHint') : ''}
+        {alertMissed !== 'internal' && <>{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></>}
+      </div>}
+      {mode !== 'idle' && translationMissed && <div className="live-notice" role="status" data-notice="translation-missed">
+        {T('translationMissed')}{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button>
       </div>}
       <div className="live-body" ref={bodyRef}>
         <div className="col tr-col" style={{ flex: `${layout.wTr} 1 0%` }}>

@@ -432,7 +432,7 @@ who, uuid = plugin_meeting()
 mid = pipeline.meeting_id
 refuse[0] = True
 spoken(mid, "one")
-pipeline.lines_lost.add(mid)                      # another was never made into a line
+pipeline.lines_dropped.add(mid)                      # another was never made into a line
 ended(who, uuid); refuse[0] = False; pipeline._save_unsaved()
 lost = told_of(settled(who, uuid))
 uuid = start(who)

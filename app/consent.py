@@ -111,6 +111,25 @@ def is_local_url(url: str) -> bool:
         return False
 
 
+_OWN_NETWORKS = tuple(map(ipaddress.ip_network, (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "0.0.0.0/32",
+    "::1/128", "::/128", "fc00::/7", "fe80::/10")))
+
+
+def is_own_network(url: str) -> bool:
+    """This computer or the network it is on: what a model run by the user is reached
+    by. Wider than is_local_url, which asks whether text leaves this computer."""
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return "." not in host or host.endswith(".local")
+    address = getattr(address, "ipv4_mapped", None) or address
+    return any(address in network for network in _OWN_NETWORKS)
+
+
 def ai_service(provider: str, base_url: str = ""):
     """The outside party that text would be sent to, or None for a server on this computer."""
     if provider in _SERVICES:

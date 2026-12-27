@@ -799,7 +799,7 @@ ask(who, "POST", f"/v1/meeting/{uuid}/end", {})
 results["error"] = settled(who, uuid)
 pipeline._write_recording = real
 uuid = start(who); say(uuid, "x")
-pipeline.lines_lost.add(number(uuid))                    # something said could not be written down
+pipeline.lines_dropped.add(number(uuid))                    # something said could not be written down
 ask(who, "POST", f"/v1/meeting/{uuid}/end", {})
 results["lost"] = settled(who, uuid)
 uuid = start(who); say(uuid, "x")

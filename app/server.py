@@ -14,7 +14,7 @@ import numpy as np
 from fastapi import FastAPI, UploadFile, File, Request, HTTPException
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.concurrency import run_in_threadpool
+from fastapi.concurrency import iterate_in_threadpool, run_in_threadpool
 from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse, FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
@@ -498,7 +498,16 @@ def history():
 
 @app.get("/api/meeting/{mid}")
 def meeting_detail(mid: int):
-    return meetings.detail(mid) or {"error": "not found"}
+    d = meetings.detail(mid)
+    if not d:
+        return {"error": "not found"}
+    return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid)}
+
+
+@app.post("/api/meeting/{mid}/recording-notice/seen")
+def recording_notice_seen(mid: int):
+    pipeline.recording_notice_seen(mid)
+    return {"ok": True}
 
 
 @app.post("/api/meeting/{mid}/summary")
@@ -524,6 +533,7 @@ def meeting_delete(mid: int):
     if pipeline.meeting_id == mid or mid in pipeline.archiving_ids:
         return {"error": "busy"}
     trash.trash_meeting(mid)
+    pipeline.forget_recording_notice(mid)
     return {"ok": True}
 
 
@@ -1367,7 +1377,7 @@ class AIConnectionIn(BaseModel):
     model: str
     base_url: str = ""
     api_key: SecretStr = SecretStr("")
-    less_thinking: bool = False
+    less_thinking: bool | None = None  # sent only when the user set the switch
 
     def connection_data(self):
         return {**self.model_dump(), "api_key": self.api_key.get_secret_value()}
@@ -1378,6 +1388,30 @@ async def validation_error(request, error):
     if request.url.path.startswith("/api/ai/"):
         return JSONResponse({"error": "invalid_connection"}, status_code=422)
     return await request_validation_exception_handler(request, error)
+
+
+class LessThinkingIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/ai/less-thinking")
+def ai_less_thinking_default(base_url: str = ""):
+    try:
+        return {"on": pipeline.llm.default_thinks_less(base_url.strip())}
+    except ValueError:  # an address still being typed, with a bracket not closed yet
+        return {"error": "invalid_url"}
+
+
+@app.post("/api/ai/less-thinking")
+def ai_less_thinking_choose(p: LessThinkingIn):
+    try:
+        result = pipeline.llm.choose_less_thinking(p.on)
+    except ValueError as error:
+        return {"error": str(error)}
+    except OSError:
+        return {"error": "storage_error"}
+    pipeline._pub_state()
+    return result
 
 
 @app.get("/api/ai/connection")
@@ -1465,39 +1499,48 @@ def stats():
     }
 
 
+EVENTS_KEEPALIVE_SEC = 15
+
+
 @app.get("/events")
 def events():
-    q, history = bus.subscribe()
+    def gen(q, history):
+        snap = pipeline.snapshot()
+        mid = snap["meeting_id"]
+        snapshot = {**snap, "mode": snap["state"], "type": "state", "id": -1,
+                    "topics": meetings.live_topics(mid)}
+        yield f"data: {json.dumps(snapshot, ensure_ascii=False)}\n\n"
+        cfg = config.load()
+        yield f"data: {json.dumps({'type': 'settings', 'src_lang': cfg['src_lang'], 'out_lang': cfg['out_lang'], 'max_spk': cfg['max_spk'], 'record_audio': cfg['record_audio'], 'id': -1}, ensure_ascii=False)}\n\n"
+        for ev in history:
+            if ev["type"] == "topic":
+                continue
+            yield f"data: {json.dumps({**ev, 'replay': True}, ensure_ascii=False)}\n\n"
+        while True:
+            try:
+                ev = q.get(timeout=EVENTS_KEEPALIVE_SEC)
+                if ev["type"] == "state" and "meeting_id" in ev and ev["meeting_id"] != mid:
+                    mid = ev["meeting_id"]
+                    ev = {**ev, "topics": meetings.live_topics(mid)}
+                elif ev["type"] == "topic":
+                    # A topic event indicates a change, but the saved list is authoritative.
+                    ev = {"type": "topics", "topics": meetings.live_topics(mid)}
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+            except _q.Empty:
+                yield ": keepalive\n\n"
 
-    def gen():
+    # Unsubscribed here, not in gen(): the thread's iterator is only closed when
+    # Python happens to collect it, and until then a page that has gone goes on
+    # being sent events that nobody reads.
+    async def stream():
+        q, history = bus.subscribe()
         try:
-            snap = pipeline.snapshot()
-            mid = snap["meeting_id"]
-            snapshot = {**snap, "mode": snap["state"], "type": "state", "id": -1,
-                        "topics": meetings.live_topics(mid)}
-            yield f"data: {json.dumps(snapshot, ensure_ascii=False)}\n\n"
-            cfg = config.load()
-            yield f"data: {json.dumps({'type': 'settings', 'src_lang': cfg['src_lang'], 'out_lang': cfg['out_lang'], 'max_spk': cfg['max_spk'], 'record_audio': cfg['record_audio'], 'id': -1}, ensure_ascii=False)}\n\n"
-            for ev in history:
-                if ev["type"] == "topic":
-                    continue
-                yield f"data: {json.dumps({**ev, 'replay': True}, ensure_ascii=False)}\n\n"
-            while True:
-                try:
-                    ev = q.get(timeout=15)
-                    if ev["type"] == "state" and "meeting_id" in ev and ev["meeting_id"] != mid:
-                        mid = ev["meeting_id"]
-                        ev = {**ev, "topics": meetings.live_topics(mid)}
-                    elif ev["type"] == "topic":
-                        # A topic event indicates a change, but the saved list is authoritative.
-                        ev = {"type": "topics", "topics": meetings.live_topics(mid)}
-                    yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
-                except _q.Empty:
-                    yield ": keepalive\n\n"
+            async for chunk in iterate_in_threadpool(gen(q, history)):
+                yield chunk
         finally:
             bus.unsubscribe(q)
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    return StreamingResponse(stream(), media_type="text/event-stream")
 
 
 if UI_DIST.exists():

@@ -118,7 +118,7 @@ pipeline.recorder.save_segment = disk_full
 results.append(told(recorded_meeting()))              # the text is there
 results.append(told(recorded_meeting(say=False)))     # there is none
 mid = recorded_meeting()
-pipeline.lines_lost.add(mid)                          # some of it could not be written down
+pipeline.lines_dropped.add(mid)                          # some of it could not be written down
 results.append(told(mid))
 print(json.dumps(results))
 """)
@@ -141,6 +141,7 @@ print(json.dumps(told(mid)))
     def test_the_warning_is_held_until_it_is_closed_also_across_a_start(self):
         out = self.run_app(FULL + """
 from app import partial_audio
+pipeline._note_lost_recording = lambda mid: False   # where 1.0.4's notice cannot tell, ours says it
 real = pipeline.recorder.save_segment
 pipeline.recorder.save_segment = disk_full
 mid = recorded_meeting()
@@ -173,6 +174,31 @@ print(json.dumps(results))
         self.assertEqual(out, ["not_recorded", "not_recorded", "", "", "not_recorded", [200, "", ""], "",
                                ["not_recorded", None]])
 
+    def test_a_lost_recording_is_told_once_by_the_one_that_can_tell(self):
+        out = self.run_app(FULL + """
+from app import partial_audio
+pipeline.recorder.save_segment = disk_full
+mid = recorded_meeting()
+told(mid)
+def said():
+    snapshot = pipeline.snapshot()
+    return [snapshot["not_saved"], [n["id"] == mid for n in snapshot["recording_lost"]]]
+results = [said()]
+def next_start():
+    pipeline.unsaved_recording, pipeline.recording_notices = None, {}
+    pipeline.recording_lost.clear()
+    pipeline._bring_back_unsaved()
+    pipeline._note_recordings_lost_before([])
+    return said()
+results.append(next_start())                           # no line shows there was enough sound: only ours can say
+db.execute("UPDATE utterances SET end_time=2.0 WHERE meeting_id=?", (mid,))
+results.append(next_start())                           # now 1.0.4 can tell, and ours waits behind it
+results.append(client.post(f"/api/meeting/{mid}/recording-notice/seen").status_code)
+results += [said(), next_start()]                      # closed once, closed for both
+print(json.dumps(results))
+""")
+        self.assertEqual(out, [["", [True]], ["not_recorded", []], ["", [True]], 200, ["", []], ["", []]])
+
     def test_a_line_that_could_not_be_written_is_remembered(self):
         out = self.run_app(ENDED + """
 mid = recorded_meeting()
@@ -184,7 +210,7 @@ pipeline.transcribe_q.put((mid, "sys", None, np.zeros(16000, dtype="float32")))
 pipeline.transcribe_q.put((None, None, None, done))
 threading.Thread(target=pipeline._asr_worker, daemon=True).start()
 done.wait(5)
-print(json.dumps(sorted(pipeline.lines_lost) == [mid]))
+print(json.dumps(sorted(pipeline.lines_dropped) == [mid]))
 """)
         self.assertTrue(out)
 

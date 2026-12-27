@@ -1,6 +1,8 @@
 """The real local server and pipeline with speech recognition and the AI stubbed,
-for notices_e2e.mjs. MC_DATA_DIR must be an empty temporary directory; UI_LANG
-chooses the interface language. The /__test addresses steer what happens.
+for notices_e2e.mjs and reload_e2e.mjs. MC_DATA_DIR must be an empty temporary
+directory; UI_LANG chooses the interface language; E2E_DESKTOP makes it the
+desktop app's service, which records by itself. The /__test addresses steer what
+happens.
 """
 import datetime
 import json
@@ -25,6 +27,7 @@ import uvicorn
 from fastapi.routing import APIRoute
 
 from app import config, consent, db
+from app.events import bus
 from app.llm import _connection
 from app.server import app, pipeline
 
@@ -34,12 +37,14 @@ consent.set_recording_notice(False)
 consent.set_voiceprint(False)
 
 # Invented sample content. These are not real model outputs.
-modes = {"alert": "good", "stances": "good", "summary": "good"}
+modes = {"alert": "good", "stances": "good", "summary": "good", "check": "good"}
 
 
 def provider(request):
     body = json.loads(request.content)
     system, user = body["messages"][0]["content"], body["messages"][-1]["content"]
+    if user == "Connection test." and modes["check"] != "good":
+        return httpx.Response(500, json={"error": "down"})
     if "=== Triggering utterance ===" in user:
         kind = "alert"
         content = {"type": "RESPOND", "confidence": 0.95, "question": "資料の確認はいつできるか", "why": "名前を呼ばれた",
@@ -59,6 +64,11 @@ def provider(request):
     if mode == "refused":
         return httpx.Response(400, json={"error": "context too long"})
     text = json.dumps(content, ensure_ascii=False)
+    if mode == "length":  # thinking used up the room: no answer, asked plainly or asked to think less
+        if body.get("stream"):
+            chunk = "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}) + "\n\ndata: [DONE]\n\n"
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunk.encode())
+        return httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
     if body.get("stream"):
         chunk = "data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\ndata: [DONE]\n\n"
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunk.encode())
@@ -140,7 +150,8 @@ breaking = {"archive": False}
 
 
 def execute_unless_broken(sql, params=()):
-    if breaking["archive"] and "status='done'" in sql:
+    done = "status='done'" in sql or (sql.startswith("UPDATE meetings SET status=?") and params[:1] == ("done",))
+    if breaking["archive"] and done:
         raise sqlite3.OperationalError("database or disk is full")
     return execute(sql, params)
 
@@ -164,7 +175,25 @@ def hurried():
     return {"hurried": pipeline.hurried.is_set()}
 
 
-for name, call in (("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+def unchecked():
+    """The connection is not in use: its last check failed."""
+    pipeline.llm._valid, pipeline.llm.check_error = False, "timeout"
+    pipeline._pub_state()
+    return {}
+
+
+def event(kind: str, uid: int = 0):
+    """An event on its own, for what the window does when nothing follows it."""
+    extra = {"kind": "RESPOND", "by": "A", "question": "q", "question_src": "q", "lane": "name",
+             "created_at": time.time()} if kind == "intervention_pre" else {"reason": "none"}
+    bus.publish({"type": kind, "uid": uid, **extra}, store=False)
+    return {}
+
+
+if os.environ.get("E2E_DESKTOP"):
+    app.router.routes.insert(0, APIRoute("/api/desktop/onboarding", lambda: {"completed": True}, methods=["GET"]))
+
+for name, call in (("unchecked", unchecked), ("event", event), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access

@@ -63,6 +63,37 @@ try {
       }
 
       await openWindow(page, BASE, codes.E2E_CODE_BROWSER)
+      // The switch follows the address until it is set by hand, and only then is it kept.
+      const elsewhere = async () => (await (await call('/api/ai/less-thinking?base_url=https://api.example.com/v1')).json()).on
+      const openForm = async () => {
+        await page.locator('.nav-foot .navlink').click()
+        await page.locator('.settings-dialog .subtab').nth(1).click()
+      }
+      const box = page.locator('.settings-dialog .ai-settings input[type=checkbox]')
+      const address = page.locator('.settings-dialog .ai-settings input[type=url]')
+      const stands = (on) => page.waitForFunction((v) => document.querySelector('.settings-dialog .ai-settings input[type=checkbox]')?.checked === v, on)
+      const save = async () => {
+        await page.locator('.settings-dialog .ai-actions button.primary').click()
+        await page.locator('.settings-dialog .ai-status.success').waitFor()
+      }
+      await openForm()
+      await stands(false)
+      await address.fill('https://api.example.com/v1')
+      await stands(true)
+      await address.fill('http://127.0.0.1:9/v1')
+      await stands(false)
+      await save()
+      assert.equal(await elsewhere(), true, 'saving does not turn a default into a choice')
+      await box.click()
+      await stands(true)
+      await box.click()
+      await stands(false)
+      await address.fill('https://api.example.com/v1')
+      await stands(false)  // set by hand: the address no longer moves it
+      await address.fill('http://127.0.0.1:9/v1')
+      await save()
+      assert.equal(await elsewhere(), false, 'what was set by hand is kept')
+      await page.locator('.settings-dialog .drawer-x').click()
       await test('old_alert')
       await page.locator('.start-btn').click()
       await page.locator('.live').waitFor()
@@ -100,6 +131,87 @@ try {
       assert.equal(await page.locator('[data-notice^="no-captions"]').count(), 0, 'the hint stays after captions')
       await shot('6-alert-missed')
 
+      // Thinking used up the room: asked once more, then the card says so and leads to the switch.
+      await test('mode?kind=alert&value=length')
+      await page.waitForTimeout(13000)  // a second name call, not a repeat of the first
+      await test('say')
+      const dead = page.locator('.iv-card.cancelled').filter({ hasText: T.cardOutOfRoom })
+      await dead.waitFor({ timeout: 15000 })
+      await shot('6b-out-of-room')
+      await dead.getByRole('button', { name: T.openAiSettings }).click()
+      const theSwitch = page.locator('.settings-dialog .ai-settings input[type=checkbox]')
+      await theSwitch.waitFor()
+      await page.waitForFunction(() => document.activeElement?.type === 'checkbox')
+      assert.equal(await theSwitch.isChecked(), false, 'off for a server on this computer')
+      assert.equal(await theSwitch.isDisabled(), false, 'it can be set during a meeting')
+      await theSwitch.click()
+      await page.waitForFunction(() => document.querySelector('.settings-dialog .ai-settings input[type=checkbox]').checked)
+      assert.equal((await (await call('/api/ai/connection')).json()).less_thinking, true)
+      await shot('6c-switch')
+      assert.ok((await theSwitch.boundingBox()).width < 30, 'the box is not stretched across the form')
+      // A connection that was not in use is checked again, and a failure is said, not "saved".
+      await test('unchecked')
+      await test('mode?kind=check&value=down')
+      await theSwitch.click()
+      await page.locator('.settings-dialog .ai-status.error').first().waitFor()
+      assert.equal(await page.locator('.settings-dialog .ai-status.success').count(), 0)
+      await shot('6c2-check-failed')
+      await test('mode?kind=check&value=good')
+      await theSwitch.click()
+      await page.locator('.settings-dialog .ai-status.success').waitFor()
+      assert.equal((await (await call('/api/ai/connection')).json()).available, true)
+      await theSwitch.click()
+      await page.waitForFunction(() => { const box = document.querySelector('.settings-dialog .ai-settings input[type=checkbox]'); return !box.checked && !box.matches(':disabled') })
+      await page.locator('.settings-dialog .drawer-x').click()
+
+      // The card lies beside or over "End meeting": its ✕ has to take a real click.
+      const onTop = (selector) => page.evaluate((s) => {
+        const box = document.querySelector(s).getBoundingClientRect()
+        const at = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        return at === document.querySelector(s) || document.querySelector(s).contains(at)
+      }, selector)
+      const covered = []
+      for (const [width, height] of [[1200, 780], [1000, 700], [800, 600], [600, 600]]) {  // 1200×780: the Mac window
+        await page.setViewportSize({ width, height })
+        await page.waitForTimeout(300)
+        if (!(await onTop('.end-btn'))) covered.push(`${width}×${height}`)
+        assert.ok(await onTop('.iv-dock .iv-card .x'), `nothing lies over the ✕ at ${width}×${height}`)
+        if (ui === 'zh') await shot(`6e-card-${width}`)
+      }
+      await page.setViewportSize({ width: 1200, height: 780 })
+      await page.waitForTimeout(300)
+      const x = await page.locator('.iv-dock .iv-card .x').boundingBox()
+      await page.mouse.click(x.x + x.width / 2, x.y + x.height / 2)
+      await page.locator('.iv-dock').waitFor({ state: 'detached' })
+      for (const [width, height] of [[600, 600], [800, 600], [1200, 780], [1280, 860]]) {
+        await page.setViewportSize({ width, height })
+        await page.waitForTimeout(300)
+        assert.ok(await onTop('.end-btn'), `"End meeting" can be pressed once the card is closed, at ${width}×${height}`)
+      }
+      console.log(ui, 'card over "End meeting" at', covered.join(' ') || 'no size tried', '; ✕ closes it: true')
+      await page.locator('[data-notice="alert-missed"] button').click()
+      await page.locator('.settings-dialog .ai-settings').waitFor()
+      await page.locator('.settings-dialog .drawer-x').click()
+      await test('event?kind=translation_missed')
+      await shows('[data-notice="translation-missed"]', T.translationMissed)
+      await shot('6d-translation-missed')
+
+      // A card whose answer and failure are both lost does not wait for ever.
+      const late = await context.newPage()
+      await late.clock.install()
+      await late.goto(BASE)
+      await late.locator('.live').waitFor()
+      await late.waitForTimeout(1500)
+      await test('event?kind=intervention_pre&uid=990001')
+      await late.locator('.iv-card.pending').waitFor()
+      await late.clock.fastForward('03:01')
+      await late.locator('.iv-card.cancelled').waitFor()
+      assert.equal(await late.locator('.iv-card.pending:not(.cancelled)').count(), 0)
+      await late.close()
+      await test('event?kind=intervention_cancel&uid=990001')
+      await page.locator('.iv-dock .iv-card .x').click()
+      await test('mode?kind=alert&value=good')
+
       // A reply in another attitude that does not come.
       await test('mode?kind=alert&value=good')
       await test('mode?kind=stances&value=timeout')
@@ -121,7 +233,7 @@ try {
       await page.locator('.navlink').nth(1).click()
       await page.locator('.hist-item').filter({ hasNotText: 'old meeting' }).first().click()
       await shows('[data-notice="summary-failed"]', T.summaryReason_rejected)
-      await shows('[data-notice="summary-failed"]', T.summaryUnaffected)
+      await shows('[data-notice="summary-failed"]', T.transcriptUnaffected)  // not recorded, the default
       await shot('9-history-summary-failed')
       await test('mode?kind=summary&value=good')
       await page.locator('[data-notice="summary-failed"] button').click()

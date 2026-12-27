@@ -442,6 +442,11 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
               <MeetingMemo meetingId={d.meeting.id} />
             </div>
+            {d.recording === 'lost' && (
+              <div className="card summary-failed" role="alert" data-notice="recording-lost">
+                <strong>{T(d.text_kept ? 'recordingLostTextKept' : 'recordingLost')}</strong>
+              </div>
+            )}
             {d.meeting.summary_error && (() => {
               const busy = retrying === d.meeting.id || summarizing.includes(d.meeting.id)
               const code = retryError || d.meeting.summary_error
@@ -450,7 +455,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
                 <div className="card summary-failed" role="alert" data-notice="summary-failed">
                   <strong>{T(incomplete ? 'summaryIncompleteTitle' : 'summaryFailedTitle')}</strong>
                   <div>{code === 'busy' ? T('summaryBusy') : T(summaryReasonKey(code))}{needsProxyNote(code, llmLocal) ? ' ' + T('proxyNote') : ''}</div>
-                  {!incomplete && <div className="hint">{T('summaryUnaffected')}</div>}
+                  {!incomplete && <div className="hint">{T(d.recording === 'saved' ? 'summaryUnaffected' : 'transcriptUnaffected')}</div>}
                   <button className="primary" disabled={busy} onClick={retrySummary}>{T(busy ? 'summaryRetrying' : 'summaryRetry')}</button>
                 </div>
               )

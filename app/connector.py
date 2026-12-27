@@ -313,7 +313,7 @@ class Connector:
         request, life = self.request, self.lifecycle
         if self.waiting or (request and request["status"] in ("waiting", "starting")):
             return True  # a question to be answered
-        if pipeline.boot_error or pipeline.unsaved_recording or self.notice:
+        if pipeline.boot_error or pipeline.unsaved_recording or pipeline.recording_notices or self.notice:
             return True  # said until it has been seen
         if self.lines_said and pipeline.unsaved:
             return True
@@ -586,11 +586,11 @@ class Connector:
                 self._attention(True)  # a recording that could not be written is told of
             row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
-            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
+            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_dropped:
                 store.set_verdict(uuid, False, "error", recording_lost=lost)
                 return
             reason = cut_off or ("quit" if quitting else "")
-            if not reason and row["missing_audio"]:  # written down to the last line, of the sound there was
+            if not reason and row.get("missing_audio"):  # written down to the last line, of the sound there was
                 reason = "no_computer_sound" if "computer" in row["missing_audio"] else "no_microphone"
             if pipeline._unsaved_of(mid):
                 # Not whole while a line waits. Kept, to be judged again when all are in.
@@ -727,7 +727,7 @@ class Connector:
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
             "recording_failed": self._recording_failed(row),  # says nothing about the lines
             "unsaved_lines": pipeline._unsaved_of(mid),  # said, and not yet in the database: being tried again
-            "missing_audio": [part for part in (row["missing_audio"] or "").split(",") if part],
+            "missing_audio": [part for part in (row.get("missing_audio") or "").split(",") if part],
             # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.
             "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] == "silent",
             "title": row["title"] or (pipeline.live_title() if running else ""),

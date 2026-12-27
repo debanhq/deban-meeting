@@ -193,6 +193,29 @@ print(json.dumps([round(m["duration"], 1), round(m["ended_at"] - m["started_at"]
 """, data)
                 self.assertEqual(out, [expected, expected], record)
 
+    def test_said_lost_when_it_could_not_be_written_and_saved_once_the_copy_has_given_it_back(self):
+        # 1.0.4's notice and the running copy together: told at the time, taken back at the next start.
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            now = self.run_app("""
+mid = begin()
+hear(mid, 2.0)
+def full(*a, **k):
+    raise OSError(28, "No space left on device")
+pipeline.recorder.save_segment = full
+end()
+time.sleep(.3)
+print(json.dumps([[n["id"] for n in client.get("/api/status").json()["recording_lost"]],
+                  client.get(f"/api/meeting/{mid}").json()["recording"], client.get("/api/status").json()["not_saved"]]))
+""", data)
+            self.assertEqual(now, [[1], "lost", ""])          # once, and in 1.0.4's words
+            later = self.run_app("""
+boot()
+status = client.get("/api/status").json()
+print(json.dumps([status["recording_lost"], client.get("/api/meeting/1").json()["recording"], status["not_saved"], len(segments(1))]))
+""", data)
+            self.assertEqual(later, [[], "saved", "", 1])
+
     def test_killed_after_the_recording_was_written_but_before_it_was_listed(self):
         with tempfile.TemporaryDirectory() as folder:
             data = pathlib.Path(folder)
@@ -390,7 +413,10 @@ partial_audio.recover(db, pipeline.recorder)     # at a start
 print(json.dumps([deleted, purged, sorted(p.name for p in audio.glob("*tmp*"))]))
 """)
         kept = ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "meeting-10.wav.tmp", "my-meeting-1.wav.tmp", "notes.tmp"]
-        self.assertEqual(out, [kept, kept, ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "my-meeting-1.wav.tmp", "notes.tmp"]])
+        # In Recently deleted everything stays, to be restored with; erasing takes this meeting's.
+        everything = sorted([*kept, "meeting-1-p1.wav.tmp", "meeting-1.wav.tmp"])
+        self.assertEqual(out, [everything, kept,
+                               ["meeting-1-p2.wav.tmp", "meeting-1.wav.tmp.keep", "my-meeting-1.wav.tmp", "notes.tmp"]])
 
     @unittest.skipIf(os.name == "nt", "file modes")
     def test_a_recordings_folder_that_cannot_be_read_never_stops_a_start(self):

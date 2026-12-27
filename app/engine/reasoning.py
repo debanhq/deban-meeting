@@ -91,6 +91,11 @@ def no_commitment_rule():
     return text.format(example=HOLDING_REPLY.get(meeting, HOLDING_REPLY["en"]))
 
 
+def alert_limits():
+    """Output tokens and seconds for judging one caption; more with an explanation."""
+    return {"max_tokens": 1400, "timeout": 30.0} if explain.native_language() else {"max_tokens": 700, "timeout": 20.0}
+
+
 class ReasoningEngine:
     def __init__(self, llm, speakers):
         self.llm = llm
@@ -241,13 +246,12 @@ class ReasoningEngine:
         src = src_name()
         system = f"{localization.localized_prompt('opportunity', _system_prompt(src), src=src)}\n\n{no_commitment_rule()}"
         native = explain.native_language()
-        limits = {"max_tokens": 700, "timeout": 20.0}
+        limits = alert_limits()
         judged = []
         stored, published = [], []  # the alert written for this answer, and whether it went out
         options = {}
         if native:
             system = f"{system}\n\n{explain.instructions('opportunity', native)}"
-            limits = {"max_tokens": 1400, "timeout": 30.0}
 
             tried = []
 
@@ -575,9 +579,12 @@ class ReasoningEngine:
         """Output tokens and seconds for the replies in the other attitudes."""
         return (1800, 45.0) if explain.native_language() else (900, 25.0)
 
-    def give_up_on_stances(self, iv_id, uid):
+    def give_up_on_stances(self, iv_id, uid, reason=""):
         """Mark the attitudes that have no reply, so none is shown as still coming."""
-        self._store_explanation(iv_id, uid, stances={style: {"failed": True} for style in self.STYLES})
+        replies = self._store_explanation(iv_id, uid, stances={style: {"failed": True} for style in self.STYLES})
+        if reason and replies:  # also on those given up on already, at the time limit
+            self._store_explanation(iv_id, uid, fields={style: {"reason": reason}
+                                                        for style, reply in replies.items() if reply.get("failed")})
 
     def expand_stances(self, iv_id):
         iv = db.query_one("SELECT * FROM interventions WHERE id=?", (iv_id,))
