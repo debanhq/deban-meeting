@@ -12,7 +12,7 @@
 - When you quit while speech is still to be written down, Deban says how much and lets you wait for it or quit now, and asks again if waiting gets nowhere. Before, it gave up after two minutes without saying so.
 - A meeting that cannot be written to the database when it ends is no longer reported as saved. A summary made while lines were still waiting says so and can be made again.
 - A recording that cannot be written no longer leaves half a file on the disk.
-- **When a recording you asked for was not saved, the meeting now says so:** when it ends, on its page in History, and at the next start if Deban quit or stopped in the middle. History no longer says that a recording is unaffected when there is none. A recording can still be lost on a full disk or when Deban stops during a meeting; this is to be fixed in 1.0.5.
+- **When a recording you asked for was not saved, the meeting now says so:** when it ends and on its page in History. After Deban quit or stopped, the next start says so only for the last meeting and for meetings that were cut off, and only if they have captions. History no longer says that a recording is unaffected when there is none. A recording can still be lost on a full disk or when Deban stops during a meeting; this is to be fixed in 1.0.5.
 - Windows: Deban now also reads the switch “Let apps access your microphone”. With it off, the microphone could not be used and nothing said so; only the other side was recorded.
 - After 30 seconds without captions, the meeting says whether any sound is arriving from the computer and what to check.
 - Ending a meeting in which nothing was said now says that no speech was recorded, instead of “saved”. A recording is kept as before.

@@ -169,6 +169,7 @@ class Pipeline:
         self.recognised = {}  # ended meeting -> set once its last lines are in the database
         self.recording_lost = set()  # ended meetings whose recording could not be written
         self.recording_short = set()  # or had too little sound for one to be written
+        self.lines_dropped = set()  # meetings with speech that failed on its way to a line
         self.recording_notices = {}  # meeting -> what the window says about its lost recording
         self.quitting = False
         self._quit_lock = threading.Lock()
@@ -649,6 +650,8 @@ class Pipeline:
             transcription_done = threading.Event()
             self.transcribe_q.put((None, None, None, transcription_done))
             snap = self.recorder.stop_snapshot()
+            self.written[mid] = threading.Event()  # before it stops being the live one
+            self.recognised[mid] = threading.Event()
             self.state = "idle"
             self.meeting_id = None
             buf, self.topic_buffer = self.topic_buffer, []
@@ -658,8 +661,6 @@ class Pipeline:
                    "by_user": by_user, "cut_off": cut_off, "ended": db.now()}
             self.ended_ctx[mid] = ctx
             self.archiving_ids.add(mid)
-            self.written[mid] = threading.Event()
-            self.recognised[mid] = threading.Event()
             self._pause_started = None
             self.meeting_terms = []
             self.meeting_rules = []
@@ -773,6 +774,7 @@ class Pipeline:
     def _archive(self, mid, buf, snap, ctx, transcription_done):
         self.llm.set_meeting_ctx(mid)
         warning = None  # why it ended on its own, said instead of "saved"
+        told = False  # whether the window has been told about the recording
         try:
             # The recording first: it is held only in memory, and what follows can
             # take minutes, fail, or be cut short by quitting.
@@ -795,6 +797,10 @@ class Pipeline:
                 time.sleep(0.2)
             if self.hurried.is_set():
                 return  # left unfinished: the next start finishes it from what is written
+            # Now, not after the summary, which can take minutes.
+            told = True
+            if self._note_lost_recording(mid):
+                self._pub_state()
             lines_missing = self._unsaved_of(mid)
             heard = self._unsaved_of(mid) or \
                 db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
@@ -859,7 +865,8 @@ class Pipeline:
             self.ended_ctx.pop(mid, None)
             self.written[mid].set()  # also when it failed: there is nothing left to wait for
             self.recognised[mid].set()
-            self._note_lost_recording(mid)
+            if not told:
+                self._note_lost_recording(mid)
             self._pub_state()
 
     def recording_of(self, mid):
@@ -874,28 +881,51 @@ class Pipeline:
         return "" if state == "lost" and mid in self.recording_short else state
 
     def text_kept(self, mid):
-        """Whether "the text is still there" can be said: there are lines, all written."""
+        """Whether "the text is still there" can be said: every line was seen to be
+        written. Only the run that ended the meeting can have seen that: lines that
+        were waiting when a process ended are gone without a trace."""
         recognised = self.recognised.get(mid)
-        if self._unsaved_of(mid) or (recognised and not recognised.is_set()):
+        if not recognised or not recognised.is_set() or self.hurried.is_set() \
+                or mid in self.lines_dropped or self._unsaved_of(mid):
             return False
         return bool(db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)))
 
     def _note_lost_recording(self, mid):
-        """Has the window say that this meeting's recording is not there, if so."""
+        """Has the window say that this meeting's recording is not there, if so.
+        Returns whether it does."""
         notice = {"id": mid, "at": 0, "title": "", "text": False}
         try:
             if self.recording_of(mid) != "lost":
-                return
+                return False
             m = db.query_one("SELECT title, started_at FROM meetings WHERE id=?", (mid,))
             if not m:
-                return
+                return False
+            if self._notice_key(mid, m["started_at"]) in config.get("recording_lost_seen"):
+                return False  # closed already; History goes on saying it
             title = m["title"] or self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]))
             notice.update(at=m["started_at"], title=title, text=self.text_kept(mid))
         except Exception as e:  # said without them when the failure was seen here
             log.warning("recording of meeting %s: not all could be looked up: %s", mid, describe(e))
             if mid not in self.recording_lost:
-                return
+                return False
         self.recording_notices[mid] = notice
+        return True
+
+    @staticmethod
+    def _notice_key(mid, started_at):
+        return f"{mid}:{int(started_at)}"  # the time too: another database counts from 1 again
+
+    def recording_notice_seen(self, mid):
+        """The window closed the notice: not to be shown at a later start."""
+        notice = self.recording_notices.pop(mid, None)
+        if not notice:
+            return
+        seen = [*config.get("recording_lost_seen"), self._notice_key(mid, notice["at"])]
+        try:
+            config.update({"recording_lost_seen": seen[-50:]})
+        except OSError as e:  # closed for this run, and shown again at the next start
+            log.warning("that a notice was closed could not be saved: %s", describe(e))
+        self._pub_state()
 
     def _note_recordings_lost_before(self, orphans):
         """At a start, for meetings nobody may have been told about: those that were
@@ -1583,6 +1613,7 @@ class Pipeline:
             try:
                 self._process_segment(mid, channel, started_at, audio)
             except Exception:
+                self.lines_dropped.add(mid)
                 log.exception("asr segment failed")
             finally:
                 if not self._counted_as_waiting:
