@@ -25,6 +25,7 @@ import uvicorn
 from fastapi.routing import APIRoute
 
 from app import config, consent, db
+from app.events import bus
 from app.llm import _connection
 from app.server import app, pipeline
 
@@ -59,6 +60,11 @@ def provider(request):
     if mode == "refused":
         return httpx.Response(400, json={"error": "context too long"})
     text = json.dumps(content, ensure_ascii=False)
+    if mode == "length":  # thinking used up the room: no answer, asked plainly or asked to think less
+        if body.get("stream"):
+            chunk = "data: " + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}) + "\n\ndata: [DONE]\n\n"
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunk.encode())
+        return httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
     if body.get("stream"):
         chunk = "data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\ndata: [DONE]\n\n"
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=chunk.encode())
@@ -164,7 +170,15 @@ def hurried():
     return {"hurried": pipeline.hurried.is_set()}
 
 
-for name, call in (("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+def event(kind: str, uid: int = 0):
+    """An event on its own, for what the window does when nothing follows it."""
+    extra = {"kind": "RESPOND", "by": "A", "question": "q", "question_src": "q", "lane": "name",
+             "created_at": time.time()} if kind == "intervention_pre" else {"reason": "none"}
+    bus.publish({"type": kind, "uid": uid, **extra}, store=False)
+    return {}
+
+
+for name, call in (("event", event), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access

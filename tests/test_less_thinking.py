@@ -93,7 +93,7 @@ plain = added()[0]
 use("compatible", base_url=LOCAL, less_thinking=True)
 asked = added()[0]
 use("openai", less_thinking=True)
-print(json.dumps([plain, asked, added()[0], pipeline.llm.connection.less_thinking]))
+print(json.dumps([plain, asked, added()[0], "less_thinking" in pipeline.llm.connection.public()]))
 """)
         self.assertEqual(out, [[{}, 1400], [BOTH, 4000], [{}, 1400], False])
 

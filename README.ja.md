@@ -169,7 +169,7 @@ Web 版ではブラウザのタブ共有で音声を取得し、デスクトッ�
 
 ## AI を接続する
 
-**設定 → AI 接続**を開き、OpenAI、Anthropic、Google Gemini、Grok、Kimi、DeepSeek、OpenRouter、OpenCode Zen、または OpenAI API 互換サービスを選びます。モデル ID と API Key を入力し、接続をテストして保存します。OpenAI API 互換サービスでは API Base URL も入力します。ローカルサービスの例は `http://127.0.0.1:11434/v1` です。リモート URL には HTTPS を使用します。
+**設定 → AI 接続**を開き、OpenAI、Anthropic、Google Gemini、Grok、Kimi、DeepSeek、OpenRouter、OpenCode Zen、または OpenAI API 互換サービスを選びます。モデル ID と API Key を入力し、接続をテストして保存します。OpenAI API 互換サービスでは API Base URL も入力します。ローカルサービスの例は `http://127.0.0.1:11434/v1` です。リモート URL には HTTPS を使用します。外部の OpenAI API 互換サービスでは、通知が間に合うように**考える量を減らして速く**が最初からオンです。このパソコンや同じネットワーク内のサーバーではオフです。以前のバージョンで保存した接続も同じ初期値になります。
 
 Key はデータフォルダの `ai-connection.json` に暗号化せず（平文で）保存されます。macOS ではご自身のアカウントだけがこのファイルを読めます。Windows ではユーザーフォルダの権限に従うため、そのパソコンの管理者も読めます。キーチェーンや Windows 資格情報マネージャーは使いません。`.deban` アーカイブには含まれません。
 
