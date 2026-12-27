@@ -4,6 +4,7 @@
 
 - **macOS, updating from 1.0.4: the first meeting asks once more for permission to record sound.** The computer’s sound is now recorded through the system’s audio recording permission instead of screen recording, and macOS treats it as a new one.
 - When the speech model cannot be prepared, the window now tells you the cause if it is known. If the download is incomplete or a file is damaged, **Retry** downloads only what is missing or damaged. If the files are fine but the model will not load, the window says that downloading again will not help and suggests closing apps that use a lot of memory. Before, it told you to check your connection in every case. A damaged speaker recognition model is now downloaded again too.
+- **When the disk is nearly full, the text of a meeting comes before its recording.** With less than 500 MB free on the disk that holds your data, recording stops for the rest of that meeting, and the window says when it stopped. Captions and the transcript are still saved. A meeting started with less than that is not recorded; your recording setting stays as it is. If captions can no longer be written, **Copy all text** lets you paste the whole transcript somewhere else, and the captions still waiting are saved once you free up space, as long as Deban Meeting is still running. A recording that has not been written yet can still be lost if Deban Meeting quits before there is room for it.
 
 ## 1.0.4
 
