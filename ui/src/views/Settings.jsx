@@ -31,7 +31,7 @@ function Switch({ checked, onChange }) {
   )
 }
 
-export default function Settings({ mode, llmOn }) {
+export default function Settings({ mode, llmOn, initialTab }) {
   const live = mode && mode !== 'idle'
   const [cfg, setCfg] = useState(null)
   const [prof, setProf] = useState(null)
@@ -40,7 +40,7 @@ export default function Settings({ mode, llmOn }) {
   const [savedCfg, flashCfg] = useSaved()
   const [savedProf, flashProf] = useSaved()
   const [savedGl, flashGl] = useSaved()
-  const [tab, setTab] = useState('general')
+  const [tab, setTab] = useState(initialTab || 'general')
   const [version, setVersion] = useState(null)
   const [consent, setConsent] = useState(null)
   const [permissionError, setPermissionError] = useState(false)
@@ -186,7 +186,7 @@ export default function Settings({ mode, llmOn }) {
       </>
       )}
 
-      {tab === 'ai' && <AISettings live={live} />}
+      {tab === 'ai' && <AISettings live={live} toSwitch={initialTab === 'ai'} />}
 
       {tab === 'personal' && (
       <>

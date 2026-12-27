@@ -17,7 +17,7 @@ from test_data_layer import ROOT, run
 OTHER_DELETIONS = {
     ("consent.py", "_save"),                  # its own temporary file
     ("db.py", "_remove"),                     # files listed from backups/
-    ("llm.py", "save"),                       # its own temporary file
+    ("llm.py", "_write"),                     # its own temporary file
     ("llm.py", "clear"),                      # ai-connection.json
     ("logging_setup.py", "remove_old_logs"),  # app.log*
     ("models.py", "ensure"),                  # downloaded model files
