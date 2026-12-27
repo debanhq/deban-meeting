@@ -174,6 +174,25 @@ boot()   # a second start finds nothing more to do
             self.assertEqual(out, ["done", 3.0, [3.0], 200, 44 + 3 * 16000 * 2, {}])
             self.assertEqual(self.run_app("print(json.dumps(len(segments(1))))", data), 1)
 
+    def test_a_meeting_taken_up_again_is_as_long_as_what_was_heard_and_said(self):
+        for record, expected in ((True, 12.0), (False, 7.0)):
+            with tempfile.TemporaryDirectory() as folder:
+                data = pathlib.Path(folder)
+                self.crash(data, """
+mid = begin(record=%s)
+hear(mid, 12.0)
+began = db.query_one("SELECT started_at FROM meetings WHERE id=?", (mid,))["started_at"]
+db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": 0.1, "end_time": 7.1,   # one long first line
+                         "ts": began, "lang": "ja", "text": "a line"})
+print("ready-to-die")
+""" % record)
+                out = self.run_app("""
+boot()
+m = db.query_one("SELECT duration, started_at, ended_at FROM meetings WHERE id=1")
+print(json.dumps([round(m["duration"], 1), round(m["ended_at"] - m["started_at"], 1)]))
+""", data)
+                self.assertEqual(out, [expected, expected], record)
+
     def test_killed_after_the_recording_was_written_but_before_it_was_listed(self):
         with tempfile.TemporaryDirectory() as folder:
             data = pathlib.Path(folder)

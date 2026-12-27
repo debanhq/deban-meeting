@@ -334,9 +334,15 @@ class Pipeline:
         """Meetings still marked live: Deban went away in the middle of them."""
         held = partial_audio.held()
         for m in db.query("SELECT id, started_at, memo FROM meetings WHERE status='live'"):
+            # It was still going when the last line had been said (ts is when a line began),
+            # and for as long as what was recorded of it.
             last = db.query_one(
-                "SELECT MAX(ts) t FROM utterances WHERE meeting_id=?", (m["id"],))
+                "SELECT MAX(ts + MAX(0, end_time - start_time)) t FROM utterances WHERE meeting_id=?", (m["id"],))
+            sound = db.query_one(
+                "SELECT MAX(start_off + duration) t FROM audio_segments WHERE meeting_id=?", (m["id"],))
             ended = (last and last["t"]) or m["started_at"]
+            if sound and sound["t"]:
+                ended = max(ended, m["started_at"] + sound["t"])
             n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (m["id"],))["c"]
             if n == 0 and m["id"] in held:
                 # Its only sound is a copy that could not be made into a recording yet: not an empty meeting.
