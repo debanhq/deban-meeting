@@ -655,6 +655,7 @@ export default function App() {
             <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
+                  computerSaid={!!sound.computer} micSaid={!!sound.microphone}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
                   showIv={(iv) => setCurrentIv(iv)} />

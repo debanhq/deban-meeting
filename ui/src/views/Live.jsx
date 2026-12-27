@@ -30,7 +30,7 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem }) {
+export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem, computerSaid, micSaid }) {
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -170,9 +170,9 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, iv
     return <Home mode={mode} ctl={ctl} goHistory={goHistory} llmOn={llmOn} llmError={llmError} llmLocal={llmLocal} aiPending={aiPending} />
   }
   const platform = macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser'
-  const hint = captionHint({ elapsed: elapsedRef.current, captions: utts.length, sysHeard })
+  const hint = captionHint({ elapsed: elapsedRef.current, captions: utts.length, sysHeard, computerSaid })
   const check = captionCheck(hint, platform)
-  const micText = micMessage(micProblem, platform)
+  const micText = micMessage(micProblem, platform, micSaid)
   const onReassign = async (u) => {
     const { pickSpeaker } = await import('../components/splitFlow.js')
     const v = await pickSpeaker(api, modal, T, u.spk, meetingId, post)

@@ -5,8 +5,11 @@ export const CAPTION_WAIT_SEC = 30
 // The hint shown in place of "waiting" once a meeting has had no caption for a while.
 // `elapsed` is the recorded time, so it stands still during a pause.
 // B: nothing from the computer. C: sound, but nothing recognised. A: it cannot be told.
-export function captionHint({ elapsed, captions, sysHeard }) {
+// Where the capture has said why the computer's sound is missing, that notice stands
+// alone: A and B would only say the same, with less known.
+export function captionHint({ elapsed, captions, sysHeard, computerSaid = false }) {
   if (captions > 0 || !(elapsed >= CAPTION_WAIT_SEC)) return null
+  if (computerSaid && sysHeard !== true) return null
   if (typeof sysHeard !== 'boolean') return 'A'
   return sysHeard ? 'C' : 'B'
 }
@@ -17,8 +20,9 @@ export function captionCheck(hint, platform) {
   return platform === 'mac' ? 'captionCheckMac' : platform === 'windows' ? 'captionCheckWindows' : null
 }
 
-export function micMessage(problem, platform) {
-  if (!problem) return null
+// `said`: the capture's own notice about the microphone is up, which is enough.
+export function micMessage(problem, platform, said = false) {
+  if (!problem || said) return null
   if (platform === 'mac') return 'micMac'
   if (platform === 'windows') return problem === 'denied' ? 'micDeniedWindows' : 'micUnavailableWindows'
   return 'micBrowser'

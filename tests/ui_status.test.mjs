@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   CAPTION_WAIT_SEC, captionCheck, captionHint, isLocalAddress, micMessage, needsProxyNote, stanceGivenUp, summaryReasonKey,
 } from '../ui/src/liveStatus.js'
@@ -116,4 +117,16 @@ test('the Windows microphone hints name all three system switches', () => {
   for (const [lang, names] of Object.entries(switches))
     for (const key of ['desktopWindowsMicSettings', 'micDeniedWindows'])
       for (const name of names) assert.ok(STATUS_STRINGS[lang][key].includes(name), `${lang} ${key} ${name}`)
+})
+
+test('one notice for one missing sound: the capture\'s, which knows why', () => {
+  for (const sysHeard of [false, null, undefined]) {
+    assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard, computerSaid: true }), null)
+  }
+  assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard: true, computerSaid: true }), 'C')  // another matter
+  assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard: false, computerSaid: false }), 'B')
+  assert.equal(micMessage('unavailable', 'mac', true), null)
+  assert.equal(micMessage('unavailable', 'mac', false), 'micMac')
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  assert.ok(app.includes('computerSaid={!!sound.computer} micSaid={!!sound.microphone}'))
 })
