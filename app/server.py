@@ -488,6 +488,12 @@ def meeting_detail(mid: int):
     return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid)}
 
 
+@app.post("/api/meeting/{mid}/recording-notice/seen")
+def recording_notice_seen(mid: int):
+    pipeline.recording_notice_seen(mid)
+    return {"ok": True}
+
+
 @app.post("/api/meeting/{mid}/summary")
 def meeting_summary_retry(mid: int):
     reason = pipeline.retry_summary(mid)

@@ -115,7 +115,7 @@ next_start()
 notice = client.get("/api/status").json()["recording_lost"][0]
 print(json.dumps([said(1), notice["title"] == db.query_one("SELECT title FROM meetings WHERE id=1")["title"] != ""]))
 """)
-        self.assertEqual(out, [["lost", [True]], True])
+        self.assertEqual(out, [["lost", [False]], True])
 
     def test_a_full_disk_the_database_cannot_be_written_to_either(self):
         out = self.app("""
@@ -149,7 +149,8 @@ print(json.dumps([said(mid), status]))
 next_start()
 print(json.dumps(said(1)))
 """)
-        self.assertEqual(again, ["lost", [True]])
+        # The waiting line went with the process, and nothing on disk says there was one.
+        self.assertEqual(again, ["lost", [False]])
 
     def test_after_quitting_it_is_said_at_the_next_start(self):
         self.app("""
@@ -163,7 +164,7 @@ print(json.dumps(None))
 next_start()
 print(json.dumps([db.query_one("SELECT status FROM meetings WHERE id=1")["status"], said(1)]))
 """)
-        self.assertEqual(out, ["done", ["lost", [True]]])
+        self.assertEqual(out, ["done", ["lost", [False]]])
         # Once a later meeting has its recording, the earlier one is only said in History.
         later = self.app("""
 end(meeting())
@@ -174,6 +175,85 @@ print(json.dumps(None))
 next_start()
 print(json.dumps(said(1)))
 """), ["lost", []])
+
+    def test_a_closed_notice_stays_closed_at_later_starts(self):
+        # Closed during the next meeting, when other settings cannot be changed.
+        out = self.app("""
+disk_full()
+lost = meeting()
+end(lost)
+disk_full(False)
+meeting()
+status = client.post(f"/api/meeting/{lost}/recording-notice/seen").status_code
+print(json.dumps([status, said(lost)]))
+""")
+        self.assertEqual(out, [200, ["lost", []]])
+        # The meeting left live has its recording lost too: that one was not closed.
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps([said(1), said(2)]))
+"""), [["lost", []], ["lost", [False]]])
+
+    def test_closing_a_notice_on_a_full_disk_keeps_the_settings(self):
+        out = self.app("""
+disk_full()
+lost = meeting()
+end(lost)
+config.update({"self_name": "デバン"})
+settings = (data / "config.json").read_bytes()
+def refuse(path, text, **kwargs):
+    with open(path, "w"):  # as a full disk does: the file is there and nothing is in it
+        pass
+    raise OSError(errno.ENOSPC, "No space left on device")
+write_text, pathlib.Path.write_text = pathlib.Path.write_text, refuse
+status = client.post(f"/api/meeting/{lost}/recording-notice/seen").status_code
+pathlib.Path.write_text = write_text
+print(json.dumps([status, said(lost), (data / "config.json").read_bytes() == settings,
+                  [p.name for p in data.glob("*.tmp")]]))
+""")
+        self.assertEqual(out, [200, ["lost", []], True, []])
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps(said(1)))
+"""), ["lost", [False]])
+
+    def test_it_is_said_before_the_summary_is_made(self):
+        out = self.app("""
+asked = threading.Event()
+class Hanging:
+    available = local = True
+    label = check_error = ""
+    notice_pending = can_think_less = False
+    def set_meeting_ctx(self, mid): pass
+    def chat_json(self, *a, **k):
+        asked.set()
+        threading.Event().wait()
+
+pipeline.llm = Hanging()
+disk_full()
+mid = meeting(lines=((1.0, 3.0), (4.0, 6.0), (7.0, 9.0)))
+pipeline.end_meeting(by_user=True)
+until(asked.is_set)
+print(json.dumps([said(mid), mid in pipeline.archiving_ids]))
+""")
+        self.assertEqual(out, [["lost", [True]], True])
+
+    def test_the_text_is_not_promised_when_a_line_failed_or_quitting_gave_up(self):
+        out = self.app("""
+def fail(audio, language=None):
+    raise RuntimeError("recognition failed")
+pipeline.asr.transcribe = fail
+disk_full()
+mid = meeting()
+pipeline._on_segment("sys", __import__("datetime").datetime.now(), np.full(16000, 0.1, dtype="float32"))
+end(mid)
+dropped = said(mid)
+later = meeting()
+pipeline.hurry()
+end(later)
+print(json.dumps([dropped, said(later)]))
+""")
+        self.assertEqual(out, [["lost", [False]], ["lost", [False]]])
 
     def test_a_meeting_too_short_for_a_recording_is_not_called_lost(self):
         out = self.app("""
