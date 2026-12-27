@@ -104,6 +104,9 @@ class Lifecycle:
             if mid != self.meeting:
                 self.meeting, self.recorded, self.snoozed_until = mid, 0.0, 0.0
                 self._clear()
+                if mid is not None and self.connector.notice == "unattended_ended":
+                    self.connector.notice = ""  # about the last one: the next can be said again
+                    self.connector._changed()
             elif state == "recording":
                 self.recorded += awake
             self._watch_meeting(pipeline, mid, state, now, slept)
@@ -172,8 +175,10 @@ class Lifecycle:
         return True
 
     def window_state(self) -> dict:
-        away, question = self.away, self.question
         from .pipeline import pipeline
+        # Gone the moment the meeting is, not at the watch's next look.
+        running = pipeline.meeting_id == self.meeting and pipeline.state != "idle"
+        away, question = (self.away, self.question) if running else (None, None)
         return {
             "still": {"id": question["id"], "minutes": max(1, round(self.answer_within / 60))} if question else None,
             "away": ({"id": away["id"], "paused": pipeline.state == "paused"}
@@ -186,7 +191,8 @@ class Lifecycle:
         """Opened from the Dock or the Finder: an ordinary Deban from here on."""
         from .pipeline import pipeline
         self.by_person, self.quit_wanted = True, False
-        pipeline.release_downloads()
+        if pipeline.downloads_held:
+            pipeline.release_downloads()
 
     def quittable(self) -> bool:
         return self.for_plugin and not self.by_person

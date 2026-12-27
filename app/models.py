@@ -71,7 +71,10 @@ def needs_fetch(repo):
     if is_ready(repo):
         return False
     d = local_dir(repo)
-    return not all((d / name).exists() and _digest(d / name) == wanted for name, wanted in SHA256[repo].items())
+    try:
+        return not all(_digest(d / name) == wanted for name, wanted in SHA256[repo].items())
+    except OSError:  # not there, or not to be read
+        return True
 
 
 def fetched():

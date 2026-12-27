@@ -115,6 +115,8 @@ class MacLifecycleTests(unittest.TestCase):
                          ["app.deban.desktop.trial.open-for-orca", "Deban-Desktop-Trial"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("appendingPathComponent(Orca.supportFolder, isDirectory: true)", shell)
+        leaving = (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8")
+        self.assertIn("NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)", leaving)
         self.assertNotIn('"Deban-Desktop"', shell)
 
 

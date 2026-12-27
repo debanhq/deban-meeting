@@ -70,6 +70,19 @@ print(json.dumps([connected, early, leaving()]))
 """)
         self.assertEqual(out, [[], [], ["gone"]])
 
+    def test_the_plugins_own_signed_requests_are_what_counts(self):
+        out = self.run_life("""
+life.for_plugin = True
+who = pair(); life.tick()
+for _ in range(20):
+    later(30); ask(who, "GET", "/v1/status")   # ten minutes of an idle plugin
+while_asking = leaving()[:]
+for _ in range(10):
+    later(30); raw("GET", "/v1/hello")          # anything on this computer can say hello
+print(json.dumps([while_asking, sorted(set(leaving()))]))   # said again while the app stays
+""")
+        self.assertEqual(out, [[], ["gone"]])
+
     def test_an_update_of_the_plugin_or_a_short_break_counts_for_nothing(self):
         out = self.run_life("""
 life.for_plugin = True
@@ -201,10 +214,12 @@ who, uuid = plugin_meeting()
 later(70)
 window.post("/api/connector/away-seen"); put_away = [seen()[0], pipeline.state]
 ask(who, "GET", "/v1/status"); later(2); later(70)
-window.post("/api/meeting/end"); later(2)
-print(json.dumps([put_away, seen(), settled(who, uuid)["state"]]))
+window.post("/api/meeting/end")
+at_once = seen()                     # before the watch has looked again: the card must not come back
+later(2)
+print(json.dumps([put_away, at_once, seen(), settled(who, uuid)["state"]]))
 """)
-        self.assertEqual(out, [[None, "recording"], [None, None], "final"])
+        self.assertEqual(out, [[None, "recording"], [None, None], [None, None], "final"])
 
 
 class UnattendedTests(LeaveCase):
@@ -240,10 +255,10 @@ print(json.dumps([early, bool(seen()[1])]))
         out = self.run_life("""
 who, uuid = plugin_meeting()
 T.idle = 100000
-later(600); asleep(10); later(600)
-print(json.dumps(seen()[1]))
+later(600); asleep(10); later(900)
+print(json.dumps([seen()[1], pipeline.state]))
 """)
-        self.assertIsNone(out)
+        self.assertEqual(out, [None, "recording"])
 
     def test_never_while_the_plugin_is_there(self):
         out = self.run_life("""
@@ -263,10 +278,12 @@ asked = bool(seen()[1])
 later(596); before = pipeline.state
 later(8)
 view = settled(who, uuid)
-print(json.dumps([asked, before, pipeline.state, view["state"], view["complete"], len(view["lines"]),
-                  state()["notice"], seen()]))
+out = [asked, before, pipeline.state, view["state"], view["complete"], len(view["lines"]), state()["notice"], seen()]
+it.quiet_until = 0
+start(who); later(2)                        # the next meeting: the last one's notice is put away
+print(json.dumps(out + [state()["notice"]]))
 """)
-        self.assertEqual(out, [True, "recording", "idle", "final", True, 1, "unattended_ended", [None, None]])
+        self.assertEqual(out, [True, "recording", "idle", "final", True, 1, "unattended_ended", [None, None], ""])
 
     def test_keep_recording_asks_again_only_after_two_hours(self):
         out = self.run_life("""

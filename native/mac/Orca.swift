@@ -65,7 +65,8 @@ final class Orca: NSObject {
     private var ordinary = false           // started by the plugin, then opened by the person
     var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
     private(set) var byPerson = false      // opened from the Dock or the app: never left on its own
-    var leave: () -> Void = { NSApp.terminate(nil) }  // a check looks instead
+    // From the run loop, not the main queue: see QuitAfterSaving.onMain. A check looks instead.
+    var leave: () -> Void = { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
     lazy var notify: (_ title: String, _ body: String) -> Void = { [weak self] title, body in self?.post(title, body) }
 
     init(arguments: [String]) {
