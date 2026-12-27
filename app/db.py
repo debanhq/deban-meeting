@@ -305,7 +305,9 @@ def _open():
                 "ALTER TABLE speakers ADD COLUMN note TEXT DEFAULT ''",
                 "ALTER TABLE speakers ADD COLUMN grp TEXT DEFAULT ''",
                 "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''",
-                "ALTER TABLE meetings ADD COLUMN summary_error TEXT DEFAULT ''"):
+                "ALTER TABLE meetings ADD COLUMN summary_error TEXT DEFAULT ''",
+                # Whether a recording was asked for. No value for meetings of earlier versions.
+                "ALTER TABLE meetings ADD COLUMN record_on INTEGER"):
         try:
             _conn.execute(mig)
         except Exception:

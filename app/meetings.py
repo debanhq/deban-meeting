@@ -1,5 +1,6 @@
 import datetime
 import json
+import pathlib
 
 from . import config, db
 
@@ -30,6 +31,29 @@ def list_meetings(active_id=None):
         r["me"] = {"name": config.get("self_name") or ""} if r.get("me_utts") else None
         out.append(r)
     return out
+
+def recording_state(meeting_id):
+    """What the files and their entries say of a meeting's recording: "saved"; "lost",
+    one was asked for and none was ever written; or "" when neither is certain."""
+    m = db.query_one("SELECT audio_path, record_on FROM meetings WHERE id=?", (meeting_id,))
+    if not m:
+        return ""
+    listed = [r["path"] for r in db.query("SELECT path FROM audio_segments WHERE meeting_id=?", (meeting_id,))]
+    listed += [m["audio_path"]] if m["audio_path"] else []
+    if any(pathlib.Path(p).exists() for p in listed):
+        return "saved"
+    if listed:
+        return ""  # it was saved: deleted or moved since
+    folder = config.DATA_DIR / "audio"
+    if (folder / f"meeting-{meeting_id}.wav").exists() or any(folder.glob(f"meeting-{meeting_id}-p*.wav")):
+        return ""  # written, though the database would not take its entry
+    # Less than a second of sound is never written, so a meeting that short has no
+    # recording to lose. A line that ends further in than that shows there was more.
+    if m["record_on"] and db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? AND end_time>=1.0 LIMIT 1",
+                                       (meeting_id,)):
+        return "lost"
+    return ""
+
 
 def speaker_labels(meeting_id):
     named = {r["id"]: r["name"] for r in db.query("SELECT id, name FROM speakers") if r["name"]}
