@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { copyFetched } from '../ui/src/copyText.js'
 import { STATUS_STRINGS } from '../ui/src/statusStrings.js'
 
@@ -35,4 +36,10 @@ test('every new sentence is written in all four languages', () => {
   for (const language of ['zh', 'zh-Hant', 'ja', 'en']) {
     for (const key of keys) assert.ok(STATUS_STRINGS[language][key], `${language}.${key}`)
   }
+})
+
+test('the disk notice leaves room for the alert card floating over the top right', () => {
+  const css = readFileSync(new URL('../ui/src/styles.css', import.meta.url), 'utf8')
+  const rule = css.split('\n').find((line) => line.startsWith('.live-notice[data-notice="mic"]'))
+  for (const notice of ['unsaved', 'disk-low']) assert.ok(rule.includes(`[data-notice="${notice}"]`), notice)
 })

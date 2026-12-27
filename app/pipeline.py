@@ -218,6 +218,7 @@ class Pipeline:
         self.halted = {}              # meeting -> a recording stopped or not written for room, held until it fits
         self.unlisted = collections.deque()  # recordings written that the database would not list
         self.stops_to_note = {}       # meeting -> when its recording stopped, until the database has it
+        self.quit_writes_held = False  # quitting has taken over the writing of held recordings
         self.labels_of = {}           # ended meeting -> the numbers its unnamed voices had on screen
         self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
@@ -723,8 +724,12 @@ class Pipeline:
 
     # --- the room left on the disk ---
 
-    # Writing the first part of a recording must leave this much for the text.
+    # Writing a held recording must leave this much for the text.
     PART_LEAVES = 50 * 1000 * 1000
+    # A held recording whose write failed is tried again after this long, or
+    # sooner once this much more room is free.
+    RETRY_SEC = 30.0
+    RETRY_ROOM = 10 * 1000 * 1000
 
     def _room_loop(self):
         while True:
@@ -739,6 +744,7 @@ class Pipeline:
         """Below the stop line the running meeting's sound stops being recorded, for
         the rest of the meeting. Captions and the text go on."""
         low = disk_room.low()
+        deleted = self._drop_erased()
         part, stopped, again = None, False, []
         with self.lock:
             changed, self.room_low = low != self.room_low, low
@@ -753,8 +759,9 @@ class Pipeline:
                 log.warning("meeting %s: little space left, the recording stops here", mid)
             # Held because there was no room for them; now there may be.
             for held_mid, held in list(self.halted.items()):
-                if held["done"].is_set() and held["snap"] is not None and self._part_fits(held) \
-                        and (held_mid == self.meeting_id or held["ended"]):
+                if held["done"].is_set() and held["snap"] is not None and self._may_try(held) \
+                        and (held_mid == self.meeting_id or held["ended"]) \
+                        and held_mid not in deleted and not self.quit_writes_held:
                     held["done"].clear()
                     again.append((held_mid, held))
         for held_mid, held in ([(mid, part)] if part else []) + again:
@@ -771,6 +778,55 @@ class Pipeline:
         left = disk_room.free()
         return left is None or left - max(map(len, part["snap"])) * 2 >= self.PART_LEAVES
 
+    def _write_failed(self, part):
+        part["failed"] = (time.monotonic(), disk_room.free() or 0)
+
+    def _may_try(self, part):
+        failed = part.get("failed")
+        if failed and time.monotonic() - failed[0] < self.RETRY_SEC \
+                and (disk_room.free() or 0) <= failed[1] + self.RETRY_ROOM:
+            return False
+        return self._part_fits(part)
+
+    def _drop_erased(self):
+        """A meeting erased for good takes its held sound with it. Returns those in
+        Recently deleted: held, and nothing written for them unless restored."""
+        deleted = set()
+        for mid, part in list(self.halted.items()):
+            if not part["ended"] or not part["done"].is_set():
+                continue
+            try:
+                if db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,)):
+                    continue
+                if any(number == mid for number, _ in trash.deleted_meetings()):
+                    deleted.add(mid)
+                    continue
+            except Exception as error:
+                log.warning("could not look up a held recording's meeting: %s", describe(error))
+                deleted.add(mid)  # not written while that cannot be told
+                continue
+            self.halted.pop(mid, None)
+            self.recorder.ended.pop(mid, None)
+            self.recordings_lost.pop(mid, None)
+            self.recording_lost.discard(mid)
+        return deleted
+
+    def _write_held(self):
+        """Before quitting: one more try for what is held, there may be room by now.
+        A try under way is waited for."""
+        self.quit_writes_held = True  # from here on only this thread starts one
+        for mid, part in list(self.halted.items()):
+            while True:
+                part["done"].wait()
+                with self.lock:
+                    if part["done"].is_set():
+                        part["done"].clear()
+                        break
+            if part["snap"] is None:
+                part["done"].set()
+            else:
+                self._write_part(mid, part)
+
     def _write_part(self, mid, part):
         """A held recording, written and listed now that it fits. One that does not,
         or fails, stays held."""
@@ -786,6 +842,8 @@ class Pipeline:
                 return  # deleted: nothing is written for it, unless it is restored
             self.recordings_lost.pop(mid, None)  # set again if this try fails too
             path = self._write_recording(mid, part["snap"], part["ctx"])
+            if mid in self.recordings_lost:
+                self._write_failed(part)
             if mid not in self.recordings_lost:
                 part["snap"], part["path"] = None, path
                 if part["ended"]:
@@ -796,6 +854,7 @@ class Pipeline:
                 del self.recordings_lost[mid]
                 self.recording_lost.discard(mid)
         except Exception:
+            self._write_failed(part)
             log.exception("could not write the held recording of meeting %s", mid)
         finally:
             part["done"].set()
@@ -814,25 +873,32 @@ class Pipeline:
         """The recording of an ended meeting. Returns the meeting's audio path. One
         that there is no room for is held, to be written when there is."""
         part = self.halted.get(mid)
-        if part:
+        halted = part is not None
+        if halted:
             part["done"].wait()
-            if part["snap"] is not None:
-                part["path"] = self._write_recording(mid, part["snap"], part["ctx"])
-                if mid not in self.recordings_lost:
-                    part["snap"] = None
         elif ctx.get("never_recorded"):
             return None  # asked for and not made: said like any recording that is not there
         else:
-            path = self._write_recording(mid, snap, ctx)
-            if mid not in self.recordings_lost or not disk_room.low():
-                return path
             done = threading.Event()
             done.set()
-            part = self.halted[mid] = {"snap": snap, "ctx": ctx, "path": path, "done": done}
+            part = {"snap": snap, "ctx": ctx, "path": None, "done": done}
+        if part["snap"] is not None:
+            # The text keeps its room here too: its last lines are not all written yet.
+            if max(map(len, part["snap"])) < SAMPLE_RATE or self._part_fits(part):
+                part["path"] = self._write_recording(mid, part["snap"], part["ctx"])
+                if mid not in self.recordings_lost or not (halted or disk_room.low()):
+                    part["snap"] = None  # written, or failed for something other than room
+                else:
+                    self._write_failed(part)
+            else:
+                log.warning("meeting %s: no room to write the recording yet", mid)
+                self.recordings_lost[mid] = bool(part["ctx"].get("copy_partial"))
+                self.recording_lost.add(mid)  # said as unsaved for as long as it is
         if part["snap"] is None:
-            del self.halted[mid]
+            self.halted.pop(mid, None)
         else:
             part["ended"] = True  # for as long as Deban runs; a running copy outlasts that
+            self.halted[mid] = part
         return part["path"]
 
     def _note_stops(self):
@@ -1045,6 +1111,7 @@ class Pipeline:
                                    (title, mid))
                 except Exception:
                     log.exception("could not finish saving meeting %s before quitting", mid)
+            self._write_held()
 
     def _write_recording(self, mid, snap, ctx):
         """The recording's file, then its rows. A database that cannot be read or
@@ -1066,7 +1133,8 @@ class Pipeline:
             log.exception("could not write the recording of meeting %s", mid)
             if note:  # there is no file for it to name
                 self.recorder.listed(mid)
-            self.look_at_room.set()
+            if mid not in self.halted:  # a held one would be tried again at once
+                self.look_at_room.set()
             self.recordings_lost[mid] = bool(ctx.get("copy_partial"))
             if not earlier:
                 self.recording_lost.add(mid)
@@ -1192,7 +1260,9 @@ class Pipeline:
                 log.exception("topic refine failed (keeping live topics)")
             db.update("meetings", mid, {
                 "status": "done", "ended_at": ctx["ended"], "duration": duration, "title": title,
-                "audio_path": audio_path, "language": config.get("src_lang"), "summary": db.to_json(summary),
+                # None never goes over a path: a held recording may have been written since.
+                **({"audio_path": audio_path} if audio_path else {}),
+                "language": config.get("src_lang"), "summary": db.to_json(summary),
                 "todos": db.to_json(todos), "decisions": db.to_json(decisions), "summary_error": summary_error})
             with self.lock:
                 idle_now = self.state == "idle"

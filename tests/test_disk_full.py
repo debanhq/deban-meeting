@@ -327,6 +327,140 @@ print(json.dumps(sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())))
         self.assertEqual(out, [])
 
 
+# A recording held because it did not fit: three seconds, and the writes of it counted.
+HELD = """
+import errno, wave
+partial_audio.low_on_space = lambda: True  # no running copy: the sound is only in memory
+SOUND = 3 * 16000 * 2  # the file's size
+tries, failing = [], []
+real = wave.Wave_write.writeframes
+def writeframes(self, data):
+    tries.append(1)
+    if failing:
+        raise OSError(errno.EIO, "Input/output error")
+    return real(self, data)
+wave.Wave_write.writeframes = writeframes
+
+def held(end_it=True):
+    mid = begin()
+    hear(mid, 3.0)
+    say(mid, "一つ目")
+    left[0] = NONE
+    look()
+    if end_it:
+        end()
+    return mid
+
+def written():
+    return sorted(p.name for p in (config.DATA_DIR / "audio").iterdir())
+"""
+
+
+class RetryTests(DiskCase):
+    def test_a_write_that_keeps_failing_is_not_tried_over_and_over(self):
+        out = self.run_disk(HELD + """
+seen = []
+for end_it in (False, True):
+    held(end_it)
+    tries.clear(); failing.append(1)
+    pipeline.look_at_room.clear()
+    left[0] = 10 ** 11
+    for _ in range(20):
+        look()
+    once = [len(tries), pipeline.look_at_room.is_set()]
+    left[0] += 10 ** 8  # more room than at the failure: worth another try
+    look(); look()
+    grown = len(tries)
+    pipeline.RETRY_SEC = 0  # as after the wait
+    look()
+    later = len(tries)
+    del pipeline.RETRY_SEC
+    failing.clear()
+    pipeline.RETRY_SEC = 0
+    look()
+    del pipeline.RETRY_SEC
+    seen.append([once, grown, later, len(written())])
+    if not end_it:
+        end()
+    left[0] = 10 ** 11
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [[[1, False], 2, 3, 1], [[1, False], 2, 3, 2]])
+
+    def test_a_recording_written_during_the_summary_stays_on_the_meeting(self):
+        out = self.run_disk(HELD + """
+def summary(mid, brief):  # room is freed while the summary is being made
+    left[0] = 10 ** 11
+    look()
+    return [], [], [], ""
+pipeline._summary_or_reason = summary
+mid = held()
+m = db.query_one("SELECT audio_path, status FROM meetings WHERE id=?", (mid,))
+listed = [x for x in client.get("/api/history").json() if x["id"] == mid][0]
+print(json.dumps([m["audio_path"] and pathlib.Path(m["audio_path"]).name, m["status"], bool(listed["has_audio"])]))
+""")
+        self.assertEqual(out, ["meeting-1.wav", "done", True])
+
+    def test_at_the_end_the_text_keeps_its_room(self):
+        out = self.run_disk(HELD + """
+seen = []
+for stopped in (True, False):  # stopped by the watcher, or ended before it looked
+    mid = begin()
+    hear(mid, 3.0)
+    say(mid, "一つ目")
+    left[0] = pipeline.PART_LEAVES + SOUND - 1  # it could be written, and would eat into the text's
+    if stopped:
+        look()
+    tries.clear()
+    end()
+    at_the_end = [len(tries), seconds(mid), pipeline.recording_of(mid),
+                  [n["id"] for n in pipeline.recording_notices.values()].count(mid),
+                  client.get("/api/status").json()["not_saved"] != ""]
+    left[0] = 10 ** 11
+    look()
+    seen.append([at_the_end, seconds(mid), pipeline.recording_of(mid), pipeline.recording_notices])
+    pipeline.forget_unsaved()
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [[[0, [], "lost", 1, False], [3.0], "saved", {}]] * 2)
+
+    def test_quitting_tries_to_write_what_is_held(self):
+        out = self.run_disk(HELD + """
+mid = held()
+left[0] = 10 ** 11  # freed, and quit before anything looked
+pipeline.shutdown()
+print(json.dumps([written(), seconds(mid)]))
+""")
+        self.assertEqual(out, [["meeting-1.wav"], [3.0]])
+
+    def test_a_meeting_erased_for_good_takes_its_held_sound_with_it(self):
+        out = self.run_disk(HELD + """
+mid = held()
+client.delete(f"/api/meeting/{mid}")
+look()
+in_trash = [len(pipeline.halted), written()]
+client.delete("/api/trash?kind=meeting")
+look()
+print(json.dumps([in_trash, len(pipeline.halted), written()]))
+""")
+        self.assertEqual(out, [[1, []], 0, []])
+
+    def test_a_held_recording_is_written_for_a_meeting_restored(self):
+        out = self.run_disk(HELD + """
+mid = held()
+client.delete(f"/api/meeting/{mid}")
+left[0] = 10 ** 11
+look()
+while_deleted = written()
+item = client.get("/api/trash").json()
+tid = (item["items"] if isinstance(item, dict) else item)[0]["id"]
+client.post(f"/api/trash/{tid}/restore")
+look()
+print(json.dumps([while_deleted, written(), seconds(mid)]))
+""")
+        self.assertEqual(out, [[], ["meeting-1.wav"], [3.0]])
+
+
 class ListedLaterTests(DiskCase):
     def test_a_recording_the_database_would_not_list_is_listed_when_it_will(self):
         out = self.run_disk("""
