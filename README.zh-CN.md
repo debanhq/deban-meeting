@@ -169,7 +169,7 @@ Web 版通过浏览器共享标签页采集音频；桌面版可以采集其他�
 
 ## 连接 AI
 
-打开**设置 → AI 连接**，选择 OpenAI、Anthropic、Google Gemini、Grok、Kimi、DeepSeek、OpenRouter、OpenCode Zen 或兼容 OpenAI API 的服务。输入模型 ID 和 API Key，测试连接后保存。使用兼容 OpenAI API 的服务时，还需输入 API Base URL，本地服务的示例为 `http://127.0.0.1:11434/v1`。远程地址使用 HTTPS。
+打开**设置 → AI 连接**，选择 OpenAI、Anthropic、Google Gemini、Grok、Kimi、DeepSeek、OpenRouter、OpenCode Zen 或兼容 OpenAI API 的服务。输入模型 ID 和 API Key，测试连接后保存。使用兼容 OpenAI API 的服务时，还需输入 API Base URL，本地服务的示例为 `http://127.0.0.1:11434/v1`。远程地址使用 HTTPS。自填的网上服务，**少思考、求快**默认打开，好让提醒赶得上；本机和局域网里的服务默认关。旧版本保存的连接按同样的默认。
 
 Key 以明文保存在数据目录的 `ai-connection.json` 里。在 macOS 上只有你的账户能读这个文件；在 Windows 上它沿用你的用户文件夹的权限，所以这台电脑的管理员也能读。它不存放在钥匙串或 Windows 凭据管理器里，`.deban` 归档也不包含它。
 

@@ -1351,7 +1351,7 @@ class AIConnectionIn(BaseModel):
     model: str
     base_url: str = ""
     api_key: SecretStr = SecretStr("")
-    less_thinking: bool = False
+    less_thinking: bool | None = None  # sent only when the user set the switch
 
     def connection_data(self):
         return {**self.model_dump(), "api_key": self.api_key.get_secret_value()}
@@ -1362,6 +1362,27 @@ async def validation_error(request, error):
     if request.url.path.startswith("/api/ai/"):
         return JSONResponse({"error": "invalid_connection"}, status_code=422)
     return await request_validation_exception_handler(request, error)
+
+
+class LessThinkingIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/ai/less-thinking")
+def ai_less_thinking_default(base_url: str = ""):
+    return {"on": pipeline.llm.default_thinks_less(base_url.strip())}
+
+
+@app.post("/api/ai/less-thinking")
+def ai_less_thinking_choose(p: LessThinkingIn):
+    try:
+        result = pipeline.llm.choose_less_thinking(p.on)
+    except ValueError as error:
+        return {"error": str(error)}
+    except OSError:
+        return {"error": "storage_error"}
+    pipeline._pub_state()
+    return result
 
 
 @app.get("/api/ai/connection")
