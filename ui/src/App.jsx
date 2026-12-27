@@ -608,7 +608,7 @@ export default function App() {
           {sound.computer && <div className="live-notice warn" role="alert" data-notice="computer-sound" data-reason={sound.computer}>
             {/* "Only your microphone is recorded" is not said where it is not. */}
             {/* "stuck" reads like "lost": it is still being tried, and screen recording is offered too. */}
-            {T(`sound_computer_${sound.computer === 'stuck' ? 'lost' : sound.computer}${(sound.microphone || !micOn) && sound.computer !== 'unsure' ? '_alone' : ''}`)}
+            {T(`sound_computer_${sound.computer === 'stuck' ? 'lost' : sound.computer}${(sound.microphone || !micOn) && !['unsure', 'silent'].includes(sound.computer) ? '_alone' : ''}`)}
             {(sound.computer === 'denied' || sound.computer === 'unsure') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {/* Only for someone who gave screen recording already, and only by their own press. */}
             {['denied', 'unsure', 'stuck'].includes(sound.computer) && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}

@@ -54,13 +54,17 @@ final class SystemAudioHardware: AudioHardware {
     var changed: (() -> Void)?
     private let watches = Listeners()
     private var woke: NSObjectProtocol?
+    private var wakes = 0  // a run built before the Mac last woke is never taken as unchanged
 
     init() {
         for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
             watches.add(AudioObjectID(kAudioObjectSystemObject), selector) { [weak self] in self?.changed?() }
         }
         woke = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
-                                                                 queue: nil) { [weak self] _ in self?.changed?() }
+                                                                 queue: nil) { [weak self] _ in
+            self?.wakes += 1
+            self?.changed?()
+        }
     }
 
     deinit {
@@ -117,7 +121,8 @@ final class SystemAudioHardware: AudioHardware {
         let streams = input.map { Self.channels($0.id) } ?? []
         let tap = tapChannels(besides: streams) == 2 ? CATapDescription(stereoGlobalTapButExcludeProcesses: others)
             : CATapDescription(monoGlobalTapButExcludeProcesses: others)
-        let run = try Run(tap: tap, input: input, microphone: streams, deliver: deliver) { [weak self] in self?.changed?() }
+        let run = try Run(tap: tap, input: input, microphone: streams, deliver: deliver,
+                          wakes: { [weak self] in self?.wakes ?? -1 }) { [weak self] in self?.changed?() }
         if !run.ordered {
             // The device does not say which stream is which: listen for the probe's tone.
             run.listen()
@@ -137,7 +142,25 @@ final class SystemAudioHardware: AudioHardware {
         guard let input = Self.device(kAudioHardwarePropertyDefaultInputDevice), input.inputStreams > 0 else {
             throw AudioFailure(call: "default input", status: 0, refused: false)
         }
-        return try Run(tap: nil, input: input, microphone: [], deliver: deliver) { [weak self] in self?.changed?() }
+        return try Run(tap: nil, input: input, microphone: [], deliver: deliver,
+                       wakes: { [weak self] in self?.wakes ?? -1 }) { [weak self] in self?.changed?() }
+    }
+
+    /// Any program but this one with an output running. None of this asks for anything.
+    func othersPlaying() -> Bool {
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return false }
+        let own = getpid()
+        return objects.contains { object in
+            var pid = pid_t(0)
+            var running: UInt32 = 0
+            return Self.read(object, kAudioProcessPropertyPID, &pid) == noErr && pid != own
+                && Self.read(object, kAudioProcessPropertyIsRunningOutput, &running) == noErr && running != 0
+        }
     }
 
     /// The way the trial showed to tell "not allowed" from "nothing is playing": a
@@ -179,7 +202,7 @@ final class SystemAudioHardware: AudioHardware {
         var rate = 48_000.0
         guard let run = try? Run(tap: only, input: nil, microphone: [], deliver: { block in
             lock.lock(); samples.append(contentsOf: block.system); rate = block.rate; lock.unlock()
-        }, changed: nil) else { return .unavailable }
+        }, wakes: { 0 }, changed: nil) else { return .unavailable }
         defer { run.close() }
         func take(_ seconds: Double) -> [Float] {
             lock.lock(); let from = samples.count; lock.unlock()
@@ -261,6 +284,34 @@ final class SystemAudioHardware: AudioHardware {
         private(set) var facts: [String: Any] = [:]
 
         var ordered: Bool { facts["identifiedBy"] != nil }
+        private var wakes: () -> Int = { 0 }
+        private var built: [Double?] = []  // what this run was in fact built with, in the order of standing()
+        private var taken: AudioObjectID?  // the microphone this run was built with
+
+        /// The default devices, whether what is used is still there, its rate, and the tap's form.
+        func standing() -> [Double?] {
+            func number(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Double? {
+                var value: UInt32 = 0
+                return SystemAudioHardware.read(object, selector, &value) == noErr ? Double(value) : nil
+            }
+            func rateOf(_ object: AudioObjectID) -> Double? {
+                var value = Float64(0)
+                return SystemAudioHardware.read(object, kAudioDevicePropertyNominalSampleRate, &value) == noErr ? value : nil
+            }
+            let system = AudioObjectID(kAudioObjectSystemObject)
+            var now = [number(system, kAudioHardwarePropertyDefaultOutputDevice),
+                       number(system, kAudioHardwarePropertyDefaultInputDevice),
+                       number(device, kAudioDevicePropertyDeviceIsAlive), rateOf(device), Double(wakes())]
+            if let taken { now += [number(taken, kAudioDevicePropertyDeviceIsAlive), rateOf(taken)] }
+            if tap != kAudioObjectUnknown {
+                var format = AudioStreamBasicDescription()
+                let read = SystemAudioHardware.read(tap, kAudioTapPropertyFormat, &format) == noErr
+                now += [read ? format.mSampleRate : nil, read ? Double(format.mChannelsPerFrame) : nil]
+            }
+            return now
+        }
+
+        func stillAsBuilt() -> Bool { unchanged(built, standing()) }
         func listen() { order.listen() }
         func strengths() -> [Double] { order.strengths(rate: rate) }
         func use(_ tapIndex: Int, by: String) {
@@ -271,8 +322,19 @@ final class SystemAudioHardware: AudioHardware {
         }
 
         init(tap description: CATapDescription?, input: Device?, microphone streams: [Int],
-             deliver: @escaping (SoundBlock) -> Void, changed: (() -> Void)?) throws {
+             deliver: @escaping (SoundBlock) -> Void, wakes: @escaping () -> Int, changed: (() -> Void)?) throws {
             hasMicrophone = input != nil
+            taken = input?.id
+            self.wakes = wakes
+            func number(_ selector: AudioObjectPropertySelector) -> Double? {
+                var value: UInt32 = 0
+                return SystemAudioHardware.read(AudioObjectID(kAudioObjectSystemObject), selector, &value) == noErr ? Double(value) : nil
+            }
+            // Read before anything is built: a change while it is being built must show.
+            let defaults = [number(kAudioHardwarePropertyDefaultOutputDevice), number(kAudioHardwarePropertyDefaultInputDevice)]
+            let woken = wakes()
+            var inputRate: Double?
+            var tapForm: [Double?] = [nil, nil]
             do {
                 if let description {
                     description.isPrivate = true
@@ -304,7 +366,9 @@ final class SystemAudioHardware: AudioHardware {
                 if tapped {
                     let layout = SystemAudioHardware.channels(device)
                     var format = AudioStreamBasicDescription()
-                    _ = SystemAudioHardware.read(tap, kAudioTapPropertyFormat, &format)
+                    if SystemAudioHardware.read(tap, kAudioTapPropertyFormat, &format) == noErr {
+                        tapForm = [format.mSampleRate, Double(format.mChannelsPerFrame)]
+                    }
                     facts["streams"] = layout
                     facts["tapChannels"] = Int(format.mChannelsPerFrame)
                     facts["tapRate"] = format.mSampleRate
@@ -319,6 +383,11 @@ final class SystemAudioHardware: AudioHardware {
                 } else {
                     facts["identifiedBy"] = "microphone-only"
                 }
+                if let input {
+                    var value = Float64(0)
+                    if SystemAudioHardware.read(input.id, kAudioDevicePropertyNominalSampleRate, &value) == noErr { inputRate = value }
+                }
+                built = defaults + [1, rate, Double(woken)] + (taken == nil ? [] : [1, inputRate]) + (tapped ? tapForm : [])
                 let order = self.order, rate = self.rate
                 // Creating this is what makes macOS ask; it returns when the person has answered.
                 try check("AudioDeviceCreateIOProcIDWithBlock",
@@ -336,6 +405,8 @@ final class SystemAudioHardware: AudioHardware {
                         watches.add(input.id, kAudioDevicePropertyDeviceIsAlive, changed)
                         watches.add(input.id, kAudioDevicePropertyNominalSampleRate, changed)  // a headset going into call mode
                     }
+                    // What changed while it was being built came before anyone listened.
+                    if !stillAsBuilt() { changed() }
                 }
             } catch {
                 close()

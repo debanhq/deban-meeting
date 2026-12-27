@@ -21,6 +21,8 @@ final class Run: AudioRun {
     var deliver: ((SoundBlock) -> Void)?
     var from = Date()                          // nothing arrives before this
     private(set) var closed = false
+    var still: () -> Bool = { false }          // whether its devices read as they did when it was built
+    func stillAsBuilt() -> Bool { still() }
     init(_ tapped: Bool, _ microphone: Bool, _ deliver: @escaping (SoundBlock) -> Void) {
         self.tapped = tapped; self.hasMicrophone = microphone; self.deliver = deliver
     }
@@ -47,24 +49,36 @@ final class Computer: AudioHardware {
     var openTakes = 0.0, warmUp = 0.0          // how long an opening lasts, and until its first block
     var changesAtOpen = 0                      // this many openings are met by a change notice
     var changeAtAlone = false                  // and so is the first opening of the microphone alone
+    var noticeAfterOpen: Double?               // every opening is followed by a notice this much later
+    var reportsOnly = false                    // notices come, and nothing about the devices is different
+    var playingElsewhere = false               // another program is sending sound out
+    var livesFor: Double?                      // a run delivers only this long after it has begun to
+    var toneLeaks = false                      // the probe's tone arrives in the computer's channel
+    private var sounding = false
+    func othersPlaying() -> Bool { lock.lock(); defer { lock.unlock() }; return playingElsewhere }
+    private var level: Float { lock.lock(); defer { lock.unlock() }; return sounding ? 0.01 : systemLevel }
 
     init() {
         Thread.detachNewThread { [weak self] in
             while let self {
                 Thread.sleep(forTimeInterval: 0.01)
                 self.lock.lock()
-                let open = self.runs.filter { !$0.closed && Date() >= $0.from && !($0.tapped && self.dead) }, quiet = self.frozen
+                let now = Date()
+                let open = self.runs.filter { run in !run.closed && now >= run.from && !(run.tapped && self.dead)
+                    && self.livesFor.map { now.timeIntervalSince(run.from) < $0 } ?? true }, quiet = self.frozen
                 self.lock.unlock()
                 if quiet { continue }
                 for run in open {
                     run.deliver?(SoundBlock(microphone: run.hasMicrophone ? [Float](repeating: self.microphoneLevel, count: 480) : [],
-                                            system: run.tapped && !self.noSystem ? [Float](repeating: self.systemLevel, count: 480) : [], rate: 48_000))
+                                            system: run.tapped && !self.noSystem ? [Float](repeating: self.level, count: 480) : [], rate: 48_000))
                 }
             }
         }
     }
 
     func openBoth(microphone: Bool, deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
+        lock.lock(); let later = noticeAfterOpen; lock.unlock()
+        if let later { DispatchQueue.global().asyncAfter(deadline: .now() + later) { self.changed?() } }
         lock.lock(); both += 1; let wait = answer, takes = openTakes, notice = changesAtOpen > 0
         if notice { changesAtOpen -= 1 }
         lock.unlock()
@@ -74,6 +88,7 @@ final class Computer: AudioHardware {
         if !failures.isEmpty { throw failures.removeFirst() }
         let run = Run(true, microphone && !noMicrophone, deliver)
         run.from = Date().addingTimeInterval(warmUp)
+        run.still = { [unowned self] in self.lock.lock(); defer { self.lock.unlock() }; return self.reportsOnly }
         runs.append(run)
         frozen = false
         return run
@@ -91,8 +106,9 @@ final class Computer: AudioHardware {
     }
 
     func probe() -> ProbeResult {
-        lock.lock(); probes += 1; let result = probeAnswer, takes = probeTakes; lock.unlock()
+        lock.lock(); probes += 1; let result = probeAnswer, takes = probeTakes; sounding = toneLeaks; lock.unlock()
         Thread.sleep(forTimeInterval: takes)
+        lock.lock(); sounding = false; lock.unlock()
         return result
     }
 
@@ -103,6 +119,7 @@ final class Trial {
     let computer = Computer()
     let lock = NSLock()
     var words: [String] = [], system = 0, microphone = 0, loud = 0
+    var gaps = 0                               // noted on the record only: counted apart from what is said
     var capture: TapCapture!
 
     var confirmed = 0, had = 0
@@ -114,6 +131,8 @@ final class Trial {
         timing.giveUp = 3; timing.stuckAfter = 1.5
         // Shortened like the rest; the early grace is off except where it is looked at.
         timing.settle = 0.05; timing.settleMax = 0.3; timing.grace = 0
+        timing.gap = 0.5; timing.spacing = 0.3; timing.look = 0.05; timing.tail = 0.1
+        timing.together = 0; timing.quieted = 0.3
         tune(&timing)
         setUp(computer)
         capture = TapCapture(hardware: computer, timing: timing, unanswered: { unanswered },
@@ -123,13 +142,16 @@ final class Trial {
             lock.lock(); defer { lock.unlock() }
             if tag == TapCapture.system { system += samples.count; if samples.contains(where: { abs($0) > 0.01 }) { loud += 1 } }
             if tag == TapCapture.microphone { microphone += samples.count }
-        }, say: { [self] word in lock.lock(); words.append(word.rawValue); lock.unlock() })
+        }, say: { [self] word in
+            lock.lock(); defer { lock.unlock() }
+            if word == .computerGap { gaps += 1 } else { words.append(word.rawValue) }
+        })
     }
 
     func after(_ seconds: Double) -> [String: Any] {
         Thread.sleep(forTimeInterval: seconds)
         lock.lock(); defer { lock.unlock() }
-        return ["words": words, "system": system, "microphone": microphone, "loud": loud,
+        return ["words": words, "gaps": gaps, "system": system, "microphone": microphone, "loud": loud,
                 "probes": computer.probes, "both": computer.both, "alone": computer.alone, "open": computer.open]
     }
 
@@ -227,6 +249,7 @@ out["changingWithoutData"] = [t.after(0.1), t.end()]
 let asShipped = TapCapture.Timing()
 func shipped(_ timing: inout TapCapture.Timing) {
     timing.settle = asShipped.settle; timing.settleMax = asShipped.settleMax; timing.grace = asShipped.grace
+    timing.gap = asShipped.gap; timing.free = asShipped.free; timing.spacing = asShipped.spacing
 }
 t = Trial(tune: shipped) { $0.openTakes = 0.05; $0.warmUp = 0.1; $0.changesAtOpen = 3; $0.changeAtAlone = true }
 out["replay"] = [t.after(1.5), t.end()]
@@ -278,6 +301,95 @@ t = Trial(tune: { $0.grace = 0.3; $0.stall = 3 })
 during = t.after(0.8)
 unplug(t, computerGone: true)
 out["unpluggedAndNothing"] = [during, t.after(1.5), t.end()]
+
+// Reports that leave every device as it was ask for nothing.
+t = Trial { $0.reportsOnly = true }
+_ = t.after(0.4)
+keepNoticing(t, for: 1.0)
+out["reportsOnly"] = [t.after(0.3), t.end()]
+// The devices really differ after every opening, for ever: ever further apart, then said.
+func flapping(_ timing: inout TapCapture.Timing) { timing.spacing = 0.1; timing.retryMax = 1.6; timing.stall = 2; timing.firstData = 2 }
+t = Trial(tune: flapping) { $0.noticeAfterOpen = 0.02 }
+during = t.after(1.0)
+out["flapping"] = [during, t.after(2.0), t.end()]
+// The same, but each run brings the computer's sound only for a moment.
+t = Trial(tune: flapping) { $0.noticeAfterOpen = 0.1; $0.warmUp = 0.02; $0.livesFor = 0.04 }
+out["flappingAndLittle"] = [t.after(3.0), t.end()]
+// It settles: the notice comes down, and the next change is acted on at once again.
+t = Trial(tune: { $0.spacing = 0.1; $0.retryMax = 0.4; $0.calm = 1.0; $0.stall = 2; $0.firstData = 2 }) {
+    $0.noticeAfterOpen = 0.1; $0.warmUp = 0.02; $0.livesFor = 0.04 }
+during = t.after(1.6)
+t.computer.lock.lock(); t.computer.noticeAfterOpen = nil; t.computer.livesFor = nil
+t.computer.runs.last?.from = Date(); t.computer.lock.unlock()
+let settled = t.after(1.8)
+t.computer.changed?()
+out["flappingEnds"] = [during, settled, t.after(0.25), t.end()]
+// Every opening fails and reports a change: the wait is not cut short each time.
+t = Trial { $0.failures = [AudioFailure](repeating: broke, count: 500); $0.noticeAfterOpen = 0.02 }
+out["failingAndNoticing"] = [t.after(1.5), t.end()]
+
+// What is not there is noted by the samples, whether or not anything is said.
+t = Trial(tune: { $0.grace = 3 }) { $0.failures = [broke, broke, broke, broke] }
+out["earlyLoss"] = [t.after(1.6), t.end()]
+t = Trial(tune: { $0.grace = 3 }) { $0.noSystem = true }
+out["endedEarlyWithNothing"] = [t.after(1.0), t.end()]
+t = Trial { $0.openTakes = 0.1; $0.warmUp = 0.1 }
+during = t.after(0.6)
+t.computer.changed?()
+out["shortReopen"] = [during, t.after(0.8), t.end()]
+
+// Others are playing and only zeros arrive, permission there: said once, nothing else done.
+func quietly(_ timing: inout TapCapture.Timing) { timing.silent = 1.0 }
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .heard; $0.playingElsewhere = true
+                           $0.toneLeaks = true; $0.probeTakes = 0.1 }
+during = t.after(0.6)
+let warned = t.after(1.0)
+let afterMore = t.after(1.6)                               // probes keep hearing their own tone
+t.computer.lock.lock(); t.computer.systemLevel = 0.1; t.computer.lock.unlock()
+let back = t.after(0.4)
+t.computer.lock.lock(); t.computer.systemLevel = 0; t.computer.lock.unlock()
+out["playingButZeros"] = [during, warned, afterMore, back, t.after(2.0), t.end()]
+// The other program stops: the warning goes by itself, and is not given again.
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .heard; $0.playingElsewhere = true }
+let shown = t.after(1.6)
+t.computer.lock.lock(); t.computer.playingElsewhere = false; t.computer.lock.unlock()
+let soon = t.after(0.1), gone = t.after(0.6)
+t.computer.lock.lock(); t.computer.playingElsewhere = true; t.computer.lock.unlock()
+out["theyStop"] = [shown, soon, gone, t.after(2.0), t.end()]
+
+// Three headsets one after another, each pulled out and put in: two changes each time.
+t = Trial(tune: { $0.together = 0.5; $0.spacing = 5; $0.retryMax = 5 }) { _ in }
+_ = t.after(0.4)
+for _ in 0..<3 {
+    t.computer.changed?(); _ = t.after(0.3)
+    t.computer.changed?(); _ = t.after(0.8)
+}
+out["threeSwaps"] = [t.after(0.2), t.end()]
+
+// A gap that goes on is said again, and so is the next one: what is said during a pause is not kept.
+t = Trial { $0.noSystem = true; $0.probeAnswer = .heard }
+let firstGap = t.after(1.0), longer = t.after(1.2)
+t.computer.lock.lock(); t.computer.noSystem = false; t.computer.lock.unlock()
+_ = t.after(1.5)
+let whole = t.after(0.1), still = t.after(1.0)
+t.computer.lock.lock(); t.computer.noSystem = true; t.computer.lock.unlock()
+out["gaps"] = [firstGap, longer, whole, still, t.after(1.5), t.end()]
+
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .heard }      // nobody playing: a meeting not yet spoken in
+out["nobodyPlaying"] = [t.after(2.0), t.end()]
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .heard }      // a player that starts and stops
+for _ in 0..<4 {
+    t.computer.lock.lock(); t.computer.playingElsewhere = true; t.computer.lock.unlock(); _ = t.after(0.6)
+    t.computer.lock.lock(); t.computer.playingElsewhere = false; t.computer.lock.unlock(); _ = t.after(0.2)
+}
+out["startsAndStops"] = [t.after(0.1), t.end()]
+t = Trial(tune: quietly) { $0.playingElsewhere = true }                        // playing, and it arrives
+out["playingAndHeard"] = [t.after(2.0), t.end()]
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.playingElsewhere = true }
+out["playingNotAllowed"] = [t.after(2.0), t.end()]
+
+out["unchanged"] = [unchanged([1, 48_000], [1, 48_000]), unchanged([1, 48_000], [2, 48_000]), unchanged([1, 48_000], [1, 24_000]),
+                    unchanged([1, 48_000], [1, nil]), unchanged([1, nil], [1, nil]), unchanged([1], [1, 1])]
 
 out["streams"] = [
     "channelsForMono": tapChannels(besides: [1]), "channelsForStereo": tapChannels(besides: [2]),
@@ -616,6 +728,78 @@ class MacSystemAudioTests(unittest.TestCase):
         _, gone, _ = self.out["unpluggedAndNothing"]
         self.assertIn("computer-lost", gone["words"])
 
+    def test_a_report_that_changes_nothing_builds_nothing_again(self):
+        first, _ = self.out["reportsOnly"]
+        self.assertEqual((first["both"], first["words"], first["gaps"]), (1, [], 0))
+        self.assertEqual(self.out["unchanged"], [True, False, False, False, False, False])
+
+    def test_devices_that_keep_changing_are_followed_ever_more_slowly(self):
+        early, later, _ = self.out["flapping"]
+        self.assertEqual(later["words"], [])                       # the sound is arriving: nothing is lost
+        self.assertLessEqual(later["both"], 10, later["both"])     # about fifty without the growing wait
+        self.assertLessEqual(later["both"] - early["both"], 2)
+        self.assertGreater(later["loud"], early["loud"] + 60)
+
+    def test_it_is_said_only_when_the_sound_is_in_fact_not_arriving(self):
+        first, _ = self.out["flappingAndLittle"]
+        self.assertEqual(first["words"], ["computer-stuck"])
+        self.assertNotIn("screen-chosen", first["words"])
+
+    def test_three_headsets_in_a_row_are_each_followed_at_once_and_nothing_is_said(self):
+        first, _ = self.out["threeSwaps"]
+        self.assertEqual((first["both"], first["words"], first["gaps"]), (7, [], 0))
+
+    def test_a_gap_that_goes_on_or_comes_again_is_said_again(self):
+        first, longer, whole, still, again, _ = self.out["gaps"]
+        self.assertGreaterEqual(first["gaps"], 1)
+        self.assertGreater(longer["gaps"], first["gaps"])          # still missing: said again
+        self.assertEqual(still["gaps"], whole["gaps"])             # back: nothing more
+        self.assertGreater(again["gaps"], still["gaps"])           # and the next one is not swallowed
+
+    def test_the_warning_goes_by_itself_when_the_other_program_stops(self):
+        shown, soon, gone, later, _ = self.out["theyStop"]
+        self.assertEqual(shown["words"], ["computer-silent"])
+        self.assertEqual(soon["words"], ["computer-silent"])       # not at the first pause between two sounds
+        self.assertEqual(gone["words"], ["computer-silent", "computer-ok"])
+        self.assertEqual(later["words"], ["computer-silent", "computer-ok"])
+
+    def test_once_they_settle_the_notice_goes_and_a_change_is_followed_at_once(self):
+        during, settled, after, _ = self.out["flappingEnds"]
+        self.assertEqual(during["words"], ["computer-stuck"])
+        self.assertEqual(settled["words"], ["computer-stuck", "computer-ok"])
+        self.assertEqual(after["both"], settled["both"] + 1)       # within a quarter of a second
+
+    def test_openings_that_fail_and_report_changes_are_not_tried_without_pause(self):
+        first, _ = self.out["failingAndNoticing"]
+        self.assertLessEqual(first["both"], 16, first["both"])
+
+    def test_sound_missing_early_is_on_the_record_though_nothing_is_said(self):
+        for name in ("earlyLoss", "endedEarlyWithNothing"):
+            first, last = self.out[name]
+            self.assertEqual(first["words"], [], name)
+            self.assertGreaterEqual(first["gaps"], 1, name)
+        self.assertEqual(self.out["allowed"][1]["gaps"], 0)
+
+    def test_a_reopening_of_a_fraction_of_a_second_is_not_a_gap(self):
+        during, after, _ = self.out["shortReopen"]
+        self.assertEqual((during["gaps"], after["gaps"], after["both"]), (0, 0, 2))
+        self.assertEqual(self.out["replay"][0]["gaps"], 0)         # the shipped threshold, the real run's notices
+
+    def test_others_playing_and_only_zeros_is_said_once_and_nothing_else_happens(self):
+        during, warned, more, back, again, _ = self.out["playingButZeros"]
+        self.assertEqual(during["words"], [])                      # not before it has lasted
+        self.assertEqual(warned["words"], ["computer-silent"])
+        self.assertGreaterEqual(more["probes"], warned["probes"] + 1)
+        self.assertEqual(more["words"], ["computer-silent"])       # the probe's own tone does not take it down
+        self.assertEqual(back["words"], ["computer-silent", "computer-ok"])
+        self.assertEqual(again["words"], ["computer-silent", "computer-ok"])     # once in a meeting
+        self.assertEqual((again["both"], again["gaps"]), (1, 0))   # nothing built again, nothing marked
+
+    def test_nothing_is_said_when_nobody_plays_or_not_for_long_or_it_is_heard(self):
+        for name in ("nobodyPlaying", "startsAndStops", "playingAndHeard"):
+            self.assertEqual(self.out[name][0]["words"], [], name)
+        self.assertEqual(self.out["playingNotAllowed"][0]["words"], ["computer-denied"])
+
     def test_which_stream_is_the_computers_is_read_from_the_device_not_assumed(self):
         streams = self.out["streams"]
         self.assertEqual([streams[k] for k in ("channelsForMono", "channelsForStereo", "channelsForThree")], [2, 1, 1])
@@ -677,6 +861,220 @@ class MacSystemAudioTests(unittest.TestCase):
     def test_the_probe_listens_for_its_own_tone_only(self):
         self.assertEqual(self.out["probeTone"], [True, False, False, False])
 
+
+
+# The device layer as it is, over a made-up Core Audio: every system function it calls is taken by
+# one declared here, so nothing on this computer is opened, asked or played.
+CORE_AUDIO = r"""
+import AppKit
+import CoreAudio
+import Foundation
+
+func debanLog(_ message: String) {}
+
+final class Made {
+    static let lock = NSRecursiveLock()
+    static var rates: [AudioObjectID: Float64] = [10: 48_000, 11: 48_000, 200: 48_000]
+    static var defaultOutput: AudioObjectID = 10, defaultInput: AudioObjectID = 11
+    static var running: [AudioObjectID: UInt32] = [20: 1, 21: 0]
+    static var pids: [AudioObjectID: pid_t] = [20: getpid(), 21: 1]
+    static var listeners: [String: (AudioObjectID, AudioObjectPropertyListenerProc, UnsafeMutableRawPointer?)] = [:]
+    static var block: AudioDeviceIOBlock?
+    static var started = false
+    static var rateAfterStart: Float64?   // the microphone goes into call mode while the device starts
+    static func locked<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
+}
+
+func AudioObjectGetPropertyDataSize(_ object: AudioObjectID, _ address: UnsafePointer<AudioObjectPropertyAddress>,
+                                    _ qualifierSize: UInt32, _ qualifier: UnsafeRawPointer?, _ size: UnsafeMutablePointer<UInt32>) -> OSStatus {
+    switch address.pointee.mSelector {
+    case kAudioHardwarePropertyProcessObjectList: size.pointee = UInt32(2 * MemoryLayout<AudioObjectID>.size)
+    case kAudioDevicePropertyStreams: size.pointee = UInt32((object == 11 ? 1 : 0) * MemoryLayout<AudioStreamID>.size)
+    case kAudioDevicePropertyStreamConfiguration:
+        let streams = object == 200 ? 2 : 1
+        size.pointee = UInt32(MemoryLayout<AudioBufferList>.size + (streams - 1) * MemoryLayout<AudioBuffer>.size)
+    default: return -1
+    }
+    return noErr
+}
+
+func AudioObjectGetPropertyData(_ object: AudioObjectID, _ address: UnsafePointer<AudioObjectPropertyAddress>, _ qualifierSize: UInt32,
+                                _ qualifier: UnsafeRawPointer?, _ size: UnsafeMutablePointer<UInt32>, _ data: UnsafeMutableRawPointer) -> OSStatus {
+    Made.lock.lock(); defer { Made.lock.unlock() }
+    func put<T>(_ value: T) -> OSStatus { data.storeBytes(of: value, as: T.self); return noErr }
+    switch address.pointee.mSelector {
+    case kAudioHardwarePropertyDefaultOutputDevice: return put(Made.defaultOutput)
+    case kAudioHardwarePropertyDefaultInputDevice: return put(Made.defaultInput)
+    case kAudioHardwarePropertyTranslatePIDToProcessObject: return put(AudioObjectID(20))
+    case kAudioHardwarePropertyProcessObjectList:
+        data.storeBytes(of: AudioObjectID(20), as: AudioObjectID.self)
+        data.storeBytes(of: AudioObjectID(21), toByteOffset: MemoryLayout<AudioObjectID>.size, as: AudioObjectID.self)
+        return noErr
+    case kAudioProcessPropertyPID: return put(Made.pids[object] ?? 0)
+    case kAudioProcessPropertyIsRunningOutput: return put(Made.running[object] ?? 0)
+    case kAudioDevicePropertyDeviceUID:
+        data.storeBytes(of: Unmanaged.passRetained("made-\(object)" as CFString), as: Unmanaged<CFString>.self)
+        return noErr
+    case kAudioDevicePropertyDeviceIsAlive: return put(UInt32(1))
+    case kAudioDevicePropertyNominalSampleRate: return put(Made.rates[object] ?? 48_000)
+    case kAudioTapPropertyFormat:
+        var format = AudioStreamBasicDescription()
+        format.mSampleRate = 48_000; format.mChannelsPerFrame = 2
+        return put(format)
+    case kAudioDevicePropertyStreamConfiguration:
+        let list = UnsafeMutableAudioBufferListPointer(data.assumingMemoryBound(to: AudioBufferList.self))
+        let channels: [UInt32] = object == 200 ? [1, 2] : [1]
+        data.assumingMemoryBound(to: AudioBufferList.self).pointee.mNumberBuffers = UInt32(channels.count)
+        for (at, n) in channels.enumerated() { list[at] = AudioBuffer(mNumberChannels: n, mDataByteSize: 0, mData: nil) }
+        return noErr
+    default: return -1
+    }
+}
+
+private func key(_ object: AudioObjectID, _ address: UnsafePointer<AudioObjectPropertyAddress>, _ client: UnsafeMutableRawPointer?) -> String {
+    "\(object) \(address.pointee.mSelector) \(Int(bitPattern: client))"
+}
+func AudioObjectAddPropertyListener(_ object: AudioObjectID, _ address: UnsafePointer<AudioObjectPropertyAddress>,
+                                    _ listener: AudioObjectPropertyListenerProc, _ client: UnsafeMutableRawPointer?) -> OSStatus {
+    Made.locked { Made.listeners[key(object, address, client)] = (object, listener, client) }
+    return noErr
+}
+func AudioObjectRemovePropertyListener(_ object: AudioObjectID, _ address: UnsafePointer<AudioObjectPropertyAddress>,
+                                       _ listener: AudioObjectPropertyListenerProc, _ client: UnsafeMutableRawPointer?) -> OSStatus {
+    Made.locked { Made.listeners[key(object, address, client)] = nil }
+    return noErr
+}
+func AudioHardwareCreateProcessTap(_ description: CATapDescription!, _ tap: UnsafeMutablePointer<AudioObjectID>!) -> OSStatus {
+    tap.pointee = 100; return noErr
+}
+func AudioHardwareDestroyProcessTap(_ tap: AudioObjectID) -> OSStatus { noErr }
+func AudioHardwareCreateAggregateDevice(_ description: CFDictionary, _ device: UnsafeMutablePointer<AudioObjectID>) -> OSStatus {
+    Made.locked { Made.rates[200] = Made.rates[11]! }
+    device.pointee = 200; return noErr
+}
+func AudioHardwareDestroyAggregateDevice(_ device: AudioObjectID) -> OSStatus { noErr }
+func AudioDeviceCreateIOProcIDWithBlock(_ proc: UnsafeMutablePointer<AudioDeviceIOProcID?>, _ device: AudioObjectID,
+                                        _ queue: DispatchQueue?, _ block: @escaping AudioDeviceIOBlock) -> OSStatus {
+    Made.locked { Made.block = block }
+    proc.pointee = { _, _, _, _, _, _, _ in noErr }
+    return noErr
+}
+func AudioDeviceDestroyIOProcID(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) -> OSStatus { noErr }
+func AudioDeviceStart(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID?) -> OSStatus {
+    Made.locked {
+        Made.started = true
+        if let rate = Made.rateAfterStart { Made.rateAfterStart = nil; Made.rates[11] = rate; Made.rates[200] = rate }
+    }
+    return noErr
+}
+func AudioDeviceStop(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID?) -> OSStatus { Made.locked { Made.started = false }; return noErr }
+
+/// The device brings as many frames as its rate says, whatever anybody believes it to be.
+Thread.detachNewThread {
+    var last = Date()
+    while true {
+        Thread.sleep(forTimeInterval: 0.01)
+        let now = Date(), passed = now.timeIntervalSince(last)
+        last = now
+        let (block, rate, on) = Made.locked { (Made.block, Made.rates[200]!, Made.started) }
+        guard on, let block else { continue }
+        let frames = Int(rate * passed)
+        var mono = [Float](repeating: 0.2, count: frames), stereo = [Float](repeating: 0.1, count: frames * 2)
+        mono.withUnsafeMutableBufferPointer { m in stereo.withUnsafeMutableBufferPointer { s in
+            let list = AudioBufferList.allocate(maximumBuffers: 2)
+            list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(frames * 4), mData: UnsafeMutableRawPointer(m.baseAddress))
+            list[1] = AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(frames * 8), mData: UnsafeMutableRawPointer(s.baseAddress))
+            var stamp = AudioTimeStamp()
+            var out = AudioBufferList()
+            block(&stamp, list.unsafePointer, &stamp, &out, &stamp)
+            free(list.unsafeMutablePointer)
+        } }
+    }
+}
+
+var out: [String: Any] = [:]
+let hardware = SystemAudioHardware()
+var changes = 0
+hardware.changed = { Made.locked { changes += 1 } }
+func count() -> Int { Thread.sleep(forTimeInterval: 0.1); return Made.locked { changes } }
+func listening() -> Int { Made.locked { Made.listeners.count } }
+
+var run = try! hardware.openBoth(microphone: true) { _ in }
+var opened: [String: Any] = ["changes": count(), "same": run.stillAsBuilt(), "listening": listening()]
+Made.locked { Made.defaultOutput = 12 }
+opened["otherOutput"] = run.stillAsBuilt()
+Made.locked { Made.defaultOutput = 10; Made.rates[11] = 24_000 }
+opened["otherRate"] = run.stillAsBuilt()
+Made.locked { Made.rates[11] = 48_000 }
+opened["back"] = run.stillAsBuilt()
+NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+opened["woke"] = [run.stillAsBuilt(), count()]
+run.close()
+opened["afterClose"] = listening()
+out["opened"] = opened
+
+out["playing"] = [hardware.othersPlaying()]
+Made.locked { Made.running[21] = 1 }
+out["playing"] = (out["playing"] as! [Bool]) + [hardware.othersPlaying()]
+
+// The rate changes while the device is being started, and nobody is listening yet.
+changes = 0
+Made.locked { Made.rateAfterStart = 24_000 }
+run = try! hardware.openBoth(microphone: true) { _ in }
+out["duringStart"] = ["changes": count(), "same": run.stillAsBuilt()]
+run.close()
+Made.locked { Made.rates = [10: 48_000, 11: 48_000, 200: 48_000]; Made.rateAfterStart = 24_000 }
+
+// And as the meeting's capture sees it: the sound must come out as long as it was.
+let capture = TapCapture(hardware: SystemAudioHardware())
+let guarding = NSLock()
+var samples = 0
+capture.start(microphone: true, send: { tag, block in if tag == TapCapture.system { guarding.lock(); samples += block.count; guarding.unlock() } },
+              say: { _ in })
+Thread.sleep(forTimeInterval: 2.0)
+guarding.lock(); let before = samples; guarding.unlock()
+Thread.sleep(forTimeInterval: 3.0)
+guarding.lock(); let after = samples; guarding.unlock()
+capture.stop()
+out["seconds"] = Double(after - before) / 16_000
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class MacSystemAudioDeviceTests(unittest.TestCase):
+    """SystemAudioHAL.swift itself, with no real Core Audio call in the program."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            (work / "main.swift").write_text(CORE_AUDIO, encoding="utf-8")
+            build = subprocess.run(["swiftc", str(ROOT / "native/mac/SystemAudio.swift"), str(ROOT / "native/mac/SystemAudioHAL.swift"),
+                                    str(work / "main.swift"), "-o", str(work / "check")], capture_output=True, text=True, timeout=600)
+            assert build.returncode == 0, build.stderr[-3000:]
+            symbols = subprocess.run(["nm", "-u", str(work / "check")], capture_output=True, text=True, timeout=60).stdout
+            cls.real = [line for line in symbols.splitlines() if line.strip().startswith(("_AudioObject", "_AudioHardware", "_AudioDevice"))]
+            assert not cls.real, cls.real           # before it is run
+            run = subprocess.run([str(work / "check")], capture_output=True, text=True, timeout=120)
+            assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
+            cls.out = json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_a_run_knows_what_it_was_built_with(self):
+        opened = self.out["opened"]
+        self.assertEqual((opened["changes"], opened["same"]), (0, True))
+        self.assertEqual((opened["otherOutput"], opened["otherRate"], opened["back"]), (False, False, True))
+        self.assertEqual(opened["woke"], [False, 1])
+        self.assertGreater(opened["listening"], opened["afterClose"])
+        self.assertEqual(opened["afterClose"], 2)        # the default devices alone
+
+    def test_only_another_programs_output_counts_as_playing(self):
+        self.assertEqual(self.out["playing"], [False, True])
+
+    def test_a_rate_that_changes_while_the_device_starts_is_built_again_and_the_length_holds(self):
+        self.assertEqual(self.out["duringStart"], {"changes": 1, "same": False})
+        self.assertGreater(self.out["seconds"], 2.6)      # 3 s went by; half of it, built at the old rate
+        self.assertLess(self.out["seconds"], 3.4)
 
 
 LISTENERS = r"""

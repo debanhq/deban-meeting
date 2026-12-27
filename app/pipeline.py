@@ -198,6 +198,7 @@ class Pipeline:
         self.unsaved = None           # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
+        self.silent_said = set()      # meetings already told their computer's sound may be only zeros
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
         self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
         self._shell_lock = threading.Lock()
@@ -1134,7 +1135,16 @@ class Pipeline:
                 return
             gaps = self.sound_gaps.setdefault(mid, set())
             kind = word[len("computer-"):] if word.startswith("computer-") else None
-            if kind in self.COMPUTER_GAPS:
+            if kind == "gap":  # for the record only: nothing on screen, no window brought up
+                if self.state == "paused":
+                    return  # nothing is being recorded then anyway
+                gaps.add(kind)
+            elif kind == "silent":  # a maybe: said once, nothing marked as missing
+                if mid in self.silent_said:
+                    return
+                self.silent_said.add(mid)
+                self.sound_now["computer"] = kind
+            elif kind in self.COMPUTER_GAPS:
                 self.sound_now["computer"] = kind
                 if kind != "unsure":  # said, but it may only be quiet: not marked as missing
                     gaps.add(kind)
