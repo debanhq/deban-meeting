@@ -199,6 +199,7 @@ class Pipeline:
 
         self.transcribe_q = queue.Queue()
         self.segments_left = 0  # handed to recognition and not yet through it
+        self._counted_as_waiting = False
         self._left_lock = threading.Lock()
         self.unsaved = collections.deque()  # lines the database would not take, oldest first
         self._unsaved_numbers = itertools.count(1)
@@ -1509,15 +1510,20 @@ class Pipeline:
             if mid is None:
                 audio.set()
                 continue
+            self._counted_as_waiting = False
             try:
                 self._process_segment(mid, channel, started_at, audio)
             except Exception:
                 log.exception("asr segment failed")
             finally:
-                with self._left_lock:
-                    self.segments_left = max(0, self.segments_left - 1)
+                if not self._counted_as_waiting:
+                    self._one_recognised()
             if self.unsaved and time.monotonic() >= self._save_again_at:
                 self._save_again()
+
+    def _one_recognised(self):
+        with self._left_lock:
+            self.segments_left = max(0, self.segments_left - 1)
 
     def _save_again(self):
         try:
@@ -1546,6 +1552,10 @@ class Pipeline:
         if not self.unsaved:
             self._save_again_at = time.monotonic() + self.SAVE_AGAIN_SEC
         self.unsaved.append(line)
+        # Counted as waiting from here, not also as being recognised: telling the
+        # state below can take as long as the database is locked.
+        self._one_recognised()
+        self._counted_as_waiting = True
         if live:
             bus.publish(self._caption(line, line["temp"], False))
             try:  # so that the echo of a line is recognised while it waits
