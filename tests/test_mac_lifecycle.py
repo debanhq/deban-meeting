@@ -187,6 +187,19 @@ class MacLifecycleTests(unittest.TestCase):
             self.assertTrue(title)
             self.assertIn(kept, body)
 
+    def test_the_notification_names_the_app_as_its_window_does(self):
+        for which, name in (("release", "Deban"), ("trial", "Deban Meeting Trial")):
+            bodies = [body for _, body in self.results[which]["asked"]["notes"]]
+            self.assertEqual(len(bodies), 4)
+            for body in bodies:
+                self.assertIn(name, body)
+                self.assertNotIn("{app}", body)
+                if which == "release":
+                    self.assertNotIn("Deban Meeting", body)
+        # The window's name comes from the same place.
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn('env["MC_APP_NAME"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""', shell)
+
     def test_each_build_keeps_to_its_own_names_and_the_released_one_to_the_old(self):
         self.assertEqual(self.results["release"]["names"], ["app.deban.desktop.open-for-orca", "Deban-Desktop"])
         self.assertEqual(self.results["trial"]["names"],

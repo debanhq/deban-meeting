@@ -790,6 +790,8 @@ class Connector:
                 signature, request_signature(key, method, target, when, nonce, body)):
             raise refused
         now = time.time()
+        if now < self.opened_at:
+            self.opened_at = now  # the clock was set back: or every request would look older than the port
         # Nothing signed before the port opened: what was used then is not remembered.
         if abs(now - int(when)) > SKEW_SECONDS or int(when) < int(self.opened_at):
             raise Refused(401, "stale")
@@ -797,7 +799,8 @@ class Connector:
             seen = self.nonces
             if len(seen) >= MAX_NONCES:
                 for old, until in list(seen.items()):
-                    if until < now:
+                    # Over, or from before the clock was set back: too far ahead to pass now.
+                    if until < now or until > now + 2 * SKEW_SECONDS + 1:
                         del seen[old]
                 if len(seen) >= MAX_NONCES:
                     raise Refused(429, "too_many")

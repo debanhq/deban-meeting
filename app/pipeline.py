@@ -402,8 +402,8 @@ class Pipeline:
                         self.asr_loading = False
                         self._pub_state()
                 # Not fetched for someone who has not agreed to speaker recognition.
-                if (not self.speaker_recognition_ready and consent.voiceprint_allowed()
-                        and not (self.downloads_held and models.needs_fetch(models.ECAPA))):
+                # Agreeing was itself the click for this one (its size is said there): never held.
+                if not self.speaker_recognition_ready and consent.voiceprint_allowed():
                     try:
                         self.speakers.load_model()
                         self.speaker_recognition_ready = True
@@ -441,10 +441,14 @@ class Pipeline:
         return "downloading" if self.asr_loading and models.needs_download_now() else "loading"
 
     def _recover_orphans(self, mids):
+        self.archiving_ids.update(mids)  # work in hand from here, also while the connection is checked
+        self._pub_state()
         if self._ai_check:
             self._ai_check.join(60)  # asked too early, the connection looks unusable
         if not self.llm.available:
             log.warning("orphan meetings %s: LLM unavailable, skipping summaries", mids)
+            self.archiving_ids.difference_update(mids)
+            self._pub_state()
             return
         for mid in mids:
             self.archiving_ids.add(mid)

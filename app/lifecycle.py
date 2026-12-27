@@ -8,8 +8,9 @@ means Orca was quit or the plugin turned off. Then:
 - a meeting the plugin started is still running: the window comes up and says so.
   Recording goes on;
 - and after hours of that with nobody at the computer, the person is asked
-  whether the meeting is still on. No answer ends it, normally: everything
-  recorded until then is kept.
+  whether the meeting is still on. With no answer, and the computer untouched all
+  that while, it ends, normally: everything recorded until then is kept. While
+  somebody is using the computer the question stays and so does the meeting.
 
 Time that counts here is time the computer was awake (time.monotonic), so sleep
 is neither silence from the plugin nor hours of recording.
@@ -27,7 +28,6 @@ log = logging.getLogger("server.lifecycle")
 
 TICK_SECONDS = 2
 SAY_AGAIN_SECONDS = 30  # the app may have a window up: told again, not every tick
-SLEPT_SECONDS = 60      # the wall clock ran this far ahead of the awake one: the computer slept
 READ_SECONDS = 10       # after "quit" was asked and all is saved: time to read the result
 
 
@@ -49,12 +49,12 @@ class Lifecycle:
     quit_after = 180            # with nothing going on: leave
     long_after = 3 * 3600       # recorded, before anyone is asked
     idle_after = 3600           # with the computer untouched this long
-    answer_within = 600
+    answer_within = 600         # and untouched this long after the question, it ends
     ask_again_after = 2 * 3600
 
     def __init__(self, connector):
         self.connector = connector
-        self.clock, self.wall, self.idle = time.monotonic, time.time, system_idle_seconds
+        self.clock, self.idle = time.monotonic, system_idle_seconds
         self.for_plugin = False  # this run of Deban was started by the plugin
         self.by_person = False   # and the person has since opened it
         self.thread = None
@@ -65,9 +65,9 @@ class Lifecycle:
         self.meeting = None      # the running one, with what follows about it
         self.recorded = 0.0
         self.away = None         # {"id", "seen"} while the window says the plugin has gone
-        self.question = None     # {"id", "deadline"} while the person is asked
+        self.question = None     # {"id", "since"} while the person is asked
         self.snoozed_until = 0.0
-        self._ticked = None      # (awake, wall)
+        self._ticked = None
         self._lock = threading.RLock()
 
     def heard(self):
@@ -96,10 +96,9 @@ class Lifecycle:
     def tick(self):
         from .pipeline import pipeline
         with self._lock:
-            now, wall = self.clock(), self.wall()
-            before, self._ticked = self._ticked, (now, wall)
-            awake = now - before[0] if before else 0.0
-            slept = bool(before) and (wall - before[1]) - awake > SLEPT_SECONDS
+            now = self.clock()
+            before, self._ticked = self._ticked, now
+            awake = now - before if before is not None else 0.0
             mid, state = pipeline.meeting_id, pipeline.state
             if mid != self.meeting:
                 self.meeting, self.recorded, self.snoozed_until = mid, 0.0, 0.0
@@ -109,7 +108,7 @@ class Lifecycle:
                     self.connector._changed()
             elif state == "recording":
                 self.recorded += awake
-            self._watch_meeting(pipeline, mid, state, now, slept)
+            self._watch_meeting(pipeline, mid, state, now)
             self._leave_if_done(pipeline, now)
 
     # --- a meeting of the plugin's with the plugin gone ---
@@ -120,7 +119,7 @@ class Lifecycle:
             self.away = self.question = None
             self.connector._changed()
 
-    def _watch_meeting(self, pipeline, mid, state, now, slept):
+    def _watch_meeting(self, pipeline, mid, state, now):
         # Only a meeting the plugin started: one begun in Deban is the person's.
         if mid is None or mid != self.connector.plugin_meeting or state == "idle" or self.silent_for() < self.gone_after:
             self._clear()
@@ -134,13 +133,11 @@ class Lifecycle:
             if state != "recording":
                 self.question = None  # paused by the person: nothing is piling up
                 self.connector._changed()
-            elif slept:
-                self.question["deadline"] = now + self.answer_within  # the full time again
-            elif now >= self.question["deadline"]:
+            elif now - self.question["since"] >= self.answer_within and self.idle() >= self.answer_within:
                 self._end_unattended(pipeline, mid)
         elif (state == "recording" and self.recorded >= self.long_after and now >= self.snoozed_until
               and self.idle() >= self.idle_after):
-            self.question = {"id": secrets.token_hex(8), "deadline": now + self.answer_within}
+            self.question = {"id": secrets.token_hex(8), "since": now}
             log.info("meeting %s: asking whether it is still on", mid)
             self.connector._changed()
             self.connector._attention(True)
@@ -206,6 +203,7 @@ class Lifecycle:
                     or pipeline.state != "idle" or pipeline.archiving_ids or connector.watching  # recording, finishing
                     # A model half fetched goes on next time: not waited for when asked to quit.
                     or (not asked_to and pipeline._model_lock.locked())
+                    or any(t.name == "summary-translate" for t in threading.enumerate())  # a summary's translation
                     or pipeline.tidying or pipeline.upgrading_since
                     or not (pipeline.ready or pipeline.boot_error))                             # still starting
 

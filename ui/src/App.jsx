@@ -203,6 +203,15 @@ export default function App() {
     return () => { window.removeEventListener('api-error', h); clearTimeout(timer) }
   }, [])
 
+  // A card about a running meeting: its page, with the End button, goes behind it.
+  // What is open stays open (Settings and what is half typed there), and nothing
+  // is switched from under somebody typing.
+  useEffect(() => {
+    const behind = () => { if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) setView('live') }
+    window.addEventListener('deban-meeting-behind', behind)
+    return () => window.removeEventListener('deban-meeting-behind', behind)
+  }, [])
+
   // The Mac app: its Dock icon was clicked while a connected app's meeting records.
   useEffect(() => {
     const show = () => { setSettingsOpen(false); setView('live') }
@@ -387,8 +396,8 @@ export default function App() {
     start: async (opts) => {
       if (startingRef.current || capture.current) return
       if (!ready) {
-        if (modelsWaiting) { setToast(connectorText(getUiLang(), 'conModelWait')); return }
-        flash(tidying ? 'tidying' : asrError ? 'modelFailed' : 'modelLoadingToast'); return
+        if (!modelsWaiting) flash(tidying ? 'tidying' : asrError ? 'modelFailed' : 'modelLoadingToast')  // waiting: the notice on screen says it
+        return
       }
       startingRef.current = true
       setStarting(true)

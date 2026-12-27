@@ -139,25 +139,22 @@ test('the question and the notice say that what was recorded is kept', () => {
 
 test('a card about a meeting left behind has its page, with the End button, behind it', () => {
   const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
-  assert.match(host, /state\.away\?\.id \|\| current === state\.still\?\.id\) window\.dispatchEvent\(new Event\('deban-show-meeting'\)\)/)
-  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
-  assert.match(app, /const show = \(\) => \{ setSettingsOpen\(false\); setView\('live'\) \}\s+window\.addEventListener\('deban-show-meeting', show\)/)
+  assert.match(host, /state\.away\?\.id \|\| current === state\.still\?\.id\) window\.dispatchEvent\(new Event\('deban-meeting-behind'\)\)/)
   assert.match(readFileSync(new URL('../ui/src/views/Live.jsx', import.meta.url), 'utf8'), /className="end-btn" onClick=\{ctl\.end\}/)
   assert.ok(host.includes("if (await ask(state.notice)) void post('/connector/notice-seen'"))
 })
 
-test('the card shows both, says what ended on its own, and takes each away when it is over', () => {
-  const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
-  for (const piece of ["'unattended_ended'", 'state.still?.id, state.away?.id', 'answerStill(io, state.still)', 'answerAway(io, state.away)', '!asked(state).includes(handling.current)']) {
-    assert.ok(host.includes(piece), piece)
+test('putting the page behind a card takes nothing away', () => {
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  const handler = app.match(/const behind = (\(\) => \{.*\})\n\s+window\.addEventListener\('deban-meeting-behind', behind\)/)[1]
+  const run = (tag) => {
+    const done = []
+    const fn = new Function('document', 'setView', 'setSettingsOpen', `return ${handler}`)(
+      { activeElement: tag && { tagName: tag } }, (v) => done.push(['view', v]), (v) => done.push(['settings', v]))
+    fn()
+    return done
   }
+  assert.deepEqual(run('BODY'), [['view', 'live']])
+  assert.deepEqual(run(null), [['view', 'live']])
+  for (const tag of ['INPUT', 'TEXTAREA', 'SELECT']) assert.deepEqual(run(tag), [], tag)
 })
-
-test('the window offers the download when the models wait for it', () => {
-  for (const file of ['App.jsx', 'components/DesktopOnboarding.jsx']) {
-    const source = readFileSync(new URL(`../ui/src/${file}`, import.meta.url), 'utf8')
-    assert.match(source, /post\('\/models\/prepare', \{\}\)\}>\{connectorText\(getUiLang\(\), 'conModelFetch'\)/, file)
-    assert.ok(source.includes("'conModelWait'"), file)
-  }
-})
-

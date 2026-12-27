@@ -41,7 +41,7 @@ function words(kind, data) {
     return { title: T('consentRecTitle'), body: [T('consentRecBody'), CT('conStartNote')], no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }
   }
   if (kind === 'voiceprint') {
-    return { title: T('consentVpTitle'), body: [T('consentVpBody'), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
+    return { title: T('consentVpTitle'), body: [T('consentVpBody'), ...(data?.download ? [T('consentVpDownload')] : []), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
   }
   if (kind === 'connector-still') {
     return { title: CT('conStillTitle'), body: [CT('conStillBody', data.minutes)], no: CT('conStillGo'), ok: CT('conStillEnd') }
@@ -97,7 +97,7 @@ export default function ConnectorHost() {
     }
     handling.current = current
     // About a meeting that is running: its page, with the End button, is what lies behind the card.
-    if (current === state.away?.id || current === state.still?.id) window.dispatchEvent(new Event('deban-show-meeting'))
+    if (current === state.away?.id || current === state.still?.id) window.dispatchEvent(new Event('deban-meeting-behind'))
     const io = {
       api, ask,
       prepare: async (id) => {

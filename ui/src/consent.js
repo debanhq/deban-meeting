@@ -14,7 +14,7 @@ function ask(kind, service) {
   if (kind === 'voiceprint') {
     return modal.consent({
       kind, title: T('consentVpTitle'),
-      body: [T('consentVpBody'), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))],
+      body: [T('consentVpBody'), ...(service?.download ? [T('consentVpDownload')] : []), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))],
       okText: T('consentVpOk'), noText: T('consentVpNo'),
     })
   }
@@ -29,4 +29,4 @@ const io = { api, post, ask }
 
 export const confirmBeforeStart = () => flow.confirmBeforeStart(io)
 export const aiNotice = (service) => flow.aiNotice(io, service)
-export const voiceprintChoice = () => flow.voiceprintChoice(io)
+export const voiceprintChoice = async () => flow.voiceprintChoice(io, await api('/consent'))

@@ -13,8 +13,8 @@ export async function aiNotice({ post, ask }, service) {
 }
 
 // true: enabled, false: not enabled, null: dismissed or not saved.
-export async function voiceprintChoice({ post, ask }) {
-  const answer = await ask('voiceprint')
+export async function voiceprintChoice({ post, ask }, state) {
+  const answer = await ask('voiceprint', { download: !!state?.voice_model_missing })
   if (!answer) return null
   return await post('/consent', { voiceprint: answer.ok }) ? answer.ok : null
 }
@@ -24,7 +24,7 @@ export async function confirmBeforeStart(io) {
   const state = await io.api('/consent')
   if (!state) return false
   if (state.ai && await aiNotice(io, state.ai) === null) return false
-  if (state.voiceprint === 'undecided' && await voiceprintChoice(io) === null) return false
+  if (state.voiceprint === 'undecided' && await voiceprintChoice(io, state) === null) return false
   if (state.recording_notice) {
     // Last on purpose: its button is the click that browser capture needs.
     const answer = await io.ask('recording')

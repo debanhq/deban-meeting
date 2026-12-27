@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, access, config, consent, connector_ui, db, erased_files, meetings, trash, localization
+from . import answers, APP_NAME, APP_VERSION, access, config, consent, connector_ui, db, erased_files, meetings, models, trash, localization
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -97,7 +97,8 @@ def _consent_state():
         pending = {**consent.ai_service(connection.provider, connection.base_url),
                    "provider": connection.provider, "base_url": connection.base_url}
     return {"recording_notice": consent.recording_notice_needed(),
-            "voiceprint": consent.voiceprint_status(), "ai": pending}
+            "voiceprint": consent.voiceprint_status(), "ai": pending,
+            "voice_model_missing": models.needs_fetch(models.ECAPA)}
 
 
 class ConsentIn(BaseModel):
@@ -211,8 +212,6 @@ def request_desktop_permission(body: DesktopPermissionIn):
 
 @app.get("/api/models/status")
 def models_status():
-    from . import models
-
     return {**models.status(), "asr_error": pipeline.asr_error, "pipeline_ready": pipeline.can_record,
             "waiting": pipeline.models_waiting}
 

@@ -13,7 +13,7 @@ class T:
     now, wall, idle = 1000.0, 5_000_000.0, 0.0
 life = it.lifecycle
 life.start = lambda: None            # ticked by hand here
-life.clock, life.wall, life.idle = lambda: T.now, lambda: T.wall, lambda: T.idle
+life.clock, life.idle = lambda: T.now, lambda: T.idle
 told = []
 it._tell = told.append               # what the Mac app would be told
 
@@ -311,17 +311,31 @@ print(json.dumps([back, still_on, again, paused, pipeline.state]))
 """)
         self.assertEqual(out, [None, "recording", True, None, "paused"])
 
-    def test_after_sleep_the_question_gets_its_ten_minutes_again(self):
+    def test_while_somebody_uses_the_computer_the_question_stays_and_so_does_the_meeting(self):
         out = self.run_life("""
 who, uuid = plugin_meeting()
 T.idle = 100000
 later(3 * 3600 + 2, step=30)
-later(590); asleep(9)
-later(590); after = pipeline.state
-later(20)
-print(json.dumps([after, pipeline.state]))
+asked = seen()[1]["id"]
+T.idle = 30                                   # back at the computer, the card not noticed
+later(3600, step=30); in_use = [seen()[1]["id"] == asked, pipeline.state, told.count("show")]
+T.idle = 599; later(30); nearly = pipeline.state
+T.idle = 600; later(2); left = [pipeline.state, seen(), state()["notice"]]
+print(json.dumps([in_use, nearly, left]))
 """)
-        self.assertEqual(out, ["recording", "idle"])
+        self.assertEqual(out, [[True, "recording", 2], "recording", ["idle", [None, None], "unattended_ended"]])
+
+    def test_an_untouched_computer_does_not_end_it_before_the_question_is_ten_minutes_old(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3 * 3600 + 2, step=30)
+later(590); before = pipeline.state
+asleep(9); later(2); after_sleep = pipeline.state   # sleep is not part of the ten minutes
+later(20)
+print(json.dumps([before, after_sleep, pipeline.state]))
+""")
+        self.assertEqual(out, ["recording", "recording", "idle"])
 
     def test_the_computers_idle_time_can_be_read(self):
         out = self.run_life("""
@@ -567,20 +581,27 @@ print(json.dumps(len(fetched)))
 """)
         self.assertEqual(out, 1)
 
-    def test_an_ordinary_start_fetches_at_once_and_agreeing_to_voices_waits_too(self):
+    def test_agreeing_to_speaker_recognition_is_the_click_for_its_model_and_only_for_it(self):
         out = self.run_models("""
 pipeline.prepare_models(); quiet()
 ordinary = len(fetched)
-consent.set_voiceprint(True)
-pipeline.asr.engine = object(); fetched.clear()
+fetched.clear()
 pipeline.downloads_held = True
 pipeline.prepare_models(); quiet()
-held = fetched[:]
-pipeline.downloads_held = False
-pipeline.prepare_models(); quiet()
-print(json.dumps([ordinary, held, [f[0] for f in fetched]]))
+not_agreed = [fetched[:], window.get("/api/consent").json()["voice_model_missing"]]
+window.post("/api/consent", json={"voiceprint": False}); time.sleep(.3); quiet()
+refused = fetched[:]
+window.post("/api/consent", json={"voiceprint": True}); time.sleep(.3); quiet()
+print(json.dumps([ordinary, not_agreed, refused, [f[0] for f in fetched], pipeline.downloads_held, pipeline.models_waiting]))
 """)
-        self.assertEqual(out, [1, [], ["spkrec-ecapa-voxceleb"]])
+        self.assertEqual(out, [1, [[], True], [], ["spkrec-ecapa-voxceleb"], True, True])  # the other still waits
+
+    def test_the_box_says_nothing_of_a_download_when_the_voice_model_is_there(self):
+        out = self.run_models("""
+models.needs_fetch = lambda repo: False
+print(json.dumps(window.get("/api/consent").json()["voice_model_missing"]))
+""")
+        self.assertFalse(out)
 
     def test_the_sizes_said_are_the_models(self):
         import json

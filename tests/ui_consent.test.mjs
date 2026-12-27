@@ -130,3 +130,21 @@ test('erasing says what cannot be removed, and the one-off tidying is announced'
     assert.ok(CONSENT_STRINGS[lang].tidying.length > 10, lang)
   }
 })
+
+test('the speaker question says what agreeing will download, and only when there is something to', async () => {
+  for (const missing of [true, false, undefined]) {
+    const seen = []
+    await confirmBeforeStart({
+      api: async () => ({ recording_notice: false, voiceprint: 'undecided', ai: null, voice_model_missing: missing }),
+      post: async () => ({}),
+      ask: async (kind, data) => { seen.push([kind, data]); return { ok: false } },
+    })
+    assert.deepEqual(seen, [['voiceprint', { download: !!missing }]])
+  }
+  for (const language of ['zh', 'zh-Hant', 'ja', 'en']) assert.match(CONSENT_STRINGS[language].consentVpDownload, /89 MB.*huggingface\.co/, language)
+  for (const file of ['consent.js', 'components/ConnectorHost.jsx']) {
+    const source = readFileSync(new URL(`../ui/src/${file}`, import.meta.url), 'utf8')
+    assert.match(source, /\?\.download \? \[T\('consentVpDownload'\)\] : \[\]/, file)
+  }
+})
+
