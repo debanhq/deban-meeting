@@ -97,11 +97,13 @@ def capture(error, wanted=True):
     mic_error[0] = error
     source = windows.WindowsAudioSource(mic_wanted=lambda: wanted)
     source.start()
-    channels = {source.read()[0] for _ in range(6)}
-    for _ in range(100):
-        if not error or not wanted or source.mic_problem():
+    channels = set()
+    # Until both devices have been heard from, or it is clear one will not be.
+    for n in range(400):
+        channels.add(source.read()[0])
+        settled = source.mic_problem() if error and wanted else "mic" in channels or not wanted
+        if n >= 6 and settled:
             break
-        time.sleep(0.01)
     problem = source.mic_problem()
     source.stop()
     return [problem, sorted(channels - {"mic"}) if error else sorted(channels)]
@@ -211,7 +213,11 @@ DesktopCapture.MIC_CHECK_SEC = 0.05
 with patch("app.audio.desktop.create_source", return_value=Source()):
     capture = DesktopCapture(pipeline)
     capture.start(pipeline.meeting_id)
-    time.sleep(0.4)
+    for _ in range(500):
+        if pipeline.snapshot()["mic_problem"]:
+            break
+        time.sleep(0.02)
+    time.sleep(0.2)  # said once, however often it is checked
     capture.stop()
 print(json.dumps([told(), pipeline.snapshot()["mic_problem"]]))
 """)
