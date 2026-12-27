@@ -608,6 +608,36 @@ class ModelTests(LeaveCase):
     def run_models(self, code):
         return self.run_life(FAKE_MODELS + code)
 
+    def test_a_failure_says_whether_the_download_or_the_loading_failed(self):
+        out = self.run_models("""
+who = pair()
+out = []
+def tried():
+    pipeline.asr.engine = None
+    pipeline.prepare_models(); time.sleep(.2); quiet()
+    said = status(who)["models"]
+    out.append([said["state"], said.get("reason", "-")])
+def cut(url, dest, key=""):
+    raise OSError("the connection was lost")
+models._fetch = cut
+tried()                                                   # not downloaded
+folder.mkdir(parents=True, exist_ok=True)
+for name, content in contents.items():
+    (folder / name).write_bytes(content)
+def broken():
+    models.ensure(models.WHISPER)
+    raise RuntimeError("the model cannot be loaded here")
+pipeline.asr.warmup = broken
+tried()                                                   # all there; this copy cannot load it
+(folder / "model.bin").write_bytes(b"damaged")            # though marked complete before
+tried()
+out.append((folder / ".complete").exists())               # the mark is off: the next try fetches
+pipeline.boot_error = {"code": "unknown"}
+out.append(status(who)["models"].get("reason", "-"))
+print(json.dumps(out))
+""")
+        self.assertEqual(out, [["failed", "download"], ["failed", "load"], ["failed", "download"], False, "-"])
+
     def test_nothing_is_fetched_until_the_click_in_the_plugin(self):
         out = self.run_models("""
 pipeline.downloads_held = True

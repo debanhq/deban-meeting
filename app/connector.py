@@ -630,7 +630,9 @@ class Connector:
         from . import models
         from .pipeline import pipeline
         done, total = models.fetched()
-        return {"state": pipeline.model_state(), "done": done, "total": total}
+        state = pipeline.model_state()
+        reason = pipeline.asr_error_reason if state == "failed" and not pipeline.boot_error else ""
+        return {"state": state, "done": done, "total": total, **({"reason": reason} if reason else {})}
 
     def download(self) -> dict:
         """The person pressed "download" in the plugin's panel."""

@@ -66,6 +66,19 @@ def _digest(path):
     return h.hexdigest()
 
 
+def intact(repo):
+    """Every file is there and is what it should be, whatever was marked before.
+    Where it is not, the mark is taken off, so that the next try fetches it."""
+    d = local_dir(repo)
+    try:
+        good = all(_digest(d / name) == wanted for name, wanted in SHA256[repo].items())
+    except OSError:
+        good = False
+    if not good:
+        (d / ".complete").unlink(missing_ok=True)
+    return good
+
+
 def needs_fetch(repo):
     """Whether getting this model ready would use the network."""
     if is_ready(repo):

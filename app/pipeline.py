@@ -232,6 +232,7 @@ class Pipeline:
         self.summarizing = set()  # meetings whose summary is being made again
         self._model_lock = threading.Lock()
         self.asr_error = ""
+        self.asr_error_reason = ""  # "download" or "load"; empty where it cannot be told
         self.ready = False
         self.asr_loading = False
         self.downloads_held = False  # started for the plugin: nothing is fetched until a click
@@ -405,7 +406,7 @@ class Pipeline:
 
         def run():
             try:
-                self.asr_error = ""
+                self.asr_error = self.asr_error_reason = ""
                 self.models_waiting = bool(self.asr.engine is None and self.downloads_held
                                            and models.needs_fetch(models.WHISPER))
                 if self.models_waiting:
@@ -418,8 +419,12 @@ class Pipeline:
                         preload_vad()  # still "loading": no meeting can start yet
                     except Exception:
                         self.asr.engine = None
-                        self.asr_error = "asr_unavailable"
                         log.exception("ASR preparation failed")
+                        try:  # what a connected app can act on; said before the failure is
+                            self.asr_error_reason = "load" if models.intact(models.WHISPER) else "download"
+                        except Exception:
+                            log.exception("could not tell why the model is not ready")
+                        self.asr_error = "asr_unavailable"
                     finally:
                         self.asr_loading = False
                         self._pub_state()
