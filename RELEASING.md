@@ -45,16 +45,16 @@ Upload all eight files in `dist/release-assets/` to the GitHub release.
 
 The fixed addresses are what the READMEs link to:
 
-- <https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg>
-- <https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe>
+- <https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg>
+- <https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe>
 
 After publishing, download both and their checksums through those addresses:
 
 ```bash
 cd "$(mktemp -d)"
 for f in Deban-macos-arm64.dmg Deban-windows-x64-setup.exe; do
-  curl -fLO "https://github.com/debanian/Deban/releases/latest/download/$f"
-  curl -fLO "https://github.com/debanian/Deban/releases/latest/download/$f.sha256"
+  curl -fLO "https://github.com/debanhq/deban-meeting/releases/latest/download/$f"
+  curl -fLO "https://github.com/debanhq/deban-meeting/releases/latest/download/$f.sha256"
 done
 shasum -a 256 -c ./*.sha256
 ```

@@ -3,7 +3,7 @@ name: 问题反馈（中文）
 about: 告诉我们卡在了哪里
 ---
 
-Issue 是公开的。**请不要贴会议内容和录音。** 安全问题不要开 Issue，请按 [SECURITY.md](https://github.com/debanian/Deban/security/policy) 里的方式私下报告。
+Issue 是公开的。**请不要贴会议内容和录音。** 安全问题不要开 Issue，请按 [SECURITY.md](https://github.com/debanhq/deban-meeting/security/policy) 里的方式私下报告。
 
 **卡在哪一步？**
 
