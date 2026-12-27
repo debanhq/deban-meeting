@@ -386,6 +386,75 @@ print(json.dumps([cleared, finished, told]))
         self.assertEqual(out, [["setup-needed"], [], []])
 
 
+class LinesWrittenLaterTests(LeaveCase):
+    """Lines the database would not take for a while, and took in the end."""
+
+    REFUSING = r"""
+import sqlite3
+refuse = [False]                                   # from when a meeting is under way
+real = db.insert
+def insert(table, row):
+    if table == "utterances" and refuse[0]:
+        raise sqlite3.OperationalError("database is locked")
+    return real(table, row)
+db.insert = insert
+pipeline.SAVE_BEFORE_SUMMARY_SEC = 0.2
+def spoken(mid, text):
+    pipeline._keep_line({"row": {"meeting_id": mid, "speaker_id": 0, "start_time": 1.0, "end_time": 2.0,
+                                 "ts": time.time(), "lang": "ja", "text": text},
+                         "emb": None, "dur": 1.0, "newcomer": False, "temp": None, "since": time.monotonic()})
+def ended(who, uuid):
+    window.post("/api/meeting/end")
+    return settled(who, uuid)
+def told_of(view):
+    return [view["state"], view["complete"], view["reason"], view["unsaved_lines"], view["line_count"]]
+"""
+
+    def test_it_is_whole_once_every_line_is_written_and_not_before(self):
+        out = self.run_life(self.REFUSING + """
+who, uuid = plugin_meeting()
+mid = pipeline.meeting_id
+refuse[0] = True
+spoken(mid, "one"); spoken(mid, "two")
+waiting = told_of(ended(who, uuid))
+pipeline._save_unsaved(); still = told_of(settled(who, uuid))
+refuse[0] = False
+pipeline._save_unsaved()
+noted = store.verdict(uuid)                       # without anybody asking
+print(json.dumps([waiting, still, noted["complete"], told_of(settled(who, uuid))]))
+""")
+        self.assertEqual(out, [["incomplete", False, "error", 2, 1], ["incomplete", False, "error", 2, 1], True,
+                               ["final", True, None, 0, 3]])
+
+    def test_a_line_that_was_never_written_keeps_it_incomplete_and_other_reasons_stay(self):
+        out = self.run_life(self.REFUSING + """
+who, uuid = plugin_meeting()
+mid = pipeline.meeting_id
+refuse[0] = True
+spoken(mid, "one")
+pipeline.lines_lost.add(mid)                      # another was never made into a line
+ended(who, uuid); refuse[0] = False; pipeline._save_unsaved()
+lost = told_of(settled(who, uuid))
+uuid = start(who)
+mid = pipeline.meeting_id
+pipeline.sound_note(mid, "computer-lost")
+refuse[0] = True
+spoken(mid, "one")
+ended(who, uuid); refuse[0] = False; pipeline._save_unsaved()
+gap = told_of(settled(who, uuid))[:4]
+refuse[0] = False
+uuid = start(who)
+mid = pipeline.meeting_id
+refuse[0] = True
+spoken(mid, "heard twice")
+ended(who, uuid)
+pipeline.unsaved.clear()                          # taken out of the queue unwritten, as an echo is
+print(json.dumps([lost[:3], gap, told_of(settled(who, uuid))[:2]]))
+""")
+        self.assertEqual(out, [["incomplete", False, "error"], ["incomplete", False, "no_computer_sound", 0],
+                               ["final", True]])
+
+
 class UnattendedTests(LeaveCase):
     def test_three_hours_recorded_and_an_hour_untouched_are_both_needed(self):
         out = self.run_life("""

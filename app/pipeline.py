@@ -207,6 +207,7 @@ class Pipeline:
         self.silent_said = set()      # meetings already told their computer's sound may be only zeros
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
         self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
+        self.lines_saved = None       # told when lines that waited for the database are in it
         self._shell_lock = threading.Lock()
         self._shell_recording = False  # what the Mac app was last told
 
@@ -1814,6 +1815,8 @@ class Pipeline:
         self._save_again_at = time.monotonic() + self.SAVE_AGAIN_SEC
         if saved:
             self._pub_state()
+            if self.lines_saved:
+                self.lines_saved()
 
     def _unsaved_of(self, mid):
         return sum(line["row"]["meeting_id"] == mid for line in list(self.unsaved))

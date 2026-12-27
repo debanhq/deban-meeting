@@ -189,6 +189,7 @@ class Connector:
         self.called = None  # what Deban brought its window up for by itself: a meeting, or "lines"
         self.lines_said = False  # lines that cannot be written have been told of
         self.came_for = None  # the meeting the window last came for, kept after it has gone again
+        self.held_back = {}   # meeting -> (uuid, reason, recording lost): only lines not yet written are against it
         self._window_lock = threading.Lock()  # so that "away again" never follows a newer "come"
         self._reset()
         self.lifecycle = Lifecycle(self)
@@ -534,6 +535,7 @@ class Connector:
             self._watched_pipeline = pipeline
             original = pipeline.end_meeting
             pipeline.sound_trouble = self.sound_trouble
+            pipeline.lines_saved = self.lines_written
 
             def end_meeting(expected_mid=None, by_user=False, cut_off=None):
                 # Ending a meeting, or quitting, never depends on this succeeding.
@@ -584,17 +586,19 @@ class Connector:
                 self._attention(True)  # a recording that could not be written is told of
             row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
-            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost or pipeline._unsaved_of(mid):
+            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
                 store.set_verdict(uuid, False, "error", recording_lost=lost)
-            elif cut_off:
-                store.set_verdict(uuid, False, cut_off, recording_lost=lost)
-            elif quitting:
-                store.set_verdict(uuid, False, "quit", recording_lost=lost)
-            elif row["missing_audio"]:  # written down to the last line, of the sound there was
+                return
+            reason = cut_off or ("quit" if quitting else "")
+            if not reason and row["missing_audio"]:  # written down to the last line, of the sound there was
                 reason = "no_computer_sound" if "computer" in row["missing_audio"] else "no_microphone"
-                store.set_verdict(uuid, False, reason, recording_lost=lost)
+            if pipeline._unsaved_of(mid):
+                # Not whole while a line waits. Kept, to be judged again when all are in.
+                store.set_verdict(uuid, False, "error", recording_lost=lost)
+                self.held_back[mid] = (uuid, reason, lost)
+                self.lines_written()  # they may have gone in meanwhile
             else:
-                store.set_verdict(uuid, True, recording_lost=lost)
+                store.set_verdict(uuid, not reason, reason, recording_lost=lost)
         except Exception as error:
             log.warning("could not note how meeting %s ended: %s", mid, describe(error))
         finally:
@@ -602,6 +606,23 @@ class Connector:
             self.watching.discard(uuid)
             self._changed()
             self.put_away_if_done()  # all of it done: at once, not at the watch's next look
+
+    def lines_written(self):
+        """A meeting that was held back only for lines the database would not take
+        is judged again once every one of them is in it."""
+        from .pipeline import pipeline
+        for mid in list(self.held_back):
+            if pipeline._unsaved_of(mid):
+                continue
+            held = self.held_back.pop(mid, None)
+            if not held:
+                continue
+            uuid, reason, lost = held
+            try:
+                store.set_verdict(uuid, not reason, reason, recording_lost=lost)
+            except Exception as error:  # told from the thread that writes the lines
+                log.warning("could not note that meeting %s is whole: %s", mid, describe(error))
+            self._changed()
 
     # --- what a connected app may ask ---
 
@@ -613,6 +634,8 @@ class Connector:
             return pipeline.state, "paused_in_deban" if in_deban else None
         if row["uuid"] in self.watching or row["id"] in pipeline.archiving_ids:
             return "finishing", None
+        if row["id"] in self.held_back:
+            self.lines_written()  # one may have left the queue without being written: an echo
         verdict = store.verdict(row["uuid"])
         if verdict and verdict["complete"] and row["status"] == "done":
             return "final", None
