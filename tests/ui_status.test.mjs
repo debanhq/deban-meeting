@@ -104,3 +104,15 @@ test('the Kimi defaults are models still offered', async () => {
   assert.match(source, /kimi: \['Kimi \(Moonshot AI\)', 'kimi-k3'\]/)
   assert.match(source, /kimi_cn: \['Kimi \(Moonshot AI China\)', 'kimi-k3'\]/)
 })
+
+test('the Windows microphone hints name all three system switches', () => {
+  const switches = {
+    zh: ['“麦克风访问权限”', '“允许应用访问麦克风”', '“允许桌面应用访问麦克风”'],
+    'zh-Hant': ['「麥克風存取權」', '「讓應用程式存取您的麥克風」', '「讓傳統型應用程式存取您的麥克風」'],
+    ja: ['「マイクへのアクセス」', '「アプリがマイクにアクセスできるようにする」', '「デスクトップ アプリがマイクにアクセスできるようにする」'],
+    en: ['“Microphone access”', '“Let apps access your microphone”', '“Let desktop apps access your microphone”'],
+  }
+  for (const [lang, names] of Object.entries(switches))
+    for (const key of ['desktopWindowsMicSettings', 'micDeniedWindows'])
+      for (const name of names) assert.ok(STATUS_STRINGS[lang][key].includes(name), `${lang} ${key} ${name}`)
+})
