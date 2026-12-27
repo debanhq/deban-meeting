@@ -143,9 +143,8 @@ print(json.dumps([wav(mid).read_bytes() == b"EARLIER", seconds(wav(mid, "-p1"))]
 """)
         self.assertEqual(out, [True, 4.0])
 
-    def test_a_slow_write_is_waited_for_beyond_the_time_given_to_recognition(self):
+    def test_a_slow_write_of_the_recording_is_waited_for(self):
         out = self.run_app(FAILING + """
-pipeline.QUIT_WAIT_SEC = 0.1
 write = pipeline.recorder.save_segment
 def slow(*args, **kwargs):
     time.sleep(2)

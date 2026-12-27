@@ -94,7 +94,8 @@ test('every notice is written out in all four languages', () => {
   const keys = Object.keys(STATUS_STRINGS.zh).sort()
   for (const [language, strings] of Object.entries(STATUS_STRINGS)) {
     assert.deepEqual(Object.keys(strings).sort(), keys, language)
-    for (const key of keys) assert.ok(strings[key].trim(), `${language} ${key}`)
+    for (const key of keys)  // those with a count in them are functions of it
+      assert.ok((typeof strings[key] === 'function' ? strings[key](3) : strings[key]).trim(), `${language} ${key}`)
   }
 })
 

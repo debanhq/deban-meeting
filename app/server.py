@@ -234,7 +234,17 @@ def status():
 def shell_status():
     """For the desktop app before it quits (see access.SHELL_PATH): nothing else."""
     snapshot = pipeline.snapshot()
-    return {"state": snapshot["state"], "archiving": snapshot["archiving"], "ui_lang": config.get("ui_lang")}
+    return {"state": snapshot["state"], "archiving": snapshot["archiving"], "ui_lang": config.get("ui_lang"),
+            "unfinished": snapshot["unfinished"]}
+
+
+@app.post("/api/quit-now")
+def quit_now():
+    """From the window that shows the wait: give up what is not written yet."""
+    if not pipeline.quitting:
+        return JSONResponse({"error": "not_quitting"}, status_code=409)
+    pipeline.hurry()
+    return {"ok": True}
 
 
 @app.post("/api/boot/retry")
