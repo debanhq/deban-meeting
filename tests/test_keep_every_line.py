@@ -309,6 +309,14 @@ mid = start()
 Refusing(execute=10**9)
 say(1)
 until(lambda: status()["unsaved"] == 1)
+# The state is told after the line is held. Make that slow, as a locked database does.
+telling = pipeline._pub_state
+def slowly():
+    time.sleep(2)
+    telling()
+pipeline._pub_state = slowly
+say(2)
+until(lambda: len(pipeline.unsaved) == 2)
 held, done = threading.Event(), threading.Event()
 def hold():
     with db._lock:  # a write that is being waited for
@@ -327,7 +335,7 @@ asking.join(3)
 done.set()
 print(json.dumps(answer))
 """)
-        self.assertEqual(out, [[1, "recording", True]])
+        self.assertEqual(out, [[2, "recording", True]])  # each line once
 
     def test_an_echo_of_a_waiting_line_is_recognised(self):
         out = self.run_app(LINES + """
