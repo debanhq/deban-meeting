@@ -448,6 +448,9 @@ export default function App() {
       }
     },
     mic: async (on) => {
+      // In the desktop app the service records the microphone: the page, which may have
+      // been reloaded during the meeting, only says whether to.
+      if (window.__DEBAN_DESKTOP__ === true) { await post('/meeting/mic', { on }); return }
       const active = capture.current
       if (!active) return
       try {
@@ -472,6 +475,8 @@ export default function App() {
 
   useEffect(() => {
     const closeCapture = () => {
+      // The desktop app records in the service, so reloading its page ends nothing.
+      if (window.__DEBAN_DESKTOP__ === true) return
       capture.current?.close()
       const mid = startMeetingRef.current
       if (mid) authFetch(`/api/meeting/${mid}/capture-ended`, { method: 'POST', keepalive: true }).catch(() => {})
@@ -511,8 +516,10 @@ export default function App() {
       <div className="hint">{T('fatalLogHint')}</div>
     </div></div>
   )
-  if (desktopOnboarding === null) return null
-  if (desktopOnboarding) return <DesktopOnboarding onDone={async () => {
+  // Never in place of a meeting that is being recorded, whatever the answer about
+  // the first run was: it must stay in sight, with the button that ends it.
+  if (desktopOnboarding === null && mode === 'idle') return null
+  if (desktopOnboarding && mode === 'idle') return <DesktopOnboarding onDone={async () => {
     const result = await post('/desktop/onboarding', {})
     if (result?.completed) setDesktopOnboarding(false)
   }} />

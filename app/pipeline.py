@@ -1032,13 +1032,13 @@ class Pipeline:
     def spk_suggest_decision(self, spk, member, accept):
         self.suggest_done.add((spk, member))
         if not accept:
-            bus.publish({"type": "spk_suggest_clear", "spk": spk}, store=False)
+            bus.publish({"type": "spk_suggest_clear", "spk": spk})  # or a reload asks again
             return {"ok": True}
         old_label = self.disp(spk)
         self.bind_speaker(spk, member)
         name = self.speakers.name(member)
         self.refresh_topic_labels(old_label, name)
-        bus.publish({"type": "spk_suggest_clear", "spk": spk}, store=False)
+        bus.publish({"type": "spk_suggest_clear", "spk": spk})
         return {"ok": True, "name": name}
 
     def refresh_topic_labels(self, old_name, new_name, mid=None):

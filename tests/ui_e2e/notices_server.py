@@ -1,6 +1,8 @@
 """The real local server and pipeline with speech recognition and the AI stubbed,
-for notices_e2e.mjs. MC_DATA_DIR must be an empty temporary directory; UI_LANG
-chooses the interface language. The /__test addresses steer what happens.
+for notices_e2e.mjs and reload_e2e.mjs. MC_DATA_DIR must be an empty temporary
+directory; UI_LANG chooses the interface language; E2E_DESKTOP makes it the
+desktop app's service, which records by itself. The /__test addresses steer what
+happens.
 """
 import datetime
 import json
@@ -186,6 +188,9 @@ def event(kind: str, uid: int = 0):
     bus.publish({"type": kind, "uid": uid, **extra}, store=False)
     return {}
 
+
+if os.environ.get("E2E_DESKTOP"):
+    app.router.routes.insert(0, APIRoute("/api/desktop/onboarding", lambda: {"completed": True}, methods=["GET"]))
 
 for name, call in (("unchecked", unchecked), ("event", event), ("break_archive", break_archive), ("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
