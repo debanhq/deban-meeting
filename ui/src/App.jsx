@@ -174,6 +174,9 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
+  const [unsaved, setUnsaved] = useState(0)  // captions the database has not taken yet
+  const [quitting, setQuitting] = useState(false)
+  const [unfinished, setUnfinished] = useState(0)  // stretches of speech not written down yet
   const [rosterTick, setRosterTick] = useState(0)
   const [histTick, setHistTick] = useState(0)
   const [histOpenId, setHistOpenId] = useState(null)
@@ -226,6 +229,9 @@ export default function App() {
           if ('llm_error' in ev) setLlmError(ev.llm_error || '')
           if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
           if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
+          if ('unsaved' in ev) setUnsaved(ev.unsaved || 0)
+          if ('quitting' in ev) setQuitting(!!ev.quitting)
+          if ('unfinished' in ev) setUnfinished(ev.unfinished || 0)
           if ('mic_problem' in ev) setMicProblem(ev.mic_problem || null)
           if ('summarizing' in ev) setSummarizing(ev.summarizing || [])
           if (ev.mode === 'idle') setMicLost(false)
@@ -256,10 +262,17 @@ export default function App() {
           setHistTick((t) => t + 1)
           break
         case 'meeting_done':
-          if (ev.warning) {
+          if (ev.failed) {  // it could not be written: never "saved"
+            setWarning('not_saved')
+            setToast('')
+          } else if (ev.warning) {
             // A warning that stays, instead of saying it was saved.
             setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
             setToast('')
+          } else if (ev.unsaved) {
+            // Not "saved": the banner stays until they are.
+            setToast(T('unsavedDoneToast', ev.unsaved))
+            setTimeout(() => setToast(''), 9000)
           } else {
             setToast(T(ev.summary_failed ? 'summaryFailedToast' : 'archivedDone'))
             setTimeout(() => setToast(''), ev.summary_failed ? 9000 : 4000)
@@ -285,6 +298,9 @@ export default function App() {
           break
         case 'utterance':
           setUtts((u) => [...u.slice(-400), { ...ev, uid: ev.uid, zh: '', pendingZh: ev.pending_tr !== false }])
+          break
+        case 'utterance_saved':  // shown while it waited to be written
+          setUtts((u) => u.map((x) => x.uid === ev.temp ? { ...x, uid: ev.uid, pendingZh: ev.pending_tr } : x))
           break
         case 'translation':
           setUtts((u) => u.map((x) => x.uid === ev.uid ? { ...x, zh: ev.text, pendingZh: false } : x))
@@ -538,10 +554,11 @@ export default function App() {
           </span>
         </header>
         <main className="view">
+          {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}</div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && warning !== 'not_saved' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}
@@ -575,6 +592,15 @@ export default function App() {
           )}
         </main>
       </div>
+      {quitting && (
+        <div className="quit-wait" role="alertdialog" aria-label={T('quitWaitTitle')} data-notice="quitting">
+          <div className="modal">
+            <div className="m-title">{T('quitWaitTitle')}</div>
+            <div className="m-msg" role="status">{unfinished > 0 ? T('quitWaitLeft', unfinished) : T('quitWaitSaving')}</div>
+            {unfinished > 0 && <div className="m-btns"><button onClick={() => post('/quit-now')}>{T('quitNow')}</button></div>}
+          </div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
       <ModalHost />
       <TooltipHost />

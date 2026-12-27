@@ -65,7 +65,15 @@ def main():
             logging.shutdown()
             os._exit(0)
 
-        shell.when_told_to_quit(quit_now)
+        def hurry():
+            for pipeline in running:
+                pipeline.hurry()
+
+        def vanished():
+            for pipeline in running:
+                pipeline.unattended = True
+
+        shell.when_told_to_quit(quit_now, hurry, vanished)
         shell.acquire_when_free(instance)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")
@@ -84,7 +92,7 @@ def main():
             log.error(localization.message("port_in_use"), cfg["port"])
             sys.exit(1)
     from app.pipeline import pipeline
-    from app.server import app
+    from app.server import app, finish_from_a_terminal
     import uvicorn
     running.append(pipeline)
     link_file = config.DATA_DIR / "open-link.txt"
@@ -118,6 +126,9 @@ def main():
     try:
         server.run()
     finally:
+        # Two quick Ctrl+C make uvicorn leave out its own shutdown.
+        if not shell.from_app() and not pipeline.quitting:
+            finish_from_a_terminal()
         link_file.unlink(missing_ok=True)
         instance.release()
 

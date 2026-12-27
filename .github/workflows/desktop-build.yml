@@ -37,6 +37,11 @@ jobs:
         run: |
           uv sync --frozen
           uv run --frozen python -m unittest discover -s tests -v
+      - name: Test the quit logic
+        run: |
+          rustc --edition 2021 --test src-tauri/src/quit.rs -o "$env:RUNNER_TEMP\quit_test.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\quit_test.exe"
       - name: Build Windows installer
         shell: pwsh
         run: ./scripts/build-windows.ps1

@@ -33,6 +33,7 @@ export function summaryReasonKey(code) {
   if (['no_usable_answer', 'empty_response', 'invalid_response', 'stream_error'].includes(code)) return 'summaryReason_unreadable'
   if (code === 'notice_required') return 'summaryReason_notice'
   if (code === 'missing_connection') return 'summaryReason_missing'
+  if (code === 'lines_unsaved') return 'summaryReason_unsaved'
   return 'summaryReason_other'
 }
 

@@ -44,7 +44,8 @@ def read_line():
         line += byte
 
 
-def _wait_for_line_or_close():
+def _next_line():
+    """The next thing the app says; "" once the pipe has closed."""
     if sys.platform == "win32":
         # A thread blocked reading the pipe can stall the loading of DLLs, so look instead.
         import ctypes
@@ -54,8 +55,7 @@ def _wait_for_line_or_close():
         waiting = wintypes.DWORD()
         while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None) and not waiting.value:
             time.sleep(0.2)
-    else:
-        os.read(0, 16)  # not sys.stdin: a thread inside its lock can abort the exit
+    return read_line()  # not sys.stdin: a thread inside its lock can abort the exit
 
 
 def _language():
@@ -67,12 +67,28 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
-def when_told_to_quit(then):
+def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None):
+    """then() at the first word or when the pipe closes. hurry() on "now": the
+    person will not wait. vanished() when the pipe closes and nothing was ever said:
+    nobody chose anything, and there is nobody left to ask."""
     def watch():
+        saving = None
+        line = True
+        said = False
         try:
-            _wait_for_line_or_close()
+            while line:
+                line = _next_line()
+                said = said or bool(line)
+                if line == "now":
+                    hurry()
+                if saving is None:
+                    saving = threading.Thread(target=then, daemon=True, name="quit")
+                    saving.start()
         finally:
-            then()
+            if not said:
+                vanished()
+            if saving is None:
+                then()
     threading.Thread(target=watch, daemon=True, name="shell-pipe").start()
 
 
@@ -111,7 +127,10 @@ def acquire_when_free(instance):
                     self.send_header("X-Deban-Instance", access.instance())
                 self.end_headers()
                 return
-            if self.path.startswith("/api/status"):
+            if self.path == "/api/shell/status":
+                # Nothing is recorded here: quitting now loses nothing.
+                body, kind = json.dumps({"state": "idle", "archiving": [], "unfinished": 0}), "application/json"
+            elif self.path.startswith("/api/status"):
                 body, kind = json.dumps({"waiting": True, "message": message()}), "application/json"
             else:
                 body, kind = PAGE % html.escape(message()), "text/html"
