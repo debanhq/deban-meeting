@@ -21,6 +21,7 @@ OTHER_DELETIONS = {
     ("llm.py", "clear"),                      # ai-connection.json
     ("logging_setup.py", "remove_old_logs"),  # app.log*
     ("models.py", "ensure"),                  # downloaded model files
+    ("recorder.py", "save_segment"),          # its own temporary file
     ("server.py", "context_upload"),          # the upload's temporary file
     ("server.py", "import_archive"),          # the upload's temporary file
     ("speakers.py", "forget_self"),           # speakers/self.npy

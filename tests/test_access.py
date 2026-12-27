@@ -164,7 +164,7 @@ print(json.dumps({"fields": sorted(answer.json()), "status": [
 ]}))
 """)
         self.assertEqual(out["status"], [200, 200, 401, 401, 401, 401, 401, 401])
-        self.assertEqual(out["fields"], ["archiving", "state", "ui_lang"])
+        self.assertEqual(out["fields"], ["archiving", "state", "ui_lang", "unfinished"])
 
     def test_a_launch_code_works_once(self):
         out = self.run_app("""

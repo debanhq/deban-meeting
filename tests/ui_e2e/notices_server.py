@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import pathlib
+import sqlite3
 import sys
 import threading
 import time
@@ -70,6 +71,8 @@ pipeline.llm.connection = _connection({"provider": "compatible", "model": "examp
 pipeline.llm._valid = True
 pipeline.ready = True
 pipeline.asr.engine = object()
+pipeline.SAVE_AGAIN_SEC = 0.3
+pipeline.SAVE_BEFORE_SUMMARY_SEC = 0.5
 for worker in (pipeline._asr_worker, pipeline._engine_worker):
     threading.Thread(target=worker, daemon=True).start()
 
@@ -113,7 +116,36 @@ def old_alert():
     return {}
 
 
-for name, call in (("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
+refusing = {"lines": False}
+insert = db.insert
+
+
+def insert_unless_refused(table, row):
+    if table == "utterances" and refusing["lines"]:
+        raise sqlite3.OperationalError("database or disk is full")
+    return insert(table, row)
+
+
+db.insert = insert_unless_refused
+
+
+def refuse(on: int = 1):
+    """The database takes no lines, or takes them again."""
+    refusing["lines"] = bool(on)
+    return {}
+
+
+def quit_app():
+    """What the desktop app's quit starts. This server stays up to be looked at."""
+    threading.Thread(target=pipeline.shutdown, daemon=True).start()
+    return {}
+
+
+def hurried():
+    return {"hurried": pipeline.hurried.is_set()}
+
+
+for name, call in (("refuse", refuse), ("quit", quit_app), ("hurried", hurried), ("mode", mode), ("say", say), ("age", age), ("sound", sound), ("microphone", microphone), ("old_alert", old_alert)):
     app.router.routes.insert(0, APIRoute(f"/__test/{name}", call, methods=["GET"]))
 
 from app import access

@@ -136,6 +136,42 @@ try {
       await shows('.mini-iv.hist .reply', T.stanceFailed)
       await shot('11-history-old-stance')
 
+      // The database takes no lines: they are on screen, and the banner stays
+      // until they are written.
+      await page.locator('.navlink').nth(0).click()
+      await page.locator('.navlink').nth(1).waitFor()
+      await page.locator('.start-btn').click()
+      await page.locator('.live').waitFor()
+      await page.waitForTimeout(1500)
+      await test('refuse')
+      await test('say')
+      await shows('[data-notice="unsaved"]', T.unsavedBanner(3))
+      await page.locator('.cap').nth(2).waitFor()
+      assert.equal(await page.locator('.cap .edit-btn').count(), 0, 'a line not yet saved cannot be changed')
+      await shot('12-unsaved')
+      await test('refuse?on=0')
+      await page.locator('[data-notice="unsaved"]').waitFor({ state: 'detached', timeout: 15000 })
+      await page.locator('.cap .edit-btn').first().waitFor({ state: 'attached' })
+      assert.equal(await page.locator('.cap').count(), 3, 'each line once')
+
+      // Ended while lines are still unsaved: not "archived".
+      await test('mode?kind=alert&value=good')
+      await test('refuse')
+      await test('say')
+      await page.locator('.end-btn').click()
+      await page.locator('.modal button.primary, .modal button.danger').first().click()
+      await shows('.toast', T.unsavedDoneToast(3))
+      await shows('[data-notice="unsaved"]', T.unsavedBanner(3))
+      await shot('13-ended-unsaved')
+
+      // Quitting meanwhile says what is left, and can be told not to wait.
+      await test('quit')
+      await shows('[data-notice="quitting"]', T.quitWaitLeft(3))
+      await shot('14-quitting')
+      await page.locator('[data-notice="quitting"] button').filter({ hasText: T.quitNow }).click()
+      for (let i = 0; i < 50 && !(await test('hurried')).hurried; i++) await page.waitForTimeout(100)
+      assert.equal((await test('hurried')).hurried, true)
+
       assert.deepEqual(errors, [])
       console.log(ui, 'ok')
     } finally {

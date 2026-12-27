@@ -65,7 +65,15 @@ def main():
             logging.shutdown()
             os._exit(0)
 
-        shell.when_told_to_quit(quit_now)
+        def hurry():
+            for pipeline in running:
+                pipeline.hurry()
+
+        def gone():
+            for pipeline in running:
+                pipeline.unattended = True
+
+        shell.when_told_to_quit(quit_now, hurry, gone)
         shell.acquire_when_free(instance)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")

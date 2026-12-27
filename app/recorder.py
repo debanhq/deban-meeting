@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import wave
 
@@ -75,13 +76,24 @@ class Recorder:
         while True:
             suffix = "" if part == 0 else f"-p{part}"
             wav = config.DATA_DIR / "audio" / f"meeting-{meeting_id}{suffix}.wav"
-            if not wav.exists():  # never over an earlier recording, whatever the count said
+            temp = wav.with_name(wav.name + ".tmp")
+            # Never over an earlier recording, whatever the count said. A .tmp that is
+            # already there was not made by this write, so it is left alone too.
+            if not wav.exists() and not temp.exists():
                 break
             part += 1
-        with wave.open(str(wav), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SAMPLE_RATE)
-            w.writeframes((mix * 32767).astype(np.int16).tobytes())
+        # Under another name until it is whole: a file with this name is complete.
+        try:
+            with wave.open(str(temp), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(SAMPLE_RATE)
+                w.writeframes((mix * 32767).astype(np.int16).tobytes())
+            os.replace(temp, wav)
+        finally:
+            try:
+                temp.unlink(missing_ok=True)  # half a file on a full disk only takes room
+            except OSError:
+                log.warning("half-written recording left behind: %s", temp.name)
         dur = n / SAMPLE_RATE
         return str(wav), dur

@@ -1,8 +1,11 @@
+import collections
 import datetime
+import itertools
 import json
 import re
 import logging
 import queue
+import sqlite3
 import sys
 import threading
 import time
@@ -195,6 +198,13 @@ class Pipeline:
         self.recorder = Recorder()
 
         self.transcribe_q = queue.Queue()
+        self.segments_left = 0  # handed to recognition and not yet through it
+        self._left_lock = threading.Lock()
+        self.unsaved = collections.deque()  # lines the database would not take, oldest first
+        self._unsaved_numbers = itertools.count(1)
+        self._save_again_at = 0.0
+        self.hurried = threading.Event()  # quit now, without what is not yet written
+        self.unattended = False  # the desktop app is gone, so there is nobody to ask
         self.translate_q = queue.Queue()
         self.engine_q = queue.Queue()
         self.alert_missed_told = set()  # meetings already told that an alert may be missing, and why
@@ -490,6 +500,7 @@ class Pipeline:
                 "translate": self.cur_translate, "mic": self.cur_mic,
                 "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
+                "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -644,31 +655,53 @@ class Pipeline:
         threading.Thread(target=self._archive, args=(mid, buf, snap, ctx, transcription_done), daemon=True).start()
         return mid
 
-    # For recognising the last lines when quitting. Writing a recording has no limit:
-    # until it is on disk it exists nowhere else.
-    QUIT_WAIT_SEC = 120
+    # How long the summary of an ended meeting waits for lines still to be written.
+    SAVE_BEFORE_SUMMARY_SEC = 30.0
+    # With nobody left to ask, how long quitting waits without anything getting written.
+    STALL_SEC = 600.0
+
+    def hurry(self):
+        """Quit now: what is not written yet is given up. The person was told."""
+        self.hurried.set()
+
+    def _wait_until_written(self, mids):
+        """For as long as it takes, while there is anyone to say otherwise."""
+        left, since = None, time.monotonic()
+        while not self.hurried.is_set():
+            now_left = self.unfinished()
+            if not now_left and all(self.recognised[m].is_set() for m in mids if m in self.recognised):
+                return
+            if now_left != left:
+                left, since = now_left, time.monotonic()
+                self._pub_state()
+            elif self.unattended and time.monotonic() - since > self.STALL_SEC:
+                log.warning("quitting with %d stretches of speech not written", now_left)
+                return
+            self.hurried.wait(0.2)
+        log.warning("quit without waiting: %d stretches of speech not written", self.unfinished())
 
     def shutdown(self):
         """Before the process exits. Ends the meeting and returns once every ended
-        meeting's recording and lines are on disk. No AI answer is waited for: a
-        meeting not finished here is summarized at the next start."""
+        meeting's recording and lines are on disk, or the person has chosen not to
+        wait for the lines. No AI answer is waited for: a meeting not finished here
+        is summarized at the next start."""
         with self._quit_lock:
             if self.quitting:
                 return
             self.quitting = True
             self.end_meeting(by_user=True)
+            self._pub_state()
             pending = [(mid, self.ended_ctx.get(mid)) for mid in list(self.archiving_ids)]
             for mid, _ in pending:
                 if mid in self.written:
                     self.written[mid].wait()  # the app may stop waiting; this process does not
-            deadline = time.monotonic() + self.QUIT_WAIT_SEC
+            self._wait_until_written([mid for mid, _ in pending])
             for mid, ctx in pending:
                 try:
                     if mid not in self.written:
                         # A summary being recovered at this start: recover it again next time.
                         db.execute("UPDATE meetings SET status='live' WHERE id=?", (mid,))
                         continue
-                    self.recognised[mid].wait(max(0, deadline - time.monotonic()))
                     if ctx:
                         # Or the next start would call it a meeting that did not end normally.
                         title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]))
@@ -726,7 +759,12 @@ class Pipeline:
                 log.exception("could not note the end of meeting %s", mid)
             transcription_done.wait()
             self.recognised[mid].set()
-            heard = db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
+            # The summary is made from the lines, so give the last ones time to be written.
+            deadline = time.monotonic() + self.SAVE_BEFORE_SUMMARY_SEC
+            while self._unsaved_of(mid) and not self.quitting and time.monotonic() < deadline:
+                time.sleep(0.2)
+            heard = self._unsaved_of(mid) or \
+                db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,))
             warning = ctx["cut_off"] if heard or ctx["cut_off"] == "stalled" else "no_speech"
             if self.llm.available and buf:
                 try:
@@ -764,18 +802,23 @@ class Pipeline:
                         db.to_json(decisions), summary_error, mid))
             with self.lock:
                 idle_now = self.state == "idle"
-            if idle_now:
+            if idle_now and not self.unsaved:  # a waiting line may be an unnamed speaker's
                 self.speakers.purge_unnamed()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
-                         "warning": warning, "summary_failed": bool(summary_error)}, store=False)
+                         "warning": warning, "summary_failed": bool(summary_error),
+                         "unsaved": self._unsaved_of(mid)}, store=False)
             log.info("meeting %s archived", mid)
             self._translate_summary_later(mid)
         except Exception:
             log.exception("archive failed for meeting %s", mid)
-            db.execute("""UPDATE meetings SET status='done', ended_at=COALESCE(ended_at, ?)
-                          WHERE id=? AND status='live'""", (db.now(), mid))
+            try:
+                db.execute("""UPDATE meetings SET status='done', ended_at=COALESCE(ended_at, ?)
+                              WHERE id=? AND status='live'""", (db.now(), mid))
+            except Exception:  # the next start finishes it
+                log.exception("could not mark meeting %s as ended", mid)
+            transcription_done.wait()
             bus.publish({"type": "meeting_done", "meeting_id": mid, "title": "",
-                         "warning": warning}, store=False)
+                         "warning": warning, "unsaved": self._unsaved_of(mid)}, store=False)
         finally:
             self.llm.set_meeting_ctx(None)
             self.archiving_ids.discard(mid)
@@ -1066,6 +1109,7 @@ class Pipeline:
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),
                      "summarizing": sorted(self.summarizing),
+                     "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                      "meeting_id": self.meeting_id, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
@@ -1427,11 +1471,22 @@ class Pipeline:
             return True
 
     def _on_segment(self, channel, started_at, audio):
+        with self._left_lock:
+            self.segments_left += 1
         self.transcribe_q.put((self.meeting_id, channel, started_at, audio))
+
+    def unfinished(self):
+        """How many stretches of speech are not written down yet."""
+        return self.segments_left + len(self.unsaved)
 
     def _asr_worker(self):
         while True:
-            mid, channel, started_at, audio = self.transcribe_q.get()
+            try:
+                mid, channel, started_at, audio = self.transcribe_q.get(timeout=self.SAVE_AGAIN_SEC)
+            except queue.Empty:
+                if self.unsaved:
+                    self._save_unsaved()
+                continue
             if mid is None:
                 audio.set()
                 continue
@@ -1439,6 +1494,82 @@ class Pipeline:
                 self._process_segment(mid, channel, started_at, audio)
             except Exception:
                 log.exception("asr segment failed")
+            finally:
+                with self._left_lock:
+                    self.segments_left = max(0, self.segments_left - 1)
+            if self.unsaved and time.monotonic() >= self._save_again_at:
+                self._save_unsaved()
+
+    # A line the database will not take is tried again this often, for as long as
+    # the app runs.
+    SAVE_AGAIN_SEC = 2.0
+
+    def _keep_line(self, line):
+        """Writes a recognised line down. One the database will not take stays here
+        and is tried again; it is on screen in the meantime."""
+        if self.unsaved and time.monotonic() >= self._save_again_at:
+            self._save_unsaved()
+        # Behind any that are waiting, so that they are saved in the order spoken.
+        if not self.unsaved and self._insert_line(line):
+            self._line_saved(line)
+            return
+        line["temp"] = -next(self._unsaved_numbers)
+        if not self.unsaved:
+            self._save_again_at = time.monotonic() + self.SAVE_AGAIN_SEC
+        self.unsaved.append(line)
+        if line["row"]["meeting_id"] == self.meeting_id:
+            bus.publish(self._caption(line, line["temp"], False))
+        self._pub_state()
+
+    def _insert_line(self, line):
+        try:
+            line["uid"] = db.insert("utterances", line["row"])
+            return True
+        except Exception as e:
+            log.warning("a line was not saved and is kept to try again: %s", describe(e))
+            if not isinstance(e, sqlite3.IntegrityError):
+                return False
+        try:
+            if db.query_one("SELECT 1 x FROM meetings WHERE id=?", (line["row"]["meeting_id"],)):
+                return False
+        except Exception:
+            return False
+        line["uid"] = None  # the meeting has been erased: there is nothing to keep it in
+        return True
+
+    def _save_unsaved(self):
+        saved = 0
+        while self.unsaved:
+            line = self.unsaved[0]
+            if not self._insert_line(line):
+                break
+            self.unsaved.popleft()
+            saved += 1
+            self._line_saved(line)
+        self._save_again_at = time.monotonic() + self.SAVE_AGAIN_SEC
+        if saved:
+            self._pub_state()
+
+    def _unsaved_of(self, mid):
+        return sum(line["row"]["meeting_id"] == mid for line in list(self.unsaved))
+
+    def _caption(self, line, uid, pending_tr):
+        row = line["row"]
+        spk = row["speaker_id"]
+        return {"type": "utterance", "uid": uid, "spk": spk,
+                "name": (config.get("self_name") or "") if spk == SELF else self.disp(spk),
+                "named": self.speakers.is_named(spk), "lang": row["lang"],
+                "off": round(row["start_time"], 2), "pending_tr": pending_tr,
+                "ts": datetime.datetime.fromtimestamp(row["ts"]).strftime("%H:%M:%S"),
+                "text": row["text"]}
+
+    def _line_saved(self, line):
+        """What follows a line being written. It is saved by now, so a failure here
+        must not have it written again."""
+        try:
+            self._after_saving(line)
+        except Exception:
+            log.exception("a line was saved, but not everything that follows it was done")
 
     def _process_segment(self, mid, channel, started_at, audio):
         dur = len(audio) / SAMPLE_RATE
@@ -1479,19 +1610,23 @@ class Pipeline:
                 mic_emb = None
         else:
             spk = 0
-            if speaker_enabled:
-                emb = self.speakers.embed(audio.astype("float32"))
-            if emb is not None and self.cur_mic and self.speakers.self_n >= SELF_GATE_MIN_N:
-                micv = self.vads.get("mic")
-                t0 = started_at.timestamp()
-                mic_ov = micv.speech_ratio(t0, t0 + dur) if micv else 0.0
-                sim_me = self.speakers.similarity_to_self(emb)
-                if mic_ov >= ECHO_OVERLAP and sim_me >= max(0.55, float(config.get("spk_threshold")) + 0.1) \
-                        and sim_me > self.speakers.similarity_to_known(emb):
-                    log.info("sys segment dropped as own-voice echo (me=%.2f, mic overlap %.0f%%)", sim_me, mic_ov * 100)
-                    return
-            if emb is not None:
-                spk, is_new, confident = self.speakers.match(emb, dur, roster=roster, cap=cap)
+            try:
+                if speaker_enabled:
+                    emb = self.speakers.embed(audio.astype("float32"))
+                if emb is not None and self.cur_mic and self.speakers.self_n >= SELF_GATE_MIN_N:
+                    micv = self.vads.get("mic")
+                    t0 = started_at.timestamp()
+                    mic_ov = micv.speech_ratio(t0, t0 + dur) if micv else 0.0
+                    sim_me = self.speakers.similarity_to_self(emb)
+                    if mic_ov >= ECHO_OVERLAP and sim_me >= max(0.55, float(config.get("spk_threshold")) + 0.1) \
+                            and sim_me > self.speakers.similarity_to_known(emb):
+                        log.info("sys segment dropped as own-voice echo (me=%.2f, mic overlap %.0f%%)", sim_me, mic_ov * 100)
+                        return
+                if emb is not None:
+                    spk, is_new, confident = self.speakers.match(emb, dur, roster=roster, cap=cap)
+            except Exception:
+                log.exception("speaker recognition failed; the line is kept without a speaker")
+                emb, spk, is_new = None, 0, False
         src_cfg = config.get("src_lang") or "ja"
         lang_arg = src_cfg
         text, det = self.asr.transcribe(audio, language=lang_arg)
@@ -1521,22 +1656,44 @@ class Pipeline:
             log.debug("filler dropped (%d chars, %.1fs)", len(text), dur)
             return
         if mic_emb is not None:
-            self.speakers.learn_self(mic_emb, dur)
+            try:
+                self.speakers.learn_self(mic_emb, dur)
+            except Exception:
+                log.exception("own voiceprint not saved")
         if emb is not None:
-            if is_new or confident:
-                spk = self.speakers.learn(emb, dur, spk, is_new)
-            newcomer = spk not in roster
-            roster.add(spk)
+            try:
+                if is_new or confident:
+                    spk = self.speakers.learn(emb, dur, spk, is_new)
+                newcomer = spk not in roster
+                roster.add(spk)
+            except Exception:
+                log.exception("voiceprint not saved")
+                if is_new:
+                    emb = None  # no speaker was made for it
         ts = started_at.timestamp()
         base = self.meeting_started if live else ectx.get("started")
         if base is None:
-            r = db.query_one("SELECT started_at FROM meetings WHERE id=?", (mid,))
-            base = (r or {}).get("started_at") or ts
-        offset = max(0.0, ts - base)
-        uid = db.insert("utterances", {
-            "meeting_id": mid, "speaker_id": spk, "start_time": offset,
-            "end_time": offset + dur, "ts": ts, "lang": det or "",
-            "text": text})
+            try:
+                base = (db.query_one("SELECT started_at FROM meetings WHERE id=?", (mid,)) or {}).get("started_at")
+            except Exception:
+                log.exception("start of meeting %s not known", mid)
+        offset = max(0.0, ts - (base or ts))
+        self._keep_line({"row": {"meeting_id": mid, "speaker_id": spk, "start_time": offset,
+                                 "end_time": offset + dur, "ts": ts, "lang": det or "", "text": text},
+                         "emb": emb, "dur": dur, "newcomer": newcomer, "temp": None,
+                         "since": time.monotonic()})
+
+    def _after_saving(self, line):
+        row, emb, dur, newcomer = line["row"], line["emb"], line["dur"], line["newcomer"]
+        uid, temp = line["uid"], line["temp"]
+        if uid is None:
+            bus.publish({"type": "utterance_delete", "uid": temp})
+            return
+        mid, spk, ts, offset, text = (row[k] for k in ("meeting_id", "speaker_id", "ts", "start_time", "text"))
+        det = row["lang"] or None
+        live = mid == self.meeting_id
+        if temp is not None and not live:
+            bus.publish({"type": "meeting_updated", "meeting_id": mid}, store=False)
         if live and emb is not None and newcomer:
             bus.publish({"type": "roster"}, store=False)
         if emb is not None and live:
@@ -1552,12 +1709,11 @@ class Pipeline:
                 del self.recent[:-40]
             if spk != SELF:
                 self._late_echo_fix(entry)
-            bus.publish({"type": "utterance", "uid": uid, "spk": spk,
-                         "name": (config.get("self_name") or "") if spk == SELF else self.disp(spk), "named": self.speakers.is_named(spk),
-                         "lang": det or "", "off": round(offset, 2),
-                         "pending_tr": bool(self.llm.available and self.cur_translate),
-                         "ts": datetime.datetime.fromtimestamp(ts).strftime("%H:%M:%S"),
-                         "text": text})
+            pending_tr = bool(self.llm.available and self.cur_translate)
+            if temp is None:
+                bus.publish(self._caption(line, uid, pending_tr))
+            else:  # already on screen
+                bus.publish({"type": "utterance_saved", "temp": temp, "uid": uid, "pending_tr": pending_tr})
             if (emb is not None and spk >= 0
                     and not self.speakers.is_named(spk) and dur >= SPK_MIN_DUR):
                 bn = self.speakers.best_named(emb)
@@ -1573,7 +1729,8 @@ class Pipeline:
             self.rules.note_self_spoke()
         if self.llm.available:
             self.translate_q.put((mid, uid, entry, det))
-            if spk != SELF and live:
+            # Not for a line that was long in being saved: the moment has passed.
+            if spk != SELF and live and time.monotonic() - line["since"] < self.ENGINE_STALE_SEC:
                 wtext = self._window_text(spk, uid, offset, dur, text)
                 self.scan_pending += 1
                 feats = self.rules.features(wtext, spk, det, known_names=self.speakers.known_names())

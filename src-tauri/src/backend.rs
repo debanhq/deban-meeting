@@ -195,22 +195,31 @@ pub fn status_ok(port: u16, instance: &str) -> bool {
     is_ours(&String::from_utf8_lossy(&response), instance)
 }
 
-/// Whether a meeting that has ended is still being worked on, and whether one is running.
-pub fn still_busy(port: u16, key: &str) -> (bool, bool) {
+/// What is asked before quitting.
+#[derive(Default)]
+pub struct Busy {
+    pub archiving: bool,  // a meeting that has ended is still being worked on
+    pub meeting: bool,    // one is running
+    pub unfinished: u32,  // stretches of speech not written down yet
+}
+
+/// None if the service did not answer.
+pub fn still_busy(port: u16, key: &str) -> Option<Busy> {
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_millis(400)) else { return (false, false) };
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(400)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let request = format!(
         "GET /api/shell/status HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Deban-Shell {key}\r\nConnection: close\r\n\r\n"
     );
-    if stream.write_all(request.as_bytes()).is_err() {
-        return (false, false);
-    }
+    stream.write_all(request.as_bytes()).ok()?;
     let mut answer = String::new();
     let _ = stream.read_to_string(&mut answer);
-    let archiving = answer.contains("\"archiving\":[") && !answer.contains("\"archiving\":[]");
-    let meeting = answer.contains("\"state\":\"recording\"") || answer.contains("\"state\":\"paused\"");
-    (archiving, meeting)
+    let number = answer.split_once("\"unfinished\":")?.1;
+    Some(Busy {
+        archiving: answer.contains("\"archiving\":[") && !answer.contains("\"archiving\":[]"),
+        meeting: answer.contains("\"state\":\"recording\"") || answer.contains("\"state\":\"paused\""),
+        unfinished: number.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0),
+    })
 }
 
 pub struct Backend {
@@ -326,6 +335,23 @@ impl Backend {
 
     pub fn wait_ready(&mut self, timeout: Duration) -> Result<(), String> {
         wait_until_ready(self.port, &self.instance, timeout, &mut self.child)
+    }
+
+    /// "quit": write everything and exit. "now": do not wait for what is not yet
+    /// written down. The pipe stays open, so the one can follow the other.
+    pub fn say(&mut self, word: &str) {
+        if let Some(pipe) = self.child.stdin.as_mut() {
+            let _ = pipe.write_all(format!("{word}\n").as_bytes());
+        }
+    }
+
+    pub fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Stops waiting. The service sees the pipe close and finishes alone.
+    pub fn leave(&mut self) {
+        self.child.stdin.take();
     }
 
     /// Asks the backend to write what it holds only in memory and exit, and waits
