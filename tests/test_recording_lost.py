@@ -348,6 +348,102 @@ print(json.dumps([summary["meetings"], [said(r["id"]) for r in rows]]))
         self.assertEqual(imported, [3, [["saved", []], ["", []], ["", []]]])
 
 
+# A recording written while the database would not take its entry: on disk, listed nowhere.
+UNLISTED = """
+import os
+from app import trash
+
+def unlisted():
+    mid = meeting()
+    end(mid)
+    db.execute("DELETE FROM audio_segments WHERE meeting_id=?", (mid,))
+    db.execute("UPDATE meetings SET audio_path=NULL WHERE id=?", (mid,))
+    return mid
+
+def files():
+    return sorted(p.name for p in (data / "audio").iterdir())
+"""
+
+
+class ErasingAnUnlistedRecordingTests(Case):
+    def test_said_neither_saved_nor_lost_when_quitting_could_not_list_it(self):
+        self.app("""
+import os
+meeting()
+db.conn().execute("PRAGMA busy_timeout=100")
+holder = sqlite3.connect(data / "database.sqlite", isolation_level=None)
+holder.execute("BEGIN IMMEDIATE")  # something else holds the database
+pipeline.hurry()  # "quit now"
+pipeline.shutdown()
+print(json.dumps(None), flush=True)
+os._exit(0)  # the app has left, whatever was still being written
+""")
+        self.assertEqual(self.app("""
+next_start()
+print(json.dumps([said(1), sorted(p.name for p in (data / "audio").iterdir())]))
+"""), [["", []], ["meeting-1.wav"]])
+
+    def test_it_is_erased_with_its_meeting_however_that_is_done(self):
+        out = self.app(UNLISTED + """
+left = []
+for erase_it in (lambda t: client.delete(f"/api/trash/{t}"), lambda t: client.delete("/api/trash?kind=meeting"),
+                 lambda t: db.execute("UPDATE trash SET deleted_at=0") and trash.purge_expired()):
+    mid = unlisted()
+    audio = data / "audio"
+    (audio / f"meeting-{mid}-p1.wav").write_bytes(b"a later part")
+    (audio / f"meeting-{mid}.wav.tmp").write_bytes(b"cut off while written")
+    client.delete(f"/api/meeting/{mid}")
+    kept_while_it_can_be_restored = len(files())
+    erase_it(db.query_one("SELECT id FROM trash")["id"])
+    left.append([kept_while_it_can_be_restored, files()])
+print(json.dumps(left))
+""")
+        self.assertEqual(out, [[3, []]] * 3)
+
+    def test_restoring_brings_the_meeting_back_with_the_file_still_there(self):
+        out = self.app(UNLISTED + """
+mid = unlisted()
+client.delete(f"/api/meeting/{mid}")
+client.post(f"/api/trash/{db.query_one('SELECT id FROM trash')['id']}/restore")
+print(json.dumps([files(), said(mid)]))
+""")
+        self.assertEqual(out, [["meeting-1.wav"], ["", []]])
+
+    def test_only_what_is_surely_this_meeting_s_is_erased(self):
+        out = self.app(UNLISTED + """
+mid = unlisted()                       # meeting 1
+for _ in range(9):
+    other = meeting()
+    end(other)                         # up to meeting 10, listed
+audio = data / "audio"
+for name in ("meeting-1.mp3", "meeting-1-notes.wav", "meeting-1-p1.wav", "meeting-1-p2.wav"):
+    (audio / name).write_bytes(b"x")
+db.execute("INSERT INTO audio_segments (meeting_id, path) VALUES (?,?)", (other, str(audio / "meeting-1-p1.wav")))
+os.utime(audio / "meeting-1-p2.wav", (time.time() + 3 * 86400,) * 2)  # written days after the meeting
+client.delete(f"/api/meeting/{mid}")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps(files()))
+""")
+        self.assertEqual(out, sorted(["meeting-1.mp3", "meeting-1-notes.wav", "meeting-1-p1.wav", "meeting-1-p2.wav",
+                                      *(f"meeting-{n}.wav" for n in range(2, 11))]))
+
+    def test_an_earlier_recording_under_a_number_used_again_stays(self):
+        # A copy of the database from before meeting 1 is put back: the next meeting is 1 again.
+        out = self.app(UNLISTED + """
+copy = sqlite3.connect(":memory:")
+db.conn().backup(copy)
+theirs = unlisted()
+os.utime(data / "audio" / "meeting-1.wav", (time.time() - 3600,) * 2)  # an hour ago
+copy.backup(db.conn())
+mine = meeting(record=False)
+end(mine)
+client.delete(f"/api/meeting/{mine}")
+client.delete("/api/trash?kind=meeting")
+print(json.dumps([theirs, mine, files()]))
+""")
+        self.assertEqual(out, [1, 1, ["meeting-1.wav"]])
+
+
 def without_the_new_columns():
     """1.0.3's tables are today's without the two columns added since."""
     return """
