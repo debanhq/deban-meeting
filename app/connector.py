@@ -568,6 +568,8 @@ class Connector:
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
             "recording_failed": self._recording_failed(row),  # says nothing about the lines
             "missing_audio": [part for part in (row["missing_audio"] or "").split(",") if part],
+            # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.
+            "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] == "silent",
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],

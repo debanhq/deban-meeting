@@ -1173,8 +1173,10 @@ def now(uuid):
             db.query_one("SELECT missing_audio FROM meetings WHERE id=?", (number(uuid),))["missing_audio"] or ""]
 uuid = start(who); heard(); say(uuid, "x")
 pipeline.sound_note(number(uuid), "computer-silent")
+def told(): return ask(who, "GET", "/v1/meeting/" + uuid)[1]["computer_silent"]
 results = [now(uuid), [w for w in heard() if w == "show"]]
-pipeline.sound_note(number(uuid), "computer-ok"); results.append(now(uuid))
+maybe = [told()]
+pipeline.sound_note(number(uuid), "computer-ok"); results.append(now(uuid)); maybe.append(told())
 pipeline.sound_note(number(uuid), "computer-silent"); results.append(now(uuid))      # once in a meeting
 pipeline.pause(); pipeline.sound_note(number(uuid), "computer-gap"); results.append(now(uuid)); pipeline.resume()
 pipeline.sound_note(number(uuid), "computer-gap"); results.append(now(uuid))
@@ -1182,10 +1184,14 @@ results.append([w for w in heard() if w == "show"])
 pipeline.end_meeting(by_user=True)
 v = settled(who, uuid)
 results.append([v["state"], v["complete"], v["reason"]])
+uuid = start(who); say(uuid, "y"); pipeline.sound_note(number(uuid), "computer-silent"); maybe.append(told())
+pipeline.end_meeting(by_user=True); v = settled(who, uuid)
+maybe.append(v["computer_silent"])                      # over: nothing left to warn of
+results.append([maybe, v["complete"], v["missing_audio"]])
 print(json.dumps(results))
 """)
         self.assertEqual(out, [["silent", ""], [], ["", ""], ["", ""], ["", ""], ["", "computer"], [],
-                               ["incomplete", False, "no_computer_sound"]])
+                               ["incomplete", False, "no_computer_sound"], [[True, False, True, False], True, []]])
 
     def test_a_microphone_the_person_turned_off_is_not_missing(self):
         out = self.run_app("""
