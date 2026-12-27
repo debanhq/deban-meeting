@@ -31,7 +31,7 @@ test('a clipboard that will not take it, or text that did not come, is said to h
 
 test('every new sentence is written in all four languages', () => {
   const keys = ['diskLowIdle', 'diskLow', 'diskRecordingStopped', 'diskNotRecording', 'diskTextSaved', 'diskFullStart',
-    'copyAllText', 'copiedAllText', 'copyNothing', 'copyTextFailed', 'copyByHand']
+    'copyAllText', 'copiedAllText', 'copyNothing', 'copyTextFailed', 'copyByHand', 'diskRecordedSaved', 'recordingFirstPartOnly']
   for (const language of ['zh', 'zh-Hant', 'ja', 'en']) {
     for (const key of keys) assert.ok(STATUS_STRINGS[language][key], `${language}.${key}`)
   }

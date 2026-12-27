@@ -16,7 +16,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, modelFailedKey } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -31,11 +31,6 @@ function beep(times) {
       o.start(ac.currentTime + i * 0.25); o.stop(ac.currentTime + i * 0.25 + 0.15)
     }
   } catch {}
-}
-
-const clock = (seconds) => {
-  const d = new Date(seconds * 1000)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 const NAV = [
@@ -137,7 +132,7 @@ export default function App() {
   const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
   const [diskLow, setDiskLow] = useState(false)          // less room is left than a recording is made with
   const [stopLine, setStopLine] = useState(0)            // that much, in MB
-  const [roomStop, setRoomStop] = useState(null)         // the running meeting is not recorded for it: {at}
+  const [roomStop, setRoomStop] = useState(null)         // the running meeting is not recorded for it: {at, saved}
   const [textByHand, setTextByHand] = useState('')       // the clipboard would not take it: shown, selected
   const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
   const [askingSound, setAskingSound] = useState(false)  // macOS is asking, and the meeting waits
@@ -678,6 +673,7 @@ export default function App() {
           {(roomStop || diskLow) && <div className="live-notice warn" role="alert" data-notice="disk-low" data-reason={roomStop ? (roomStop.at ? 'stopped' : 'not-recorded') : mode === 'idle' ? 'before' : 'low'}>
             {roomStop ? (roomStop.at ? T('diskRecordingStopped', clock(roomStop.at), stopLine) : T('diskNotRecording', stopLine))
               : T(mode === 'idle' ? 'diskLowIdle' : 'diskLow', stopLine)}
+            {roomStop?.saved && <>{' '}{T('diskRecordedSaved')}</>}
             {unsaved === 0 && mode !== 'idle' && <>{' '}{T('diskTextSaved')}</>}
           </div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}

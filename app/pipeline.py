@@ -217,6 +217,7 @@ class Pipeline:
         self.room_stop = None         # the running meeting's sound is not recorded for that: {"at": since when, or None}
         self.halted = {}              # meeting -> a recording stopped or not written for room, held until it fits
         self.unlisted = collections.deque()  # recordings written that the database would not list
+        self.stops_to_note = {}       # meeting -> when its recording stopped, until the database has it
         self.labels_of = {}           # ended meeting -> the numbers its unnamed voices had on screen
         self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
@@ -748,6 +749,7 @@ class Pipeline:
                     "snap": self.recorder.halt(), "path": None, "done": threading.Event(), "ended": False,
                     "ctx": {"live_since": self.live_since, "started": self.meeting_started, "copy_partial": True}}
                 stopped = True
+                self.stops_to_note[mid] = self.room_stop["at"]
                 log.warning("meeting %s: little space left, the recording stops here", mid)
             # Held because there was no room for them; now there may be.
             for held_mid, held in list(self.halted.items()):
@@ -761,6 +763,7 @@ class Pipeline:
             self.sound_trouble(mid, "no-room")
         if changed or stopped:
             self._pub_state()
+        self._note_stops()
         self._list_unlisted()
 
     def _part_fits(self, part):
@@ -787,6 +790,8 @@ class Pipeline:
                 part["snap"], part["path"] = None, path
                 if part["ended"]:
                     self._saved_after_all(mid, part)
+                else:
+                    self._pub_state()  # the window may now say that it is saved
             elif not part["ended"]:  # said only if it fails at the end too
                 del self.recordings_lost[mid]
                 self.recording_lost.discard(mid)
@@ -830,6 +835,28 @@ class Pipeline:
             part["ended"] = True  # for as long as Deban runs; a running copy outlasts that
         return part["path"]
 
+    def _note_stops(self):
+        """Kept with the meeting, so that History can say what there is of its recording."""
+        for mid, at in list(self.stops_to_note.items()):
+            try:
+                db.update("meetings", mid, {"recording_stopped_at": at})
+            except Exception as error:
+                log.warning("when a recording stopped is not noted yet: %s", describe(error))
+                return
+            del self.stops_to_note[mid]
+
+    def _room_stop_now(self):
+        """What the window is told of the running meeting's stop. "saved" only once
+        what was recorded before it is written and listed."""
+        stop = self.room_stop
+        if not stop or not stop["at"]:
+            return stop
+        mid = self.meeting_id
+        part = self.halted.get(mid)
+        saved = bool(part and part["snap"] is None and part["path"]
+                     and not any(entry["meeting_id"] == mid for entry in list(self.unlisted)))
+        return {**stop, "saved": saved}
+
     def _list_unlisted(self):
         """Lists the recordings that were written while the database could not take them."""
         while self.unlisted:
@@ -848,6 +875,7 @@ class Pipeline:
             self.unlisted.popleft()
             if meeting:  # one in Recently deleted keeps its note, for a later start
                 self.recorder.listed(mid)
+                self._pub_state()
 
     def text_of_unsaved(self):
         """Every caption of the running meeting and of those with lines still waiting,
@@ -1645,7 +1673,7 @@ class Pipeline:
         return {"not_saved": warning,
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(running and self.cur_record and not self.room_stop and self.recorder.unprotected),
-                "disk_low": self.room_low, "room_stop": self.room_stop if running else None,
+                "disk_low": self.room_low, "room_stop": self._room_stop_now() if running else None,
                 "stop_line_mb": disk_room.STOP_LINE // 10**6,
                 "unrecovered": self._unrecovered_count()}
 

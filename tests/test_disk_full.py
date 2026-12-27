@@ -200,6 +200,78 @@ print(json.dumps(pipeline.look_at_room.is_set()))
         self.assertTrue(out)
 
 
+class SaidOnlyWhenTrueTests(DiskCase):
+    def test_what_was_recorded_is_called_saved_only_once_it_is_written_and_listed(self):
+        out = self.run_disk("""
+def saved():
+    return client.get("/api/status").json()["room_stop"]["saved"]
+
+partial_audio.low_on_space = lambda: True
+seen = []
+mid = begin()
+hear(mid, 3.0)
+left[0] = NONE  # no room to write it
+look()
+seen.append(saved())
+refusing.add("audio_segments")  # written, and not listed
+left[0] = 10 ** 11
+look()
+seen.append(saved())
+refusing.clear()
+look()
+seen.append(saved())
+end()
+mid = begin()  # less than a second: there is nothing to call saved
+hear(mid, 0.5)
+left[0] = LOW
+look()
+seen.append(saved())
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [False, False, True, False])
+
+    def test_history_is_told_when_the_recording_stopped(self):
+        with __import__("tempfile").TemporaryDirectory() as folder:
+            data = __import__("pathlib").Path(folder)
+            first = self.run_disk("""
+def told(mid):
+    d = client.get(f"/api/meeting/{mid}").json()
+    return [d["recording"], d["meeting"]["recording_stopped_at"] is not None]
+
+stopped = begin()
+hear(stopped, 3.0)
+say(stopped, "一つ目")
+refused = [True]
+real_update = db.update
+def update(table, row_id, data):
+    if refused and "recording_stopped_at" in data:
+        raise sqlite3.OperationalError("database or disk is full")
+    return real_update(table, row_id, data)
+db.update = update
+left[0] = LOW
+look()
+before = told(stopped)
+refused.clear()
+look()
+end()
+never = begin()  # started below the line: nothing stopped
+hear(never, 2.0)
+end()
+left[0] = 10 ** 11
+whole = begin()
+hear(whole, 2.0)
+end()
+print(json.dumps([before[1], told(stopped), told(never)[1], told(whole)]))
+""", data)
+            later = self.run_disk("""
+boot()
+d = client.get("/api/meeting/1").json()
+print(json.dumps([d["recording"], d["meeting"]["recording_stopped_at"] is not None]))
+""", data)
+        self.assertEqual(first, [False, ["saved", True], False, ["saved", False]])
+        self.assertEqual(later, ["saved", True])
+
+
 class HeldAfterTheMeetingTests(DiskCase):
     def test_a_recording_there_was_no_room_for_is_written_once_room_is_freed(self):
         out = self.run_disk("""

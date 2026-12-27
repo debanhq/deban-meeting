@@ -58,6 +58,12 @@ export const openAiSettings = () => window.dispatchEvent(new Event('deban:ai-set
 
 // A card still waiting after this long is not going to be answered: the word that
 // it failed can be lost when the window reconnects.
+// A time of day, as the sentences about one give it.
+export const clock = (seconds) => {
+  const d = new Date(seconds * 1000)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 export const ALERT_GIVE_UP_SEC = 180
 
 // Deban's AI connection uses no proxy, which matters only for a server elsewhere.

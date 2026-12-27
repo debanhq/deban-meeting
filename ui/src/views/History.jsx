@@ -16,7 +16,7 @@ import PillSelect from '../components/PillSelect.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
 import { nextAnonNo } from './Live.jsx'
 import { splitFlow, deleteUtt, memberTip } from '../components/splitFlow.js'
-import { summaryReasonKey, needsProxyNote } from '../liveStatus.js'
+import { clock, summaryReasonKey, needsProxyNote } from '../liveStatus.js'
 
 function fmtDur(sec) {
   const m = Math.round((sec || 0) / 60)
@@ -445,6 +445,11 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             {(d.recording === 'copy' || d.recording === 'copy_part') && (
               <div className="card summary-failed" role="alert" data-notice="recording-in-copy">
                 <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T('copyPartBanner')}</strong>
+              </div>
+            )}
+            {d.recording === 'saved' && d.meeting.recording_stopped_at && (
+              <div className="card summary-failed" role="status" data-notice="recording-first-part">
+                <strong>{T('recordingFirstPartOnly', clock(d.meeting.recording_stopped_at))}</strong>
               </div>
             )}
             {d.recording === 'lost' && (

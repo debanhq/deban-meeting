@@ -309,7 +309,9 @@ def _open():
                 "ALTER TABLE meetings ADD COLUMN missing_audio TEXT DEFAULT ''",
                 "ALTER TABLE meetings ADD COLUMN summary_error TEXT DEFAULT ''",
                 # Whether a recording was asked for. No value for meetings of earlier versions.
-                "ALTER TABLE meetings ADD COLUMN record_on INTEGER"):
+                "ALTER TABLE meetings ADD COLUMN record_on INTEGER",
+                # When the recording stopped for lack of room: what there is of it is the first part.
+                "ALTER TABLE meetings ADD COLUMN recording_stopped_at REAL"):
         try:
             _conn.execute(mig)
         except Exception as error:
