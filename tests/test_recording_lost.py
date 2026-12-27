@@ -375,7 +375,7 @@ def files():
 
 
 class ErasingAnUnlistedRecordingTests(Case):
-    def test_said_neither_saved_nor_lost_when_quitting_could_not_list_it(self):
+    def test_listed_at_the_next_start_when_quitting_could_not_list_it(self):
         self.app("""
 import os
 meeting()
@@ -390,7 +390,7 @@ os._exit(0)  # the app has left, whatever was still being written
         self.assertEqual(self.app("""
 next_start()
 print(json.dumps([said(1), sorted(p.name for p in (data / "audio").iterdir())]))
-"""), [["", []], ["meeting-1.wav"]])
+"""), [["saved", []], ["meeting-1.wav"]])  # the note of its name was left for this
 
     def test_what_quitting_left_on_disk_is_still_erased(self):
         # Held until the app was quit: two minutes of sound, and the only line saved is from the start.

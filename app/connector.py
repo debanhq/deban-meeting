@@ -321,7 +321,8 @@ class Connector:
             # The meeting it came for is over, but not put away before all of it has been
             # seen to: writing the recording comes last, and its failure is said there.
             return self.called in pipeline.archiving_ids or bool(self.watching)
-        return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline))
+        return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline)
+                    or pipeline.room_stop)
 
     SOUND_CALLS = ("waiting", "denied", "unsure", "lost", "stuck")  # said of the computer's sound
 
@@ -334,6 +335,9 @@ class Connector:
         window goes again, and another failure brings it again."""
         from .pipeline import pipeline
         if meeting_id != self.plugin_meeting:
+            return
+        if word == "no-room":  # the recording is off for lack of room: the window comes, to say so
+            self._attention(True)
             return
         if word != "mic-missing" and word not in tuple("computer-" + kind for kind in self.SOUND_CALLS):
             if not self._sound_missing(pipeline):
@@ -479,7 +483,11 @@ class Connector:
         self._changed()
         if mid:
             self.plugin_meeting = mid
-            self._attention(False)  # on failure the window stays, to show why
+            from .pipeline import pipeline
+            if pipeline.room_stop:  # not recorded for lack of room: that is said in the window
+                self.sound_trouble(mid, "no-room")
+            else:
+                self._attention(False)  # on failure the window stays, to show why
         return True
 
     def _start_meeting(self) -> dict:

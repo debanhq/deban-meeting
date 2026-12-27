@@ -1190,6 +1190,8 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 .empty-check { display: block; margin-top: 6px; font-size: 0.85em; }
 /* The alert card floats over the top right: these two must stay readable beside it. */
 .live-notice[data-notice="mic"], .live-notice[data-notice="alert-missed"], .live-notice[data-notice="translation-missed"], .live-notice[data-notice="unsaved"] { text-align: left; padding-right: min(490px, 50%); }
+.copy-by-hand { position: fixed; inset: 0; z-index: 10001; display: flex; align-items: center; justify-content: center; background: var(--bg); }
+.copy-by-hand textarea { width: 100%; font: inherit; font-size: 13px; }
 .quit-wait { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: var(--bg); }
 .summary-failed { padding: 12px 16px; margin-bottom: 4px; display: grid; gap: 6px; justify-items: start; }
 

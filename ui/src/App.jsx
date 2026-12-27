@@ -8,6 +8,7 @@ import { authFetch, events, onRefused } from './auth.js'
 import { prepareCapture } from './capture.js'
 import { confirmBeforeStart, aiNotice } from './consent.js'
 import { answerSoundQuestions, macBridge, openScreenRecordingSettings } from './macShell.js'
+import { copyFetched } from './copyText.js'
 import Live from './views/Live.jsx'
 import History from './views/History.jsx'
 import Library from './views/Library.jsx'
@@ -30,6 +31,11 @@ function beep(times) {
       o.start(ac.currentTime + i * 0.25); o.stop(ac.currentTime + i * 0.25 + 0.15)
     }
   } catch {}
+}
+
+const clock = (seconds) => {
+  const d = new Date(seconds * 1000)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 const NAV = [
@@ -129,6 +135,10 @@ export default function App() {
   const [undeleted, setUndeleted] = useState(0)
   const [copyStopped, setCopyStopped] = useState(false)  // no backup copy of this meeting's sound
   const [unrecovered, setUnrecovered] = useState(0)      // meetings whose sound could not be recovered
+  const [diskLow, setDiskLow] = useState(false)          // less room is left than a recording is made with
+  const [stopLine, setStopLine] = useState(0)            // that much, in MB
+  const [roomStop, setRoomStop] = useState(null)         // the running meeting is not recorded for it: {at}
+  const [textByHand, setTextByHand] = useState('')       // the clipboard would not take it: shown, selected
   const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
   const [askingSound, setAskingSound] = useState(false)  // macOS is asking, and the meeting waits
   const [screenGranted, setScreenGranted] = useState(false)  // someone who gave screen recording before
@@ -147,10 +157,20 @@ export default function App() {
   const startingRef = useRef(false)
   const startMeetingRef = useRef(null)
   const toastTimer = useRef(null)
-  const flash = (key) => {
-    setToast(T(key))
+  const flash = (key, ...args) => {
+    setToast(T(key, ...args))
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(''), 6000)
+  }
+  // Every caption of the meeting, also those the disk would not take.
+  const copyAllText = async () => {
+    const asked = api('/unsaved-text', { quiet: true })
+    const copied = await copyFetched(asked.then((r) => { if (!r?.text) throw new Error('nothing'); return r.text }))
+    const result = await asked
+    if (!result) flash('copyTextFailed')
+    else if (!result.text) flash('copyNothing')
+    else if (copied) flash('copiedAllText', result.lines)
+    else setTextByHand(result.text)
   }
   const [conn, setConn] = useState('connecting')
   const [mode, setMode] = useState('idle')
@@ -295,6 +315,9 @@ export default function App() {
           if ('not_saved' in ev) setNotSaved(ev.not_saved || '')
           if ('sound' in ev) setSound(ev.sound || { computer: '', microphone: '' })
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
+          if ('disk_low' in ev) setDiskLow(!!ev.disk_low)
+          if ('stop_line_mb' in ev) setStopLine(ev.stop_line_mb)
+          if ('room_stop' in ev) setRoomStop(ev.room_stop || null)
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
           if ('asr_error' in ev) { setAsrError(ev.asr_error || ''); setAsrReason(ev.asr_error_reason || '') }
@@ -477,7 +500,8 @@ export default function App() {
         if (!result?.meeting_id) {
           candidate.close()
           if (result?.error === 'not_ready') setReady(false)
-          flash(result?.error === 'busy' ? 'busyMeeting' : result?.error === 'not_ready' ? 'modelLoadingToast' : 'apiError')
+          flash(result?.error === 'busy' ? 'busyMeeting' : result?.error === 'not_ready' ? 'modelLoadingToast'
+            : result?.error === 'disk_full' ? 'diskFullStart' : 'apiError')
           return
         }
         const mid = result.meeting_id
@@ -647,7 +671,15 @@ export default function App() {
           </span>
         </header>
         <main className="view">
-          {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}</div>}
+          {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}
+            {' '}<button data-action="copy-all-text" onClick={copyAllText}>{T('copyAllText')}</button>
+          </div>}
+          {/* "Still being saved" is not said while lines are waiting to be. */}
+          {(roomStop || diskLow) && <div className="live-notice warn" role="alert" data-notice="disk-low" data-reason={roomStop ? (roomStop.at ? 'stopped' : 'not-recorded') : mode === 'idle' ? 'before' : 'low'}>
+            {roomStop ? (roomStop.at ? T('diskRecordingStopped', clock(roomStop.at), stopLine) : T('diskNotRecording', stopLine))
+              : T(mode === 'idle' ? 'diskLowIdle' : 'diskLow', stopLine)}
+            {unsaved === 0 && mode !== 'idle' && <>{' '}{T('diskTextSaved')}</>}
+          </div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
             {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : notSaved === 'in_copy_part' ? T('copyPartBanner') : T(`ended_${notSaved}`)}
@@ -720,7 +752,19 @@ export default function App() {
           <div className="modal">
             <div className="m-title">{T('quitWaitTitle')}</div>
             <div className="m-msg" role="status">{unfinished > 0 ? T('quitWaitLeft', unfinished) : T('quitWaitSaving')}</div>
-            {unfinished > 0 && <div className="m-btns"><button onClick={() => post('/quit-now')}>{T('quitNow')}</button></div>}
+            {unfinished > 0 && <div className="m-btns">
+              {unsaved > 0 && <button data-action="copy-all-text" onClick={copyAllText}>{T('copyAllText')}</button>}
+              <button onClick={() => post('/quit-now')}>{T('quitNow')}</button>
+            </div>}
+          </div>
+        </div>
+      )}
+      {textByHand && (
+        <div className="copy-by-hand" role="dialog" aria-label={T('copyAllText')}>
+          <div className="modal">
+            <div className="m-msg">{T('copyByHand')}</div>
+            <textarea readOnly rows={12} value={textByHand} autoFocus onFocus={(e) => e.target.select()} />
+            <div className="m-btns"><button onClick={() => setTextByHand('')}>{T('close')}</button></div>
           </div>
         </div>
       )}

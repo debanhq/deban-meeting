@@ -5,6 +5,8 @@ Nothing about the finished recording changes: it is still mixed from what is hel
 in memory and written when the meeting ends. Beside that, each block is appended
 to a raw file as it arrives. The copy is deleted once the recording is written and
 listed; if Deban goes away first, the next start makes the recording from it.
+Where there is no copy, a note of the recording's name is left the same way while
+it is written, so that a full disk cannot leave a file that no meeting lists.
 
 Only a meeting that saves recordings gets one. With that setting off, not a byte
 of sound reaches the disk.
@@ -16,7 +18,8 @@ of sound reaches the disk.
 
 About 230 MB an hour for the two. It stops, and the window says so, when less
 than MIN_FREE is left: the finished recording (about 115 MB an hour, written when
-the meeting ends) and the database need that room more than the copy does.
+the meeting ends) and the database need that room more than the copy does. Further
+down, at disk_room.STOP_LINE, the recording itself stops too.
 """
 import json
 import logging
@@ -77,26 +80,52 @@ class Left:
         _remove(self.folder)
 
 
+def note(meeting_id: int, uuid: str, start_off: float):
+    """For a recording that has no copy: says under which name it is being written.
+    None where not even that can be written."""
+    try:
+        folder = _new_folder(meeting_id)
+    except OSError:
+        return None
+    meta = {"meeting_id": meeting_id, "uuid": uuid, "start_off": start_off, "final": None}
+    try:
+        _write_meta(folder, meta)
+    except OSError:
+        _remove(folder)  # made just now, and says nothing
+        return None
+    return Left(folder, meta)
+
+
+def _new_folder(meeting_id: int) -> pathlib.Path:
+    root().mkdir(mode=0o700, parents=True, exist_ok=True)
+    n = 0
+    while True:
+        folder = root() / f"meeting-{meeting_id}-{n}"
+        try:
+            folder.mkdir(mode=0o700)
+            return folder
+        except FileExistsError:
+            n += 1
+
+
 class Mirror(Left):
     """The copy of one recording. Its failures are its own: the recording goes on."""
 
     def __init__(self, meeting_id: int, uuid: str, start_off: float = 0.0, stopped=lambda: None):
-        root().mkdir(mode=0o700, parents=True, exist_ok=True)
-        n = 0
-        while True:
-            self.folder = root() / f"meeting-{meeting_id}-{n}"
-            try:
-                self.folder.mkdir(mode=0o700)
-                break
-            except FileExistsError:
-                n += 1
+        self.folder = _new_folder(meeting_id)
         self.meta = {"meeting_id": meeting_id, "uuid": uuid, "start_off": start_off, "final": None}
-        _write_meta(self.folder, self.meta)
         self._lock = threading.Lock()
         self._files = {}
-        for channel in CHANNELS:
-            fd = os.open(self.folder / f"{channel}.s16", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            self._files[channel] = os.fdopen(fd, "ab", buffering=0)  # each write reaches the system at once
+        try:
+            _write_meta(self.folder, self.meta)
+            for channel in CHANNELS:
+                fd = os.open(self.folder / f"{channel}.s16", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                self._files[channel] = os.fdopen(fd, "ab", buffering=0)  # each write reaches the system at once
+        except OSError:
+            for handle in self._files.values():
+                handle.close()
+            _remove(self.folder)  # this call's own, with no sound in it
+            raise
         self.failed = False
         self._stopped = stopped  # said once, from the thread below
         self._done = threading.Event()
@@ -145,6 +174,12 @@ class Mirror(Left):
                 os.fsync(number)
             except OSError:
                 return
+
+    def stop_early(self):
+        """The meeting goes on and its sound does not: what is here is its first part."""
+        with self._lock:
+            self.failed = True
+        self.close()
 
     def close(self):
         """No more sound is coming. The files stay."""

@@ -5,6 +5,7 @@ import os
 import pathlib
 import queue as _q
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, erased_files, meetings, models, trash, localization, shell
+from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, disk_room, erased_files, meetings, models, trash, localization, shell
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -335,9 +336,15 @@ def meeting_start(s: StartIn):
         return {"error": "consent_required"}
     if not pipeline.can_record:
         return {"error": "not_ready"}
-    mid = pipeline.start_meeting(s.max_spk, s.context_ids, s.role, s.brief,
-                                 s.participants, s.record, s.unknown, s.translate,
-                                 s.context_prios, s.prev_meeting_id, mic=s.mic)
+    try:
+        mid = pipeline.start_meeting(s.max_spk, s.context_ids, s.role, s.brief,
+                                     s.participants, s.record, s.unknown, s.translate,
+                                     s.context_prios, s.prev_meeting_id, mic=s.mic)
+    except (sqlite3.Error, OSError):
+        if not disk_room.low():
+            raise
+        log.exception("a meeting could not be started: little space left")
+        return {"error": "disk_full"}
     if mid is None:
         return {"error": "busy"}
     if DESKTOP_NATIVE_AUDIO:
@@ -490,6 +497,12 @@ def transcript():
         return {"utterances": []}
     return {"utterances": db.query(
         "SELECT * FROM utterances WHERE meeting_id=? ORDER BY start_time", (mid,))}
+
+
+@app.get("/api/unsaved-text")
+def unsaved_text():
+    """For "copy all text" while captions cannot be written."""
+    return pipeline.text_of_unsaved()
 
 
 @app.get("/api/history")

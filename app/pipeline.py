@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, trash, upgrade_backup
+from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, trash, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -202,6 +202,7 @@ class Pipeline:
         self.reasoning.disp = self.disp
         self.recorder = Recorder()
         self.recorder.changed = lambda: self._pub_state()
+        self.recorder.write_failed = lambda: self.look_at_room.set()
         self.unrecovered_ids = set()  # meetings whose sound could not be recovered at this start
         self.recordings_lost = {}     # meeting -> True if the copy cannot give the whole recording back
         self.told_in_part = set()     # unrecovered at this start and said on their own, not counted
@@ -212,6 +213,12 @@ class Pipeline:
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
         self.sound_trouble = None     # told (meeting, word): for a meeting with no window on screen
         self.lines_saved = None       # told when lines that waited for the database are in it
+        self.room_low = False         # less room than disk_room.STOP_LINE is left
+        self.room_stop = None         # the running meeting's sound is not recorded for that: {"at": since when, or None}
+        self.halted = {}              # meeting -> a recording stopped or not written for room, held until it fits
+        self.unlisted = collections.deque()  # recordings written that the database would not list
+        self.labels_of = {}           # ended meeting -> the numbers its unnamed voices had on screen
+        self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
         self._shell_recording = False  # what the Mac app was last told
 
@@ -413,8 +420,9 @@ class Pipeline:
         threading.Thread(target=lambda: _profile.expand_keywords(self.llm), daemon=True).start()
         threading.Thread(target=self._engine_worker, daemon=True, name="engine-2").start()
         threading.Thread(target=self._translate_worker, daemon=True, name="translate-2").start()
+        self.room_low = disk_room.low()  # said before the first meeting is started
         for target in (self._asr_worker, self._translate_worker, self._engine_worker,
-                       self._summary_worker, self._auto_end_loop):
+                       self._summary_worker, self._auto_end_loop, self._room_loop):
             threading.Thread(target=target, daemon=True).start()
         self.ready = True
         bus.publish({"type": "status", "text": "ready"}, store=False)
@@ -619,27 +627,31 @@ class Pipeline:
             digest = meetings.meeting_digest(prev_meeting_id) if prev_meeting_id else ""
             self.series_digest = digest
             self.cur_record = bool(config.get("record_audio")) if record is None else bool(record)
-            self.meeting_id = db.insert("meetings", db.present("meetings", {
-                "title": "", "started_at": db.now(), "created_at": db.now(),
-                "status": "live", "max_spk": self.cur_max_spk, "role": role or "",
-                "translate_on": int(self.cur_translate),
-                "record_on": int(self.cur_record),  # so that a missing recording can be told apart
-                "prev_meeting_id": prev_meeting_id, "series_digest": digest,
-                "notes": (brief or "").strip()[:2000]}))
-            prios = {int(k): v for k, v in (context_prios or {}).items()}
-            for cid in list(context_ids or [])[:5]:
-                c = db.query_one("SELECT name FROM contexts WHERE id=?", (cid,))
-                db.insert("meeting_contexts", {"meeting_id": self.meeting_id, "context_id": cid,
-                                               "name": (c or {}).get("name", ""),
-                                               "priority": max(0, min(2, prios.get(cid, 1)))})
-            if (brief or "").strip():
-                from .context import files as ctx_files
-                stamp = datetime.datetime.now().strftime("%m-%d %H:%M")
-                row = ctx_files.add_text(f"会议简介 {stamp}", brief.strip())
-                db.insert("meeting_contexts", {"meeting_id": self.meeting_id, "context_id": row["id"],
-                                               "name": row["name"]})
-            for pid in participants:
-                db.insert("meeting_participants", {"meeting_id": self.meeting_id, "speaker_id": pid})
+            try:
+                self.meeting_id = db.insert("meetings", db.present("meetings", {
+                    "title": "", "started_at": db.now(), "created_at": db.now(),
+                    "status": "live", "max_spk": self.cur_max_spk, "role": role or "",
+                    "translate_on": int(self.cur_translate),
+                    "record_on": int(self.cur_record),  # so that a missing recording can be told apart
+                    "prev_meeting_id": prev_meeting_id, "series_digest": digest,
+                    "notes": (brief or "").strip()[:2000]}))
+                prios = {int(k): v for k, v in (context_prios or {}).items()}
+                for cid in list(context_ids or [])[:5]:
+                    c = db.query_one("SELECT name FROM contexts WHERE id=?", (cid,))
+                    db.insert("meeting_contexts", {"meeting_id": self.meeting_id, "context_id": cid,
+                                                   "name": (c or {}).get("name", ""),
+                                                   "priority": max(0, min(2, prios.get(cid, 1)))})
+                if (brief or "").strip():
+                    from .context import files as ctx_files
+                    stamp = datetime.datetime.now().strftime("%m-%d %H:%M")
+                    row = ctx_files.add_text(f"会议简介 {stamp}", brief.strip())
+                    db.insert("meeting_contexts", {"meeting_id": self.meeting_id, "context_id": row["id"],
+                                                   "name": row["name"]})
+                for pid in participants:
+                    db.insert("meeting_participants", {"meeting_id": self.meeting_id, "speaker_id": pid})
+            except Exception:  # a full disk: no half-made meeting is left to be taken for a running one
+                self._drop_unstarted()
+                raise
             self.meeting_started = db.now()
             self.live_since = db.now()
             voiced = {s["id"] for s in self.speakers.list_named() if s["has_voice"]}
@@ -678,9 +690,16 @@ class Pipeline:
                              args=(self.meeting_id,), daemon=True).start()
             self.reasoning.lane_bumps, self.reasoning.lane_bias = self._adaptive_bumps()
             self.reasoning.reset_meeting()
-            if self.cur_record:
+            # Below the stop line this meeting is not recorded; the setting stays as it is.
+            self.room_low = disk_room.low()
+            self.room_stop = {"at": None} if self.cur_record and self.room_low else None
+            if self.room_stop:
+                self.recorder.unprotected = False
+                log.warning("meeting %s is not recorded: little space left", self.meeting_id)
+            elif self.cur_record:
                 self.recorder.start(self.meeting_id, db.query_one(
                     "SELECT uuid FROM meetings WHERE id=?", (self.meeting_id,))["uuid"])
+            if self.cur_record:  # also when the recorder takes nothing
                 self._native_record_anchor = time.monotonic()
                 self._native_record_offset = 0
                 self._native_record_samples = {"sys": 0, "mic": 0}
@@ -691,6 +710,173 @@ class Pipeline:
         self._pub_state()
         bus.publish({"type": "reset"}, store=False)
         return self.meeting_id
+
+    def _drop_unstarted(self):
+        mid, self.meeting_id = self.meeting_id, None
+        if mid is None:
+            return
+        try:
+            db.execute("DELETE FROM meetings WHERE id=?", (mid,))
+        except Exception:
+            log.exception("a meeting that did not start is still listed")
+
+    # --- the room left on the disk ---
+
+    # Writing the first part of a recording must leave this much for the text.
+    PART_LEAVES = 50 * 1000 * 1000
+
+    def _room_loop(self):
+        while True:
+            try:
+                self.check_room()
+            except Exception:
+                log.exception("could not look after the room on the disk")
+            self.look_at_room.wait(disk_room.CHECK_SEC)
+            self.look_at_room.clear()
+
+    def check_room(self):
+        """Below the stop line the running meeting's sound stops being recorded, for
+        the rest of the meeting. Captions and the text go on."""
+        low = disk_room.low()
+        part, stopped, again = None, False, []
+        with self.lock:
+            changed, self.room_low = low != self.room_low, low
+            if low and self.state != "idle" and self.cur_record and not self.room_stop:
+                mid = self.meeting_id
+                self.room_stop = {"at": db.now()}
+                part = self.halted[mid] = {
+                    "snap": self.recorder.halt(), "path": None, "done": threading.Event(), "ended": False,
+                    "ctx": {"live_since": self.live_since, "started": self.meeting_started, "copy_partial": True}}
+                stopped = True
+                log.warning("meeting %s: little space left, the recording stops here", mid)
+            # Held because there was no room for them; now there may be.
+            for held_mid, held in list(self.halted.items()):
+                if held["done"].is_set() and held["snap"] is not None and self._part_fits(held) \
+                        and (held_mid == self.meeting_id or held["ended"]):
+                    held["done"].clear()
+                    again.append((held_mid, held))
+        for held_mid, held in ([(mid, part)] if part else []) + again:
+            threading.Thread(target=self._write_part, args=(held_mid, held), daemon=True, name="recording-part").start()
+        if stopped and self.sound_trouble:  # a meeting with no window on screen: it comes, to say so
+            self.sound_trouble(mid, "no-room")
+        if changed or stopped:
+            self._pub_state()
+        self._list_unlisted()
+
+    def _part_fits(self, part):
+        """Whether the first part of a recording can be written and still leave the text some room."""
+        left = disk_room.free()
+        return left is None or left - max(map(len, part["snap"])) * 2 >= self.PART_LEAVES
+
+    def _write_part(self, mid, part):
+        """A held recording, written and listed now that it fits. One that does not,
+        or fails, stays held."""
+        try:
+            if max(map(len, part["snap"])) < SAMPLE_RATE:  # nothing that would be a recording
+                self.recorder.listed(mid)
+                part["snap"] = None
+                return
+            if not self._part_fits(part):
+                log.warning("meeting %s: no room to write the recording yet", mid)
+                return
+            if part["ended"] and not db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,)):
+                return  # deleted: nothing is written for it, unless it is restored
+            self.recordings_lost.pop(mid, None)  # set again if this try fails too
+            path = self._write_recording(mid, part["snap"], part["ctx"])
+            if mid not in self.recordings_lost:
+                part["snap"], part["path"] = None, path
+                if part["ended"]:
+                    self._saved_after_all(mid, part)
+            elif not part["ended"]:  # said only if it fails at the end too
+                del self.recordings_lost[mid]
+                self.recording_lost.discard(mid)
+        except Exception:
+            log.exception("could not write the held recording of meeting %s", mid)
+        finally:
+            part["done"].set()
+
+    def _saved_after_all(self, mid, part):
+        """A recording said to be unsaved has been written since: that is taken back."""
+        self.recording_lost.discard(mid)
+        self.recording_notices.pop(mid, None)
+        self._forget_ours(mid)
+        self.halted.pop(mid, None)
+        log.info("meeting %s: recording written now that there is room", mid)
+        bus.publish({"type": "meeting_updated", "meeting_id": mid}, store=False)
+        self._pub_state()
+
+    def _finish_recording(self, mid, snap, ctx):
+        """The recording of an ended meeting. Returns the meeting's audio path. One
+        that there is no room for is held, to be written when there is."""
+        part = self.halted.get(mid)
+        if part:
+            part["done"].wait()
+            if part["snap"] is not None:
+                part["path"] = self._write_recording(mid, part["snap"], part["ctx"])
+                if mid not in self.recordings_lost:
+                    part["snap"] = None
+        elif ctx.get("never_recorded"):
+            return None  # asked for and not made: said like any recording that is not there
+        else:
+            path = self._write_recording(mid, snap, ctx)
+            if mid not in self.recordings_lost or not disk_room.low():
+                return path
+            done = threading.Event()
+            done.set()
+            part = self.halted[mid] = {"snap": snap, "ctx": ctx, "path": path, "done": done}
+        if part["snap"] is None:
+            del self.halted[mid]
+        else:
+            part["ended"] = True  # for as long as Deban runs; a running copy outlasts that
+        return part["path"]
+
+    def _list_unlisted(self):
+        """Lists the recordings that were written while the database could not take them."""
+        while self.unlisted:
+            entry = self.unlisted[0]
+            mid, path = entry["meeting_id"], entry["path"]
+            try:
+                meeting = db.query_one("SELECT audio_path FROM meetings WHERE id=?", (mid,))
+                if meeting:
+                    if not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=? AND path=?", (mid, path)):
+                        db.insert("audio_segments", entry)
+                    if not meeting["audio_path"]:
+                        db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (path, mid))
+            except Exception as error:
+                log.warning("a recording is still not listed: %s", describe(error))
+                return
+            self.unlisted.popleft()
+            if meeting:  # one in Recently deleted keeps its note, for a later start
+                self.recorder.listed(mid)
+
+    def text_of_unsaved(self):
+        """Every caption of the running meeting and of those with lines still waiting,
+        in the order spoken, waiting lines included: what there is to copy when
+        nothing can be written."""
+        waiting = [line["row"] for line in list(self.unsaved)]  # before the database, so none is missed
+        mids = {row["meeting_id"] for row in waiting}
+        if self.meeting_id:
+            mids.add(self.meeting_id)
+        parts, total = [], 0
+        for mid in sorted(mids):
+            rows = db.query("SELECT meeting_id, speaker_id, ts, text, corrected_text FROM utterances "
+                            "WHERE meeting_id=? ORDER BY ts, id", (mid,))
+            written = {(r["ts"], r["speaker_id"], r["text"]) for r in rows}
+            rows += [r for r in waiting if r["meeting_id"] == mid and (r["ts"], r["speaker_id"], r["text"]) not in written]
+            lines = [f"[{datetime.datetime.fromtimestamp(r['ts']):%H:%M:%S}] {self._name_of(r['speaker_id'], mid)}: "
+                     f"{r.get('corrected_text') or r['text']}" for r in sorted(rows, key=lambda r: r["ts"])]
+            total += len(lines)
+            if lines:
+                parts.append("\n".join(lines))
+        return {"text": "\n\n".join(parts), "lines": total}
+
+    def _name_of(self, spk, mid):
+        if spk == SELF:
+            return config.get("self_name") or {"zh": "我", "zh-Hant": "我", "ja": "自分"}.get(localization.language(), "Me")
+        number = self.labels_of.get(mid, {}).get(spk)
+        if number is not None and not self.speakers.is_named(spk):
+            return config.anon_label(number)  # as on screen, whether or not it could be written
+        return self.disp(spk, mid)
 
     # Who paused. A pause made in the window is ended only there; a connected app
     # ends only one it made itself. The window's press on a pause already there
@@ -750,7 +936,10 @@ class Pipeline:
                    "live_since": self.live_since, "started": self.meeting_started,
                    "brief": self.cur_brief, "last_topic": self.last_topic,
                    "roster": set(self.roster), "cap": self.cur_max_spk,
-                   "by_user": by_user, "cut_off": cut_off, "ended": db.now()}
+                   "by_user": by_user, "cut_off": cut_off, "ended": db.now(),
+                   "never_recorded": bool(self.room_stop) and self.room_stop["at"] is None}
+            self.room_stop = None
+            self.labels_of[mid] = dict(self.anon_seq)
             self.ended_ctx[mid] = ctx
             self.archiving_ids.add(mid)
             self._pause_started = None
@@ -841,10 +1030,15 @@ class Pipeline:
                 part = 1
         except Exception:
             log.exception("could not look up earlier recordings of meeting %s", mid)
+        start_off = max(0.0, (ctx["live_since"] or ctx["started"]) - ctx["started"])
+        note = self._note_recording(mid, snap, start_off)
         try:
             seg = self.recorder.save_segment(mid, snap, part=part)
         except Exception:
             log.exception("could not write the recording of meeting %s", mid)
+            if note:  # there is no file for it to name
+                self.recorder.listed(mid)
+            self.look_at_room.set()
             self.recordings_lost[mid] = bool(ctx.get("copy_partial"))
             if not earlier:
                 self.recording_lost.add(mid)
@@ -853,18 +1047,34 @@ class Pipeline:
             self.recording_short.add(mid)
             return earlier
         path, dur = seg
+        entry = {"meeting_id": mid, "path": path, "start_off": start_off, "duration": dur}
         try:
-            start_off = max(0.0, (ctx["live_since"] or ctx["started"]) - ctx["started"])
-            db.insert("audio_segments", {"meeting_id": mid, "path": path, "start_off": start_off, "duration": dur})
+            db.insert("audio_segments", entry)
             self.recorder.listed(mid)
         except Exception:
             log.exception("recording of meeting %s written but not listed", mid)
+            self.unlisted.append(entry)  # tried again; its note serves a later start
         if not earlier:
             try:
                 db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (path, mid))
             except Exception:
                 log.exception("recording of meeting %s written but not set", mid)
         return earlier or path
+
+    def _note_recording(self, mid, snap, start_off):
+        """A recording without a running copy gets a note of its name first: written
+        but not listed, a later start finds it. Returns whether one was made here."""
+        if mid in self.recorder.ended or max(len(snap[0]), len(snap[1])) < SAMPLE_RATE:
+            return False
+        try:
+            uuid = db.query_one("SELECT uuid FROM meetings WHERE id=?", (mid,))["uuid"]
+        except Exception:
+            log.exception("could not note the recording of meeting %s", mid)
+            return False
+        left = partial_audio.note(mid, uuid, start_off)
+        if left:
+            self.recorder.ended[mid] = left
+        return bool(left)
 
     def _end_warning(self, mid, ctx, cut_off):
         """What the window says instead of "saved". A recording that could not be
@@ -894,7 +1104,7 @@ class Pipeline:
         try:
             # The recording first: it is held only in memory, and what follows can
             # take minutes, fail, or be cut short by quitting.
-            audio_path = self._write_recording(mid, snap, ctx)
+            audio_path = self._finish_recording(mid, snap, ctx)
             self.written[mid].set()
             # Written now: none of the time still to come is part of the meeting.
             duration = ctx["ended"] - (ctx["live_since"] or ctx["started"])
@@ -1434,7 +1644,9 @@ class Pipeline:
             warning = "in_copy_part" if copy == "part" or ours.get("partial") else "in_copy"
         return {"not_saved": warning,
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
-                "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
+                "copy_stopped": bool(running and self.cur_record and not self.room_stop and self.recorder.unprotected),
+                "disk_low": self.room_low, "room_stop": self.room_stop if running else None,
+                "stop_line_mb": disk_room.STOP_LINE // 10**6,
                 "unrecovered": self._unrecovered_count()}
 
     def _unrecovered_count(self):

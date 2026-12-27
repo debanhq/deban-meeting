@@ -49,6 +49,7 @@ class Recorder:
         self.mirror = None  # the copy on disk of what is being recorded
         self.unprotected = False  # this recording has no copy, or no longer one
         self.changed = lambda: None  # told when that becomes so
+        self.write_failed = lambda: None  # told when sound could not be written to the disk
         self.ended = {}     # copies of ended meetings whose recording is not yet listed
 
     def start(self, meeting_id=None, uuid="", start_off=0.0):
@@ -70,6 +71,7 @@ class Recorder:
 
     def _copy_stopped(self):
         self.unprotected = True
+        self.write_failed()
         self.changed()
 
     def feed(self, channel, samples):
@@ -77,8 +79,19 @@ class Recorder:
             return
         with self.lock:
             self.buf[channel].append(samples)
-            if self.mirror:
+            if self.mirror and not self.mirror.failed:
                 self.mirror.feed(channel, samples)
+                if self.mirror.failed:
+                    self.write_failed()
+
+    def halt(self):
+        """Stops in the middle of a meeting: what there is, to be written."""
+        with self.lock:
+            self.active = False
+            mirror = self.mirror
+        if mirror:
+            mirror.stop_early()
+        return self.stop_snapshot()
 
     def stop_snapshot(self):
         with self.lock:
@@ -120,9 +133,10 @@ class Recorder:
         if meeting_id in self.ended:
             self.ended[meeting_id].naming(wav.name)
         # Under another name until it is whole: a file with this name is complete.
+        # Readable by this account alone from the first byte. Never a file that was
+        # there: what is removed below is what this call made.
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            # Readable by this account alone from the first byte.
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "wb") as handle, wave.open(handle, "wb") as w:
                 w.setnchannels(1)
                 w.setsampwidth(2)
