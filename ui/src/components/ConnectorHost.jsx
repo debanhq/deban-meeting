@@ -89,10 +89,15 @@ export default function ConnectorHost() {
       setDialog({ kind, data })
     })
     if (!current) {
-      if (NOTICES.includes(state.notice) && !told.current && !open.current) { told.current = state.notice; await ask(state.notice) }
+      if (NOTICES.includes(state.notice) && !told.current && !open.current) {
+        told.current = state.notice
+        if (await ask(state.notice)) void post('/connector/notice-seen', {}, { quiet: true })
+      }
       return
     }
     handling.current = current
+    // About a meeting that is running: its page, with the End button, is what lies behind the card.
+    if (current === state.away?.id || current === state.still?.id) window.dispatchEvent(new Event('deban-show-meeting'))
     const io = {
       api, ask,
       prepare: async (id) => {

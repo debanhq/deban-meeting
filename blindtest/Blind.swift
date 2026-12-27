@@ -5,13 +5,18 @@ import Foundation
 /// data folder. macOS is never asked and nothing is captured here; the service
 /// takes its sound from files (blindtest/blind.py).
 enum BlindTest {
-    static func denied() -> [String] {
+    private static func saved(_ name: String) -> [String: Any] {
         let base = ProcessInfo.processInfo.environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share")
-        let file = base.appendingPathComponent("deban-blind/blind-test.json")
-        let settings = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return settings?["denied"] as? [String] ?? []
+        let file = base.appendingPathComponent("deban-blind/" + name)
+        return (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
     }
+
+    static func denied() -> [String] { saved("blind-test.json")["denied"] as? [String] ?? [] }
+
+    /// Someone who has not been through the first-use guide: the window comes up at
+    /// the plugin's start, as it does where macOS has yet to ask about the microphone.
+    static func firstUse() -> Bool { saved("config.json")["desktop_onboarded"] as? Bool != true }
 
     static func permissionState() -> [String: Any] {
         let missing = denied()

@@ -118,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window.center()
             // Screen recording is asked for only when it is how the computer's sound is taken.
             #if BLIND_TEST
-            let shows = orca.showsWindow(screenAllowed: true, micAsked: true)  // nothing to ask macOS
+            let shows = orca.showsWindow(screenAllowed: true, micAsked: !BlindTest.firstUse())  // macOS is not asked
             #else
             let shows = orca.showsWindow(screenAllowed: NativeAudioCapture.throughTap || launchedWithScreenCapture,
                                          micAsked: AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined)
@@ -222,11 +222,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         #if BLIND_TEST
         onboardingActive = false
+        if action == "onboardingDone" { orca.setupDone() }
         replyHandler(BlindTest.permissionState(), nil)  // no question is ever put to macOS
         return
         #endif
         if action == "onboardingDone" {
             onboardingActive = false
+            orca.setupDone()
             replyHandler(permissionState(), nil)
             return
         }

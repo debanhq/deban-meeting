@@ -49,6 +49,14 @@ def add_routes(app):
     def still_there():
         return _done(connector.lifecycle.still_there())
 
+    @app.post("/api/connector/notice-seen")
+    def notice_seen():
+        return _done(connector.notice_seen())
+
+    @app.post("/api/connector/end")
+    def end_from_card():
+        return _done(connector.end_from_card())
+
     @app.post("/api/connector/away-seen")
     def away_seen():
         return _done(connector.lifecycle.away_seen())

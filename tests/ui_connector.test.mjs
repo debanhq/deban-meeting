@@ -109,7 +109,7 @@ for (const [name, flow, kind, seen] of [
   test(`${name}: its two buttons, and a dismissal answers nothing`, async () => {
     const stop = io(settled, { [kind]: { ok: true } })
     await flow(stop, { id: 'q' })
-    assert.deepEqual(posts(stop), ['/meeting/end'])
+    assert.deepEqual(posts(stop), ['/connector/end'])
     const go = io(settled, { [kind]: { ok: false } })
     await flow(go, { id: 'q' })
     assert.deepEqual(posts(go), [seen])
@@ -120,16 +120,30 @@ for (const [name, flow, kind, seen] of [
 }
 
 test('the question and the notice say that what was recorded is kept', () => {
-  const kept = { zh: '停之前录到的都会保存', 'zh-Hant': '停止前錄到的都會保存', ja: '終了までに録音した内容はすべて保存されます', en: /recorded until .* is kept/ }
+  const kept = {
+    zh: ['停之前录到的都会保存', '停之前录到的都会保存', '之前录到的都会保存'],
+    'zh-Hant': ['停止前錄到的都會儲存', '停止前錄到的都會儲存', '之前錄到的都會儲存'],
+    ja: ['録音した内容はすべて保存されます', '録音した内容はすべて保存されます', '録音した内容はすべて保存されます'],
+    en: ['Everything recorded up to then is kept', 'Everything recorded until you end it is kept', 'Everything recorded so far is kept'],
+  }
   for (const [language, words] of Object.entries(kept)) {
     const strings = CONNECTOR_STRINGS[language]
-    for (const text of [strings.conStillBody(10), strings.conAwayBody, strings.conAwayPausedBody]) {
-      if (words instanceof RegExp) assert.match(text, words, language)
-      else assert.ok(text.includes(words), `${language}: ${text}`)
+    for (const [i, text] of [strings.conStillBody(10), strings.conAwayBody, strings.conAwayPausedBody].entries()) {
+      assert.ok(text.includes(words[i]), `${language}: ${text}`)
     }
     assert.ok(strings.conStillBody(10).includes('10'), language)
     assert.match(strings.conModelWait, /486 MB.*huggingface\.co/, language)
   }
+  assert.match(CONNECTOR_STRINGS.en.conStillBody(1), /within 1 minute,/)
+})
+
+test('a card about a meeting left behind has its page, with the End button, behind it', () => {
+  const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
+  assert.match(host, /state\.away\?\.id \|\| current === state\.still\?\.id\) window\.dispatchEvent\(new Event\('deban-show-meeting'\)\)/)
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  assert.match(app, /const show = \(\) => \{ setSettingsOpen\(false\); setView\('live'\) \}\s+window\.addEventListener\('deban-show-meeting', show\)/)
+  assert.match(readFileSync(new URL('../ui/src/views/Live.jsx', import.meta.url), 'utf8'), /className="end-btn" onClick=\{ctl\.end\}/)
+  assert.ok(host.includes("if (await ask(state.notice)) void post('/connector/notice-seen'"))
 })
 
 test('the card shows both, says what ended on its own, and takes each away when it is over', () => {

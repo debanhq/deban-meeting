@@ -17,7 +17,41 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import flavor  # noqa: E402
 
 CHECK = """
-import Foundation
+import AppKit
+import WebKit
+
+// A window that only notes what is done to it: nothing is put on the screen.
+final class Probe: NSWindow {
+    var up = false, putAway = 0
+    override var isVisible: Bool { up }
+    override var isMiniaturized: Bool { false }
+    override func makeKeyAndOrderFront(_ sender: Any?) { up = true }
+    override func orderFrontRegardless() { up = true }
+    override func orderOut(_ sender: Any?) { if up { putAway += 1 }; up = false }
+}
+_ = NSApplication.shared
+NSApp.setActivationPolicy(.prohibited)
+
+/// Deban started by the plugin with a window in hand: up at launch or not.
+func windowed(showing: Bool, _ steps: (Orca, Probe) -> Void) -> [String: Any] {
+    let orca = Orca(arguments: ["Deban", "--orca"])
+    var left = 0, told: [String] = [], policies: [String] = []
+    orca.policy = { policies.append($0 == .regular ? "in" : "out") }
+    orca.leave = { left += 1 }
+    orca.notify = { _, _ in }
+    orca.tell = { told.append($0) }
+    let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: true)
+    window.up = showing
+    orca.attach(window, WKWebView(), showing: showing)
+    steps(orca, window)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.7))  // putting away settles a moment later
+    let before = left
+    orca.obey(.gone)  // the plugin has gone quiet and nothing is going on
+    return ["leaves": left > before, "told": told, "putAway": window.putAway, "policies": policies]
+}
+/// As main.swift does when the person closes the window.
+func close(_ orca: Orca, _ window: Probe) { orca.windowClosed(); window.orderOut(nil); orca.settle() }
 
 func look(_ arguments: [String], _ steps: (Orca) -> Void) -> [String: Any] {
     let orca = Orca(arguments: arguments)
@@ -35,7 +69,7 @@ out["gone"] = look(plugin) { $0.obey(.gone) }
 out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
 out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
 out["gone, the person's app"] = look(["Deban"]) { $0.obey(.gone) }
-out["gone, opened while recording"] = look(plugin) { $0.indicate(true); $0.opened(); $0.indicate(false); $0.obey(.gone) }
+out["gone, peeked while recording"] = look(plugin) { $0.indicate(true); $0.opened(); $0.indicate(false); $0.obey(.gone) }
 out["quit"] = look(plugin) { $0.obey(.quit) }
 out["quit, window Deban brought up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.quit) }
 out["quit, opened"] = look(plugin) { $0.opened(); $0.obey(.quit) }
@@ -45,6 +79,29 @@ out["asked"] = look(plugin) { orca in
     for word in orca.words(in: Data("@deban ask-en\\n@deban ask-zh\\n@deban ask-zh-Hant\\n@deban ask-ja\\n".utf8)) { orca.obey(word) }
 }
 out["words"] = Orca(arguments: plugin).words(in: Data("@deban gone\\n@deban quit\\n".utf8)).map { $0.rawValue }
+
+var windows: [String: Any] = [:]
+windows["first use, left on screen"] = windowed(showing: true) { _, _ in }
+windows["first use, finished"] = windowed(showing: true) { orca, _ in orca.obey(.setupDone) }
+windows["first use, closed"] = windowed(showing: true) { close($0, $1) }
+windows["first use, a card still up"] = windowed(showing: true) { orca, _ in orca.obey(.show); orca.obey(.setupDone) }
+windows["first use, card answered then finished"] = windowed(showing: true) { orca, _ in
+    orca.obey(.show); orca.obey(.setupDone); orca.obey(.hide); orca.obey(.setupDone)
+}
+windows["first use, icon clicked"] = windowed(showing: true) { orca, _ in orca.opened(); orca.obey(.setupDone) }
+windows["a question answered"] = windowed(showing: false) { orca, _ in orca.obey(.show); orca.obey(.hide) }
+windows["a question closed"] = windowed(showing: false) { orca, window in orca.obey(.show); close(orca, window) }
+windows["peeked while recording, then closed"] = windowed(showing: false) { orca, window in
+    orca.indicate(true)
+    orca.opened(); window.up = true  // the Dock icon
+    close(orca, window)
+    orca.indicate(false)
+}
+windows["opened from the Finder, then closed"] = windowed(showing: false) { orca, window in
+    orca.opened(); window.up = true
+    close(orca, window)
+}
+out["windows"] = windows
 
 // Opened before the service was running: said once it is.
 let early = Orca(arguments: plugin)
@@ -90,10 +147,31 @@ class MacLifecycleTests(unittest.TestCase):
         left = {name: out[name]["left"] for name in out if name.startswith(("gone", "quit"))}
         self.assertEqual(left, {
             "gone": 1, "gone, window up": 0, "gone, opened once": 0, "gone, the person's app": 0,
-            "gone, opened while recording": 0,
+            "gone, peeked while recording": 1,
             "quit": 1, "quit, window Deban brought up": 1, "quit, opened": 0, "quit, the person's app": 0,
         })
         self.assertEqual(out["words"], ["gone", "quit"])
+
+    def test_windows_deban_opens_for_the_plugin_do_not_make_it_the_persons(self):
+        windows = self.results["release"]["windows"]
+        self.assertEqual({name: seen["leaves"] for name, seen in windows.items()}, {
+            "first use, left on screen": False,   # it is still on screen
+            "first use, finished": True, "first use, closed": True,
+            "first use, a card still up": False, "first use, card answered then finished": True,
+            "first use, icon clicked": False,     # the Dock is the person opening it
+            "a question answered": True, "a question closed": True,
+            "peeked while recording, then closed": True,
+            "opened from the Finder, then closed": False,
+        })
+        self.assertEqual(windows["first use, finished"]["putAway"], 1)
+        self.assertEqual(windows["first use, finished"]["policies"][-1], "out")
+        self.assertEqual(windows["first use, a card still up"]["putAway"], 0)
+        self.assertEqual(windows["peeked while recording, then closed"]["told"], [])
+        self.assertEqual(windows["peeked while recording, then closed"]["policies"][-1], "out")
+        self.assertEqual(windows["first use, icon clicked"]["told"], ["person"])
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn('if action == "onboardingDone" { orca.setupDone() }', shell)    # the blind build
+        self.assertIn('onboardingActive = false\n            orca.setupDone()', shell)  # the others
 
     def test_the_service_is_told_the_person_opened_it(self):
         out = self.results["release"]
@@ -104,8 +182,8 @@ class MacLifecycleTests(unittest.TestCase):
     def test_the_notification_says_everything_so_far_is_kept(self):
         notes = self.results["release"]["asked"]["notes"]
         self.assertEqual(len(notes), 4)
-        for (title, body), kept in zip(notes, ("everything recorded until then is kept", "停之前录到的都会保存",
-                                               "停止前錄到的都會保存", "終了までに録音した内容はすべて保存されます")):
+        for (title, body), kept in zip(notes, ("Everything recorded up to then is kept", "停之前录到的都会保存",
+                                               "停止前錄到的都會儲存", "終了までに録音した内容はすべて保存されます")):
             self.assertTrue(title)
             self.assertIn(kept, body)
 

@@ -17,16 +17,18 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RELEASE_ID = "app.deban.desktop"
-# flavor: (name shown, bundle id, launcher lock folder, data folder, connector port, pairing folder)
+# flavor: (file name, bundle id, launcher lock folder, data folder, connector port, pairing folder)
 COPIES = {
-    "trial": ("Deban Trial", RELEASE_ID + ".trial", "Deban-Desktop-Trial", "deban-trial", 47652, "Deban-Orca-Trial"),
-    "blind": ("Deban Blind", RELEASE_ID + ".blind", "Deban-Desktop-Blind", "deban-blind", 47653, "Deban-Orca-Blind"),
+    "trial": ("Deban-Trial.app", RELEASE_ID + ".trial", "Deban-Desktop-Trial", "deban-trial", 47652, "Deban-Orca-Trial"),
+    "blind": ("Deban-Blind.app", RELEASE_ID + ".blind", "Deban-Desktop-Blind", "deban-blind", 47653, "Deban-Orca-Blind"),
 }
 FLAVORS = ("release", *COPIES)
 # The name people see, in the system's language, so that a copy is not taken for the installed Deban.
 SHOWN = {
-    "trial": {"en": "Deban Trial", "zh-Hans": "Deban 测试", "zh-Hant": "Deban 測試", "ja": "Deban テスト"},
-    "blind": {"en": "Deban Blind", "zh-Hans": "Deban 盲测", "zh-Hant": "Deban 盲測", "ja": "Deban ブラインド"},
+    "trial": {"en": "Deban Meeting Trial", "zh-Hans": "Deban Meeting 测试", "zh-Hant": "Deban Meeting 測試",
+              "ja": "Deban Meeting テスト"},
+    "blind": {"en": "Deban Meeting Blind", "zh-Hans": "Deban Meeting 盲测", "zh-Hant": "Deban Meeting 盲測",
+              "ja": "Deban Meeting ブラインド"},
 }
 IDENTITY = '''"""Which copy of Deban this is. Written by scripts/flavor.py for this build."""
 
@@ -38,7 +40,7 @@ PAIR_FOLDER = {pair!r}
 
 
 def file_name(flavor):
-    return "Deban.app" if flavor == "release" else COPIES[flavor][0].replace(" ", "-") + ".app"
+    return "Deban.app" if flavor == "release" else COPIES[flavor][0]
 
 
 def stage(flavor, approot):
@@ -60,7 +62,8 @@ def plist(flavor, path):
     path = pathlib.Path(path)
     if flavor == "release":
         return
-    name, bundle, support, _, _, _ = COPIES[flavor]
+    name = SHOWN[flavor]["en"]
+    _, bundle, support, _, _, _ = COPIES[flavor]
     info = plistlib.loads(path.read_bytes())
     info.update({"CFBundleIdentifier": bundle, "CFBundleName": name, "CFBundleDisplayName": name,
                  "DebanSupportFolder": support, "LSHasLocalizedDisplayName": True})
@@ -74,7 +77,7 @@ def localize(flavor, resources):
         return
     for language, shown in SHOWN[flavor].items():
         path = pathlib.Path(resources) / f"{language}.lproj" / "InfoPlist.strings"
-        text = path.read_text(encoding="utf-8").replace(COPIES[flavor][0], shown).rstrip("\n")
+        text = path.read_text(encoding="utf-8").replace(SHOWN[flavor]["en"], shown).rstrip("\n")
         path.write_text(f'{text}\nCFBundleDisplayName = "{shown}";\nCFBundleName = "{shown}";\n', encoding="utf-8")
 
 

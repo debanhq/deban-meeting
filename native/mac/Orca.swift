@@ -32,15 +32,16 @@ final class Orca: NSObject {
     enum Word: String {
         case show, hide, keep, recording, idle
         case gone, quit  // leave: on its own, or because the plugin's panel asked
+        case setupDone = "setup-done"  // the first-use guide is behind the person
         case askEnglish = "ask-en", askChinese = "ask-zh", askTraditional = "ask-zh-Hant", askJapanese = "ask-ja"
     }
 
     // The notification beside the question in the window, when a meeting has been left running.
     static let question: [Word: (title: String, body: String)] = [
-        .askEnglish: ("Still in the meeting?", "The Orca plugin has gone and Deban is still recording. Answer in the Deban window. With no answer it ends and saves the meeting; everything recorded until then is kept."),
-        .askChinese: ("还在开会吗？", "Orca 插件断开了，Deban 还在录。请到 Deban 窗口里回答。没人回答会结束并保存，停之前录到的都会保存。"),
-        .askTraditional: ("還在開會嗎？", "Orca 外掛程式中斷了，Deban 還在錄。請到 Deban 視窗裡回答。沒人回答會結束並儲存，停止前錄到的都會保存。"),
-        .askJapanese: ("会議はまだ続いていますか？", "Orca プラグインとの接続が切れ、Deban は録音を続けています。Deban のウィンドウで答えてください。応答がなければ会議を終了して保存します。終了までに録音した内容はすべて保存されます。"),
+        .askEnglish: ("Still recording. Is the meeting still going?", "The Orca plugin disconnected, but the meeting did not stop. Answer in the Deban Meeting window. If nobody answers, the meeting is ended and saved. Everything recorded up to then is kept."),
+        .askChinese: ("还在录音。会议还在开吗？", "Orca 插件断开了，会议没有停。请到 Deban Meeting 窗口里回答；没人回答就会结束并保存，停之前录到的都会保存。"),
+        .askTraditional: ("還在錄音。會議還在開嗎？", "Orca 外掛程式斷線了，會議沒有停。請到 Deban Meeting 視窗裡回答；沒人回答就會結束並儲存，停止前錄到的都會儲存。"),
+        .askJapanese: ("録音中です。会議はまだ続いていますか？", "Orca プラグインとの接続が切れましたが、会議は終了していません。Deban Meeting のウィンドウで答えてください。応答がなければ終了して保存します。終了までに録音した内容はすべて保存されます。"),
     ]
 
     let background: Bool
@@ -62,7 +63,8 @@ final class Orca: NSObject {
     private(set) var asking = false        // the window is up with a question
     var broughtForward = false             // and was not up before it
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
-    private var ordinary = false           // started by the plugin, then opened by the person
+    private(set) var ordinary = false      // started by the plugin, then opened by the person
+    private(set) var settingUp = false     // the window Deban put up at launch: first use, or a permission
     var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
     private(set) var byPerson = false      // opened from the Dock or the app: never left on its own
     // From the run loop, not the main queue: see QuitAfterSaving.onMain. A check looks instead.
@@ -128,6 +130,7 @@ final class Orca: NSObject {
         case .show: ask(true)
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
+        case .setupDone: setupDone()
         case .recording: indicate(true)
         case .idle: indicate(false)
         case .gone: if background && !byPerson && !ordinary && !hasWindow() { leave() }
@@ -189,7 +192,7 @@ final class Orca: NSObject {
         self.window = window
         self.webview = webview
         if background && showing {
-            ordinary = true
+            settingUp = true  // Deban's own window: it does not make Deban the person's
             policy(.regular)
             NSApp.unhide(nil)
         }
@@ -240,22 +243,33 @@ final class Orca: NSObject {
         }
     }
 
-    /// The person opened Deban, from the Dock or the app itself: it is theirs from
-    /// here on. While a meeting of the plugin's records, that meeting is what they see.
+    /// Nothing is left to do in the window Deban put up for the plugin: away with it,
+    /// unless a question is still on it or the person has opened Deban meanwhile.
+    func setupDone() {
+        guard background, settingUp, !byPerson, !asking else { return }
+        settingUp = false
+        putAway()
+    }
+
+    /// The person opened Deban, from the Finder, Launchpad or the Dock. While a meeting
+    /// of the plugin's records, that is a look at it: closing the window puts Deban back.
+    /// Otherwise it is theirs from here on.
     func opened() {
         broughtForward = false
         guard background else { return }
-        byPerson = true
-        ordinary = true
-        tell?("person")
         policy(.regular)
         if recording {
             webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-show-meeting'))", completionHandler: nil)
+        } else {
+            byPerson = true
+            ordinary = true
+            tell?("person")
         }
     }
 
     /// Closing the window while it asks answers no.
     func windowClosed() {
+        settingUp = false
         guard asking else { return }
         asking = false
         if broughtForward { putAway() }

@@ -332,6 +332,45 @@ print(json.dumps(system_idle_seconds()))
         self.assertLess(out, 90 * 86400)
 
 
+class CardTests(LeaveCase):
+    def test_ok_and_end_meeting_on_a_card_put_the_window_back(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+later(70); told.clear()
+window.post("/api/connector/away-seen"); kept = told[:]     # "OK": the window stays, with its End button
+told.clear()
+ended = window.post("/api/connector/end").status_code
+after = told[:]
+view = settled(who, uuid)
+again = window.post("/api/connector/end").status_code
+it.notice = "unattended_ended"; told.clear()
+window.post("/api/connector/notice-seen")
+print(json.dumps([kept, ended, after, view["state"], again, state()["notice"], told]))
+""")
+        self.assertEqual(out, [[], 200, ["hide"], "final", 409, "", ["hide"]])
+
+    def test_end_meeting_on_a_card_never_ends_the_persons_own(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+window.post("/api/meeting/end"); time.sleep(.3)
+own_meeting()
+print(json.dumps([window.post("/api/connector/end").status_code, pipeline.state]))
+""")
+        self.assertEqual(out, [409, "recording"])
+
+    def test_the_window_of_the_plugins_start_is_let_go_only_once_the_first_use_guide_is_done(self):
+        out = self.run_life("""
+who = pair()
+first = told[:]                             # the guide not yet done: the window stays for it
+config.update({"desktop_onboarded": True}); told.clear()
+start(who)
+told.clear(); it._attention(False); answered = told[:]
+told.clear(); it._attention(True)
+print(json.dumps([first, answered, told]))
+""")
+        self.assertEqual(out, [["show", "hide"], ["hide", "setup-done"], ["show"]])
+
+
 class QuitTests(LeaveCase):
     def test_refused_for_a_deban_that_is_the_persons(self):
         out = self.run_life("""

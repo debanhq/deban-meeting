@@ -266,6 +266,8 @@ class Connector:
             if pipeline.meeting_id not in (None, self.plugin_meeting):
                 word = "keep"  # the person's own meeting is running: the window stays with them
         self._tell(word)
+        if word == "hide" and config.get("desktop_onboarded"):
+            self._tell("setup-done")  # nor is the window of the plugin's start needed any more
 
     def _tell(self, word: str):
         """One word to the Mac app, when it is the one listening."""
@@ -348,6 +350,22 @@ class Connector:
         self._changed()
         self._attention(False)
         return True
+
+    def notice_seen(self) -> bool:
+        """"OK" on something Deban brought its window up to say."""
+        with self.lock:
+            self.notice = ""
+        self._changed()
+        self._attention(False)
+        return True
+
+    def end_from_card(self) -> bool:
+        """"End meeting" on the card about a meeting the plugin left behind."""
+        from .pipeline import pipeline
+        ended = self.plugin_meeting is not None and pipeline.end_meeting(expected_mid=self.plugin_meeting, by_user=True)
+        if ended:
+            self._attention(False)
+        return bool(ended)
 
     def disconnect(self) -> bool:
         """The person's, from Deban's window: the app is out, and stays out until

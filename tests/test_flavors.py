@@ -69,11 +69,11 @@ class TrialTests(unittest.TestCase):
             app, approot = staged(folder, "trial")
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleDisplayName"], info["DebanSupportFolder"]),
-                             ("Deban-Trial.app", "app.deban.desktop.trial", "Deban Trial", "Deban-Desktop-Trial"))
-            self.assertTrue(info["NSMicrophoneUsageDescription"].startswith("Deban Trial uses "))
+                             ("Deban-Trial.app", "app.deban.desktop.trial", "Deban Meeting Trial", "Deban-Desktop-Trial"))
+            self.assertTrue(info["NSMicrophoneUsageDescription"].startswith("Deban Meeting Trial uses "))
             self.assertTrue(info["LSHasLocalizedDisplayName"])
-            for language, shown in (("zh-Hans", "Deban 测试"), ("zh-Hant", "Deban 測試"), ("ja", "Deban テスト"),
-                                    ("en", "Deban Trial")):
+            for language, shown in (("zh-Hans", "Deban Meeting 测试"), ("zh-Hant", "Deban Meeting 測試"),
+                                    ("ja", "Deban Meeting テスト"), ("en", "Deban Meeting Trial")):
                 text = (app / f"Contents/Resources/{language}.lproj/InfoPlist.strings").read_text(encoding="utf-8")
                 self.assertIn(f'CFBundleDisplayName = "{shown}";', text, language)
                 self.assertRegex(text, rf'NSAudioCaptureUsageDescription = "{shown} ', language)
@@ -204,6 +204,27 @@ class BlindTests(unittest.TestCase):
                 self.assertEqual(built.returncode, 0, built.stderr[-3000:])
                 content = out.read_bytes()
                 self.assertEqual(any(mark in content for mark in check_blind_free.MARKS), holds, name)
+
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+    def test_the_first_use_window_comes_for_someone_who_has_not_finished_the_guide(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            (folder / "main.swift").write_text('print(BlindTest.firstUse())\n', encoding="utf-8")
+            built = subprocess.run(["swiftc", str(ROOT / "blindtest/Blind.swift"), str(folder / "main.swift"), "-o",
+                                    str(folder / "check")], capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-3000:])
+            data = folder / "data" / "deban-blind"
+            data.mkdir(parents=True)
+
+            def first():
+                return subprocess.run([str(folder / "check")], capture_output=True, text=True, timeout=60,
+                                      env={**os.environ, "XDG_DATA_HOME": str(folder / "data")}).stdout.strip()
+
+            self.assertEqual(first(), "true")
+            (data / "config.json").write_text('{"desktop_onboarded": true}')
+            self.assertEqual(first(), "false")
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("orca.showsWindow(screenAllowed: true, micAsked: !BlindTest.firstUse())", shell)
 
     def test_made_up_sound_and_missing_permissions_make_the_meeting_they_should(self):
         from test_connector import PRELUDE
