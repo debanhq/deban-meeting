@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { T } from '../i18n.js'
 import { post } from '../api.js'
 import { SignedLink } from './Signed.jsx'
-import { stanceGivenUp } from '../liveStatus.js'
+import { openAiSettings, stanceGivenUp } from '../liveStatus.js'
 
 export function Cites({ sources, onDoc, onUtt }) {
   const [open, setOpen] = useState(false)
@@ -90,7 +90,10 @@ export function StanceReply({ iv, lang }) {
             {example ? <div className="reply-ex"><span className="lb">{T('exampleLbl')}</span>{r.ruby && example === r.src ? <Furigana text={example} ruby={r.ruby} /> : example}</div> : null}
             {meaning ? <div className="reply-meaning"><span className="lb">{T('explainMeaning')}</span>{meaning}</div> : null}
           </>
-        ) : <div className="reply-ex" style={{ color: 'var(--dim)' }}>{T(failed ? 'stanceFailed' : 'stancePending')}</div>}
+        ) : <div className="reply-ex" style={{ color: 'var(--dim)' }}>
+          {T(!failed ? 'stancePending' : stored?.reason === 'out_of_room' ? 'stanceOutOfRoom' : 'stanceFailed')}
+          {failed && stored?.reason === 'out_of_room' && <>{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></>}
+        </div>}
       </div>
     </>
   )
@@ -193,7 +196,11 @@ export default function InterventionCard({ iv, onClose, utts, compact }) {
       <WhyLine iv={{ ...iv, why: p.why }} points={!iv.pending && !iv.cancelled ? p.points : []}
                folded={!iv.pending && !!(iv.explaining || iv.ask_native)} />
       {iv.cancelled ? (
-        <div className={'cancel-msg' + (iv.cancelReason === 'none' ? '' : ' err')}>{T({ error: 'llmFailMsg', internal: 'cardFailMsg' }[iv.cancelReason] || 'cancelledMsg')}</div>
+        <div className={'cancel-msg' + (iv.cancelReason === 'none' ? '' : ' err')}>
+          {T({ error: 'llmFailMsg', internal: 'cardFailMsg', out_of_room: 'cardOutOfRoom' }[iv.cancelReason] || 'cancelledMsg')}
+          {(iv.cancelReason === 'error' || iv.cancelReason === 'out_of_room')
+            && <div><button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></div>}
+        </div>
       ) : (
         <div className={'reply-sec' + (replyOpen ? ' open' : '')}>
           <div className="rs-head" onClick={toggleReply}>

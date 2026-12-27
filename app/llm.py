@@ -7,7 +7,7 @@ import re
 import tempfile
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 import httpx
@@ -39,6 +39,10 @@ class LLMUnavailable(Exception):
 _HURRIED = {"opportunity", "answer", "translation"}
 # Room for a model that can only be told to think less: the answer comes after the thinking.
 _ROOM_TO_THINK = 4000
+_NOT_ACCEPTED = ("http_400", "http_422")
+_LOW = {"reasoning_effort": "low"}
+# For the user's own endpoint. Servers and models differ in which of the two they heed, so both are sent.
+_LESS = {**_LOW, "chat_template_kwargs": {"enable_thinking": False}}
 
 
 def thinking_controls(connection):
@@ -49,19 +53,17 @@ def thinking_controls(connection):
     """
     provider, model = connection.provider, connection.model.lower()
     off = {"thinking": {"type": "disabled"}}
-    low = {"reasoning_effort": "low"}
     if provider in ("anthropic", "deepseek"):
         return off, False
     if provider == "gemini":
-        return low, True  # cannot be turned off
+        return _LOW, True  # cannot be turned off
     if provider in ("kimi", "kimi_cn"):
         if model.startswith("kimi-k3"):
-            return low, True  # cannot be turned off
+            return _LOW, True  # cannot be turned off
         if model.startswith("kimi-k2"):
             return off, False
-    if provider == "compatible" and connection.less_thinking:
-        # Servers and models differ in which of the two they heed, so both are sent.
-        return {**low, "chat_template_kwargs": {"enable_thinking": False}}, True
+    if connection.thinks_less:
+        return _LESS, True
     return {}, False
 
 
@@ -71,10 +73,20 @@ class Connection:
     model: str
     base_url: str
     api_key: str = field(repr=False)
-    less_thinking: bool = False  # asked for by the user; only used for their own endpoint
+    less_thinking: bool | None = None  # the user's own choice for their endpoint; None: not made
+
+    @property
+    def thinks_less(self):
+        """Whether the user's own endpoint is asked to think less: as they chose,
+        otherwise yes for a service elsewhere and no for a model they run."""
+        if self.provider != "compatible":
+            return False
+        if self.less_thinking is not None:
+            return self.less_thinking
+        return not consent.is_own_network(self.base_url)
 
     def public(self):
-        asked = {"less_thinking": True} if self.less_thinking else {}
+        asked = {"less_thinking": self.thinks_less} if self.provider == "compatible" else {}
         return {"provider": self.provider, "model": self.model,
                 "base_url": self.base_url if self.provider == "compatible" else "",
                 "has_key": bool(self.api_key), "configured": True, **asked}
@@ -106,8 +118,11 @@ def _connection(data, current=None):
         key = current.api_key
     if not key and (provider != "compatible" or urlsplit(base_url).hostname not in {"127.0.0.1", "localhost", "::1"}):
         raise ValueError("missing_key")
-    less = provider == "compatible" and data.get("less_thinking") is True
-    return Connection(provider, model, base_url, key, less)
+    # Only what the user set by hand: a request without it keeps what was chosen before.
+    chosen = data.get("less_thinking")
+    if not isinstance(chosen, bool):
+        chosen = current.less_thinking if current else None
+    return Connection(provider, model, base_url, key, chosen)
 
 
 def _leading_object(text, key):
@@ -163,7 +178,7 @@ class LLM:
     def can_think_less(self):
         """Whether there is a "think less" switch the user has not turned on."""
         connection = self.connection
-        return connection is not None and connection.provider == "compatible" and not connection.less_thinking
+        return connection is not None and connection.provider == "compatible" and not connection.thinks_less
 
     @property
     def notice_pending(self):
@@ -187,20 +202,44 @@ class LLM:
         with self._lock:
             connection = _connection(data, self.connection)
             self._test_connection(connection)
-            config.ensure_dirs()
-            with tempfile.NamedTemporaryFile(mode="w", dir=self._path.parent, encoding="utf-8", delete=False) as handle:
-                temp_path = self._path.parent / os.path.basename(handle.name)
-                try:
-                    data = {**connection.public(), "api_key": connection.api_key}
-                    json.dump(data, handle)
-                    handle.close()
-                    temp_path.replace(self._path)
-                finally:
-                    temp_path.unlink(missing_ok=True)
+            self._write(connection)
             self.connection = connection
             self._valid = True
             self.check_error = ""
             return self.settings()
+
+    def _write(self, connection):
+        config.ensure_dirs()
+        data = {**connection.public(), "api_key": connection.api_key}
+        data.pop("less_thinking", None)  # a default is not written down as if it had been chosen
+        if connection.less_thinking is not None:
+            data["less_thinking"] = connection.less_thinking
+        with tempfile.NamedTemporaryFile(mode="w", dir=self._path.parent, encoding="utf-8", delete=False) as handle:
+            temp_path = self._path.parent / os.path.basename(handle.name)
+            try:
+                json.dump(data, handle)
+                handle.close()
+                temp_path.replace(self._path)
+            finally:
+                temp_path.unlink(missing_ok=True)
+
+    def default_thinks_less(self, base_url):
+        """What the switch shows for an address being typed."""
+        chosen = self.connection.less_thinking if self.connection else None
+        return chosen if chosen is not None else not consent.is_own_network(base_url)
+
+    def choose_less_thinking(self, on):
+        """The switch alone, so that it works during a meeting. A connection that is not
+        in use, its check failed or not back yet, is checked again with the new setting."""
+        with self._lock:
+            if self.connection is None or self.connection.provider != "compatible":
+                raise ValueError("invalid_connection")
+            connection = replace(self.connection, less_thinking=bool(on))
+            self._write(connection)
+            self.connection = connection
+        if not self._valid:
+            self.verify_saved()
+        return self.settings()
 
     def clear(self):
         with self._lock:
@@ -232,7 +271,12 @@ class LLM:
             pipeline._pub_state()
 
     def _test_connection(self, connection):
-        text, _usage = self._request(connection, "Reply with OK.", "Connection test.", 512, 15, False)
+        # Sent as an alert is: the same controls, room and time, and the same second try.
+        from .engine.reasoning import alert_limits
+        limits = alert_limits()
+        self._tls.retried = False
+        text, _usage = self._ask(connection, 'Reply with OK. Answer only with JSON: {"ok": true}', "Connection test.",
+                                 limits["max_tokens"], limits["timeout"], True, None, "opportunity")
         if not text:
             raise LLMUnavailable("empty_response")
 
@@ -330,6 +374,7 @@ class LLM:
                 body["response_format"] = {"type": "json_object"}
             path = "/chat/completions"
         body.update(extra or {})
+        self._tls.out_of_room = False
         try:
             url = connection.base_url + path
             if on_text:
@@ -350,14 +395,17 @@ class LLM:
                 payload = response.json()
             usage = payload.get("usage") or {}
             if connection.provider in ("anthropic", "opencode_messages"):
+                self._tls.out_of_room = payload.get("stop_reason") == "max_tokens"
                 text = "".join(block["text"] for block in payload["content"] if block["type"] == "text")
                 tokens = (usage.get("input_tokens"), usage.get("output_tokens"), usage.get("cache_read_input_tokens"))
             elif connection.provider == "opencode_responses":
+                self._tls.out_of_room = (payload.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
                 text = "".join(part.get("text", "") for item in payload.get("output", [])
                                for part in item.get("content", []) if part.get("type") == "output_text")
                 tokens = (usage.get("input_tokens"), usage.get("output_tokens"),
                           (usage.get("input_tokens_details") or {}).get("cached_tokens"))
             else:
+                self._tls.out_of_room = payload["choices"][0].get("finish_reason") == "length"
                 text = payload["choices"][0]["message"].get("content") or ""
                 tokens = (usage.get("prompt_tokens"), usage.get("completion_tokens"),
                           (usage.get("prompt_tokens_details") or {}).get("cached_tokens"))
@@ -395,6 +443,11 @@ class LLM:
                 or (event.get("response") or {}).get("usage") or {}
             tokens[0] = usage.get("input_tokens") or usage.get("prompt_tokens") or tokens[0]
             tokens[1] = usage.get("output_tokens") or usage.get("completion_tokens") or tokens[1]
+            if (event.get("choices") and event["choices"][0].get("finish_reason") == "length") \
+                    or (kind == "message_delta" and (event.get("delta") or {}).get("stop_reason") == "max_tokens") \
+                    or (kind == "response.incomplete" and ((event.get("response") or {}).get("incomplete_details") or {})
+                        .get("reason") == "max_output_tokens"):
+                self._tls.out_of_room = True
             delta = ""
             if kind == "content_block_delta":
                 delta = (event.get("delta") or {}).get("text") or ""
@@ -408,22 +461,72 @@ class LLM:
         return text.strip(), tuple(int(n or 0) for n in tokens)
 
     def _ask(self, connection, system, user, max_tokens, timeout, json_mode, on_text, role):
-        """One answer, with the thinking controls unless this provider refuses them."""
-        fields, may_think = thinking_controls(connection) if role in _HURRIED else ({}, False)
+        """One answer, with the thinking controls unless this provider refuses them.
+
+        A request someone is waiting for, whose answer is empty or half there because
+        the room ran out, is sent once more: with more room, and asking the model to
+        think less where that was not asked yet. Never the same request again. Still
+        short, it fails as "out_of_room"."""
+        hurried = role in _HURRIED
+        fields, may_think = thinking_controls(connection) if hurried else ({}, False)
         meeting = self._meeting()
-        if self._refused_controls == (connection, meeting):
-            fields, may_think = {}, False
-        limit = max(max_tokens, _ROOM_TO_THINK) if may_think else max_tokens
+        if hurried and self._refused_controls == (connection, meeting):
+            fields, may_think = {}, True  # the model thinks as it usually does, so it keeps the room
+
+        def send(room, extra):
+            return self._send(connection, system, user, room, timeout, json_mode, on_text, extra), room
+
+        def send_in_room(room, extra):
+            """Without controls, in the request's own size if the server will not take more."""
+            try:
+                return send(room, extra)
+            except LLMUnavailable as error:
+                if extra or room == max_tokens or str(error) not in _NOT_ACCEPTED:
+                    raise
+                return send(max_tokens, extra)
+
         try:
-            return self._send(connection, system, user, limit, timeout, json_mode, on_text, fields)
+            answer, room = send_in_room(max(max_tokens, _ROOM_TO_THINK) if may_think else max_tokens, fields)
         except LLMUnavailable as error:
-            if not fields or str(error) not in ("http_400", "http_422"):
+            if not fields or str(error) not in _NOT_ACCEPTED:
                 raise
-        # Asked again as before. Remembered only if that works: the fault was then in what was added.
-        answer = self._send(connection, system, user, max_tokens, timeout, json_mode, on_text, {})
-        self._refused_controls = (connection, meeting)
-        log.warning("AI provider refused the thinking controls; leaving them out for this meeting")
+            # Asked again without. Remembered only if that works: the fault was then in what was added.
+            fields = {}
+            answer, room = send_in_room(max(max_tokens, _ROOM_TO_THINK), fields)
+            self._refused_controls = (connection, meeting)
+            log.warning("AI provider refused the thinking controls; leaving them out for this meeting")
+        if not hurried or not self._ran_out(answer[0], json_mode):
+            return answer
+        # Once for each answer asked for. What a streamed answer has already shown stands.
+        if getattr(self._tls, "retried", False) or getattr(on_text, "used", None):
+            raise LLMUnavailable("out_of_room")
+        self._tls.retried = True
+        added = not fields and connection.provider == "compatible" and self._refused_controls != (connection, meeting)
+        room = _ROOM_TO_THINK if room < _ROOM_TO_THINK else 2 * room
+        log.warning("AI answer ran out of room; asking once more with room for %d", room)
+        try:
+            answer, _ = send(room, _LESS if added else fields)
+        except LLMUnavailable as error:
+            if str(error) not in (*_NOT_ACCEPTED, "timeout"):
+                raise
+            if added and str(error) != "timeout":
+                self._refused_controls = (connection, meeting)
+            raise LLMUnavailable("out_of_room") from None
+        if self._ran_out(answer[0], json_mode):
+            raise LLMUnavailable("out_of_room")
         return answer
+
+    def _ran_out(self, text, json_mode):
+        """The room ran out and what came is not a whole answer."""
+        if not getattr(self._tls, "out_of_room", False):
+            return False
+        if not json_mode:
+            return True
+        try:
+            json.loads(text.removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+            return False
+        except ValueError:
+            return True
 
     def _send(self, connection, system, user, max_tokens, timeout, json_mode, on_text, fields):
         request = (connection, system, user, max_tokens, timeout, json_mode)
@@ -479,10 +582,18 @@ class LLM:
                     if head is not None and callback(head):
                         used.append(head)
 
+            on_text.used = used
+
+        self._tls.retried = False
         for _ in range(2):
             self._tls.cut = False
             extra = {"on_text": on_text} if on_text else {}
-            raw = self.chat(system, user, max_tokens, timeout=timeout, role=role, json_mode=True, **extra)
+            try:
+                raw = self.chat(system, user, max_tokens, timeout=timeout, role=role, json_mode=True, **extra)
+            except LLMUnavailable as error:
+                if used and str(error) == "out_of_room":
+                    return used[0]
+                raise
             raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
             try:
                 return json.loads(raw)
