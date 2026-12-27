@@ -1180,7 +1180,7 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 .live-notice.warn { color: var(--text, inherit); background: var(--amber-soft); border-bottom-color: var(--amber); }
 .empty-check { display: block; margin-top: 6px; font-size: 0.85em; }
 /* The alert card floats over the top right: these two must stay readable beside it. */
-.live-notice[data-notice="mic"], .live-notice[data-notice="alert-missed"], .live-notice[data-notice="unsaved"] { text-align: left; padding-right: min(490px, 50%); }
+.live-notice[data-notice="mic"], .live-notice[data-notice="alert-missed"], .live-notice[data-notice="translation-missed"], .live-notice[data-notice="unsaved"] { text-align: left; padding-right: min(490px, 50%); }
 .quit-wait { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: var(--bg); }
 .summary-failed { padding: 12px 16px; margin-bottom: 4px; display: grid; gap: 6px; justify-items: start; }
 
@@ -1210,6 +1210,9 @@ select:disabled { opacity: .5; cursor: not-allowed; }
   gap: 12px;
 }
 .ai-settings input, .ai-settings select { width: 100%; min-width: 0; }
+.ai-settings fieldset > label.ai-switch { grid-template-columns: auto 1fr; align-items: start; }
+.ai-settings .ai-switch input { width: auto; margin-top: 3px; }
+.ai-switch .hint { display: block; }
 .ai-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .ai-feature-controls { border: 0; margin: 0; padding: 0; min-width: 0; }

@@ -6,6 +6,7 @@ and a 30 second recording. MC_DATA_DIR must be an empty temporary directory.
 import os
 import pathlib
 import sys
+import threading
 import wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -53,6 +54,8 @@ db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (str(audio), meeting))
 
 pipeline.ready = True
 pipeline.asr.engine = object()
+# An ended meeting is only written once this has run; stopping the server waits for that.
+threading.Thread(target=pipeline._asr_worker, daemon=True).start()
 
 
 class SilentDetector:

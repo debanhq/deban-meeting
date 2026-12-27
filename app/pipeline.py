@@ -1942,6 +1942,8 @@ class Pipeline:
                 except Exception as e:
                     log.warning("translate failed for #%s: %s", uid, describe(e))
                     zh = ""
+                    if isinstance(e, LLMUnavailable) and str(e) == "out_of_room":
+                        self._tell_translation_missed(mid)
             entry["zh"] = zh
             if zh:
                 db.execute("UPDATE utterances SET translation=? WHERE id=?", (zh, uid))
@@ -1985,8 +1987,9 @@ class Pipeline:
                 log.error("engine failed (lane=%s): %s", why, describe(e))
                 # A fault of the program is not to be reported as a slow model.
                 reason = "error" if isinstance(e, LLMUnavailable) else "internal"
-                if pre:
-                    bus.publish({"type": "intervention_cancel", "uid": uid, "reason": reason}, store=False)
+                if pre:  # the card says which failure it was
+                    on_card = "out_of_room" if reason == "error" and str(e) == "out_of_room" else reason
+                    bus.publish({"type": "intervention_cancel", "uid": uid, "reason": on_card}, store=False)
                 # Also for a name call: a newer card may already have taken the place of its card.
                 self._tell_alert_missed(mid, reason, str(e) if reason == "error" else "")
 
@@ -1999,31 +2002,40 @@ class Pipeline:
             self.alert_missed_told.add((mid, reason, think_less))
         bus.publish({"type": "alert_missed", "reason": reason, "think_less": think_less})
 
+    def _tell_translation_missed(self, mid):
+        """Once per meeting: a translation is missing because thinking used up the room."""
+        with self.lock:
+            if mid != self.meeting_id or (mid, "translation") in self.alert_missed_told:
+                return
+            self.alert_missed_told.add((mid, "translation"))
+        bus.publish({"type": "translation_missed"})
+
     def _expand_stances(self, mid, iv_id, uid):
         # A reply that has not come at the time limit is said not to have come, even
         # while a second attempt is still running. One that does arrive replaces that.
         limit = threading.Timer(self.reasoning.stance_limits()[1], self._give_up_on_stances, (iv_id, uid))
         limit.daemon = True
         limit.start()
-        replies = None
+        replies, reason = None, ""
         try:
             replies = self.reasoning.expand_stances(iv_id)
             if replies and mid == self.meeting_id:
                 self.reasoning.publish_replies(iv_id, uid)
         except Exception as e:
             log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
+            reason = "out_of_room" if isinstance(e, LLMUnavailable) and str(e) == "out_of_room" else ""
         finally:
             limit.cancel()
-            self._give_up_on_stances(iv_id, uid)
+            self._give_up_on_stances(iv_id, uid, reason)
         try:
             if replies:
                 self.reasoning.complete_meanings(iv_id, uid)
         except Exception as e:
             log.warning("expand stances failed for #%s: %s", iv_id, describe(e))
 
-    def _give_up_on_stances(self, iv_id, uid):
+    def _give_up_on_stances(self, iv_id, uid, reason=""):
         try:
-            self.reasoning.give_up_on_stances(iv_id, uid)
+            self.reasoning.give_up_on_stances(iv_id, uid, reason)
         except Exception:
             log.exception("could not note the missing replies of #%s", iv_id)
 

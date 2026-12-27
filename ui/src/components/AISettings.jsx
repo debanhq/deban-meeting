@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, del, post, put } from '../api.js'
 import { T } from '../i18n.js'
 import { aiNotice } from '../consent.js'
@@ -20,11 +20,27 @@ const PROVIDERS = {
 }
 const initial = { provider: 'openai', model: PROVIDERS.openai[1], base_url: '', api_key: '' }
 
-export default function AISettings({ live }) {
+export default function AISettings({ live, toSwitch }) {
   const [stored, setStored] = useState(null)
   const [draft, setDraft] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null)
+  const [usual, setUsual] = useState(false)  // where the switch stands until it is set by hand
+  const lessSwitch = useRef(null)
+  const compatible = draft.provider === 'compatible'
+
+  useEffect(() => {
+    if (!compatible || draft.chose) return
+    let current = true
+    api(`/ai/less-thinking?${new URLSearchParams({ base_url: draft.base_url })}`, { quiet: true })
+      .then((answer) => { if (current && answer && !answer.error) setUsual(!!answer.on) })
+    return () => { current = false }
+  }, [compatible, draft.base_url, draft.chose, stored])
+  useEffect(() => {  // sent here by a notice about thinking: go to the switch
+    if (!toSwitch || !lessSwitch.current) return
+    lessSwitch.current.scrollIntoView({ block: 'center' })
+    lessSwitch.current.focus()
+  }, [toSwitch, live, stored?.provider, compatible])
 
   useEffect(() => {
     api('/ai/connection').then((connection) => {
@@ -41,11 +57,26 @@ export default function AISettings({ live }) {
   const sameEndpoint = stored?.provider === draft.provider && (
     draft.provider !== 'compatible' || stored.base_url === draft.base_url.trim().replace(/\/+$/, '')
   )
+  // During a meeting the connection is locked, but this one switch can still be set.
+  const switchNow = async (on) => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      const response = await post('/ai/less-thinking', { on })  // checks the connection again if it was not in use
+      if (!response || response.error) { setMessage({ text: T('aiError', response?.error || ''), error: true }); return }
+      setStored(response)
+      setDraft({ ...response, api_key: '' })
+      if (response.available) setMessage({ text: T('settingsSaved') })
+      else setMessage({ text: response.check_error ? T('aiCheckFailed', response.check_error) : T('aiNoticePending'), error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
   const act = async (action) => {
     setBusy(true)
     try {
       const request = { provider: draft.provider, model: draft.model, base_url: draft.base_url, api_key: draft.api_key,
-        less_thinking: draft.provider === 'compatible' && !!draft.less_thinking }
+        less_thinking: compatible && draft.chose ? !!draft.less_thinking : undefined }  // only what was set by hand
       if (action === 'save' || action === 'test') { // both send a request
         const where = new URLSearchParams({ provider: draft.provider, base_url: draft.base_url })
         const service = await api(`/consent/ai?${where}`)
@@ -101,9 +132,10 @@ export default function AISettings({ live }) {
                  placeholder={sameEndpoint && stored?.has_key ? T('aiKeySaved') : ''}
                  onChange={(event) => set({ api_key: event.target.value })} />
         </label>
-        {draft.provider === 'compatible' && <label title={T('aiLessThinkingHint')}>
-          <input type="checkbox" checked={!!draft.less_thinking} onChange={(event) => set({ less_thinking: event.target.checked })} /> {T('aiLessThinking')}
-          <span className="hint">{T('aiLessThinkingHint')}</span>
+        {compatible && !live && <label className="ai-switch" title={T('aiLessThinkingHint')}>
+          <input type="checkbox" ref={lessSwitch} checked={draft.chose ? !!draft.less_thinking : usual}
+                 onChange={(event) => set({ less_thinking: event.target.checked, chose: true })} />
+          <span>{T('aiLessThinking')}<span className="hint">{T('aiLessThinkingHint')}</span></span>
         </label>}
         <div className="ai-actions">
           <button className="primary" disabled={!draft.model.trim()} onClick={() => act('save')}>{T('save')}</button>
@@ -111,6 +143,13 @@ export default function AISettings({ live }) {
           {stored?.configured && <button onClick={() => act('clear')}>{T('aiClear')}</button>}
         </div>
       </fieldset>
+      {live && stored?.provider === 'compatible' && <fieldset disabled={busy}>
+        <label className="ai-switch" title={T('aiLessThinkingHint')}>
+          <input type="checkbox" ref={lessSwitch} checked={!!stored.less_thinking}
+                 onChange={(event) => switchNow(event.target.checked)} />
+          <span>{T('aiLessThinking')}<span className="hint">{T('aiLessThinkingHint')}</span></span>
+        </label>
+      </fieldset>}
     </section>
   )
 }

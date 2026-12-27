@@ -13,6 +13,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
+import { ALERT_GIVE_UP_SEC } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -144,6 +145,8 @@ export default function App() {
   const [llmOn, setLlmOn] = useState(false)
   const [llmError, setLlmError] = useState('')
   const [alertMissed, setAlertMissed] = useState('')
+  const [translationMissed, setTranslationMissed] = useState(false)
+  const [settingsTab, setSettingsTab] = useState(null)  // where Settings opens when a notice sends there
   const [thinkLess, setThinkLess] = useState(false)  // a missed alert that the "think less" switch could help
   const [llmLocal, setLlmLocal] = useState(true)
   const [sysHeard, setSysHeard] = useState(null)  // sound from the computer in this meeting; null: not known
@@ -191,6 +194,11 @@ export default function App() {
   const preRef = useRef(new Set())
 
   const rerender = useCallback(() => forceRender((x) => x + 1), [])
+  useEffect(() => {
+    const open = () => { setSettingsTab('ai'); setSettingsOpen(true) }
+    window.addEventListener('deban:ai-settings', open)
+    return () => window.removeEventListener('deban:ai-settings', open)
+  }, [])
   useEffect(() => onLangChange(rerender), [rerender])
   useEffect(() => {
     let timer
@@ -284,11 +292,14 @@ export default function App() {
           if (ev.text === 'audio_lost') flash(window.__DEBAN_DESKTOP__ === true ? 'desktopAudioLost' : 'captureLost')
           break
         case 'reset':
-          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setMicLost(false)
+          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setTranslationMissed(false); setMicLost(false)
           break
         case 'alert_missed':
           setAlertMissed(ev.reason || 'error')
           setThinkLess(!!ev.think_less)
+          break
+        case 'translation_missed':
+          setTranslationMissed(true)
           break
         case 'spk_suggest':
           setSuggests((m) => ({ ...m, [ev.spk]: { member: ev.member, name: ev.name } }))
@@ -321,6 +332,11 @@ export default function App() {
           setIvs((l) => [pre, ...l.filter((x) => x.uid !== ev.uid)])
           setCurrentIv(pre)
           beep(3)
+          setTimeout(() => {
+            if (!preRef.current.delete(ev.uid)) return
+            setIvs((l) => l.filter((x) => !(x.pending && x.uid === ev.uid)))
+            setCurrentIv((c) => (c && c.pending && c.uid === ev.uid) ? { ...c, cancelled: true, cancelReason: 'error' } : c)
+          }, ALERT_GIVE_UP_SEC * 1000)
           break
         }
         case 'intervention': {
@@ -519,7 +535,7 @@ export default function App() {
           ))}
         </nav>
         <div className="nav-foot">
-          <button className="navlink" onClick={() => setSettingsOpen(true)} aria-label={T('settings')} title={T('settings')}>
+          <button className="navlink" onClick={() => { setSettingsTab(null); setSettingsOpen(true) }} aria-label={T('settings')} title={T('settings')}>
             <IcSettings size={17} /><span className="lbl">{T('settings')}</span>
           </button>
           <button className="nav-toggle" onClick={toggleNav} title={navHidden ? T('showNav') : T('hideNav')} aria-label={navHidden ? T('showNav') : T('hideNav')}>
@@ -572,7 +588,7 @@ export default function App() {
           </div>}
           {view === 'live' && (
             <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
-                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed}
+                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
@@ -586,7 +602,7 @@ export default function App() {
               <div className="iv-backdrop" style={{ zIndex: 120 }} onClick={() => setSettingsOpen(false)} />
               <div className="modal settings-dialog" onKeyDown={(e) => { if (e.key === 'Escape' && !isImeKey(e)) setSettingsOpen(false) }}>
                 <div className="m-title settings-dialog-title">{T('settings')}<button className="drawer-x" onClick={() => setSettingsOpen(false)} aria-label={T('close')}><IcX size={15} /></button></div>
-                <div className="m-body settings-body"><Settings mode={mode} llmOn={llmOn} /></div>
+                <div className="m-body settings-body"><Settings mode={mode} llmOn={llmOn} initialTab={settingsTab} /></div>
               </div>
             </>
           )}
