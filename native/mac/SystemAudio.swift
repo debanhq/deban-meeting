@@ -232,6 +232,9 @@ final class TapCapture {
         var firstData = 3.0      // none of the computer's samples, not even zeros, this long after opening: broken
         var deaf = 5.0           // a microphone that has given nothing but zeros this long since opening
         var tick = 0.1
+        var settle = 0.3         // devices changed: build again once no further notice has come for this long,
+        var settleMax = 2.0      // and after this long however many keep coming
+        var grace = 5.0          // this early in a meeting a short break in the computer's sound is not said
         var retryMax = 30.0
         var giveUp = 3           // this many tries in a row without the computer's sound, and
         var stuckAfter = 5.0     // this long since the first: screen recording is offered, never taken
@@ -255,6 +258,7 @@ final class TapCapture {
     private var started = false
     private var stopped = false
     private var rebuild = false
+    private var noticed: (first: Date, last: Date)?  // the change notices not yet acted on
     private var accepted = 0              // blocks of any other run are dropped
     private var tokens = 0
     private var mine: [Float] = [], theirs: [Float] = [], rate = 0.0
@@ -278,7 +282,11 @@ final class TapCapture {
     func start(microphone: Bool, send: @escaping (UInt8, [Float]) -> Void, say: @escaping (SoundWord) -> Void) {
         hardware.changed = { [weak self] in
             guard let self else { return }
-            self.lock.lock(); self.rebuild = true; self.lock.unlock()
+            let now = Date()
+            self.lock.lock()
+            self.rebuild = true
+            self.noticed = (self.noticed?.first ?? now, now)
+            self.lock.unlock()
             self.wake.signal()
         }
         started = true
@@ -402,8 +410,10 @@ final class TapCapture {
         func gone() -> SoundWord {
             misses >= timing.giveUp && Date().timeIntervalSince(firstMiss) >= timing.stuckAfter ? .computerStuck : .computerLost
         }
+        /// So early that it may only be the devices settling: tried again before anything is said.
+        func early() -> Bool { Date().timeIntervalSince(began) < timing.grace }
         while !isStopped {
-            lock.lock(); rebuild = false; sound = nil; lock.unlock()
+            lock.lock(); rebuild = false; noticed = nil; sound = nil; lock.unlock()
             let token = newToken()
             let opening = Opening { [self] in try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) } }
             let asked = Date()
@@ -426,7 +436,7 @@ final class TapCapture {
                 var refused = false
                 if case .failure(let error) = result!, let failure = error as? AudioFailure { refused = failure.refused }
                 miss()
-                tell(refused ? .computerDenied : gone(), say)
+                if refused { tell(.computerDenied, say) } else if !early() { tell(gone(), say) }
                 rest(misses, microphone, send, say)
                 continue
             }
@@ -442,7 +452,10 @@ final class TapCapture {
                 _ = wake.wait(timeout: .now() + timing.tick)
                 drain(send)
                 lock.lock()
-                let again = rebuild, quiet = Date().timeIntervalSince(arrived), heard = sound, got = arrivedFromComputer
+                // Several notices in a row are one change: acted on when they stop, or after a while.
+                let again = noticed.map { Date().timeIntervalSince($0.last) >= timing.settle
+                    || Date().timeIntervalSince($0.first) >= timing.settleMax } ?? false
+                let quiet = Date().timeIntervalSince(arrived), heard = sound, got = arrivedFromComputer
                 lock.unlock()
                 // The probe listens through a device of its own, so it cannot speak for this one.
                 if !got && (quiet >= timing.stall || Date().timeIntervalSince(openedAt) >= timing.firstData) {
@@ -487,7 +500,7 @@ final class TapCapture {
             miss()
             // Rebuilt again and again for changes, never with data: that is said as well.
             if dead || misses >= timing.giveUp {
-                tell(gone(), say)
+                if !early() { tell(gone(), say) }
                 rest(misses, microphone, send, say)
             }
         }

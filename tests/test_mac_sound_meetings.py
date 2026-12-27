@@ -78,6 +78,7 @@ func app(_ name: String, _ computer: Computer) -> (NativeAudioCapture, String) {
     timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.4; timing.slow = 0.5
     timing.tick = 0.02; timing.retryMax = 0.15; timing.firstData = 0.3; timing.deaf = 0.4
     timing.giveUp = 3; timing.stuckAfter = 0.5
+    timing.settle = 0.05; timing.settleMax = 0.3; timing.grace = 0.1
     capture.soundTiming = timing
     capture.soundHardware = { computer }
     capture.microphoneStatus = { .authorized }

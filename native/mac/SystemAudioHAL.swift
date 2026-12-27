@@ -3,32 +3,67 @@ import AVFoundation
 import CoreAudio
 import Foundation
 
+/// Core Audio listeners that can be taken away again. A block listener removed from Swift
+/// reports success and stays, so a run being torn down heard its own device go and asked
+/// to be built again, and the next one likewise. These are plain function pointers, and
+/// what they call is looked up by number: nothing is called once removed.
+final class Listeners {
+    private static let lock = NSLock()
+    private static var calls: [Int: () -> Void] = [:]
+    private static var last = 0
+    private static let queue = DispatchQueue(label: "ai.deban.audio-listeners")
+    private static let heard: AudioObjectPropertyListenerProc = { _, _, _, client in
+        let number = Int(bitPattern: client)
+        Listeners.queue.async {
+            Listeners.lock.lock(); let call = Listeners.calls[number]; Listeners.lock.unlock()
+            call?()
+        }
+        return noErr
+    }
+    private var held: [(AudioObjectID, AudioObjectPropertyAddress, Int)] = []
+
+    func add(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ call: @escaping () -> Void) {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        Self.lock.lock()
+        Self.last += 1
+        let number = Self.last
+        Self.calls[number] = call
+        Self.lock.unlock()
+        if AudioObjectAddPropertyListener(object, &address, Self.heard, UnsafeMutableRawPointer(bitPattern: number)) == noErr {
+            held.append((object, address, number))
+        }
+    }
+
+    func removeAll() {
+        for (object, address, number) in held {
+            var address = address
+            AudioObjectRemovePropertyListener(object, &address, Self.heard, UnsafeMutableRawPointer(bitPattern: number))
+            Self.lock.lock(); Self.calls[number] = nil; Self.lock.unlock()
+        }
+        held = []
+    }
+
+    deinit { removeAll() }
+}
+
 /// The Core Audio side of SystemAudio.swift: a tap of everything the computer
 /// plays except this app, joined with the microphone in a device only this
 /// process can see. No default device and no system setting is changed.
 final class SystemAudioHardware: AudioHardware {
     var changed: (() -> Void)?
-    private let queue = DispatchQueue(label: "ai.deban.audio-devices")
-    private var watches: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+    private let watches = Listeners()
     private var woke: NSObjectProtocol?
 
     init() {
         for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyDefaultInputDevice] {
-            var address = Self.address(selector)
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.changed?() }
-            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block) == noErr {
-                watches.append((address, block))
-            }
+            watches.add(AudioObjectID(kAudioObjectSystemObject), selector) { [weak self] in self?.changed?() }
         }
         woke = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
                                                                  queue: nil) { [weak self] _ in self?.changed?() }
     }
 
     deinit {
-        for (address, block) in watches {
-            var address = address
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
-        }
         if let woke { NSWorkspace.shared.notificationCenter.removeObserver(woke) }
     }
 
@@ -219,7 +254,7 @@ final class SystemAudioHardware: AudioHardware {
         private var device = AudioObjectID(kAudioObjectUnknown)
         private var proc: AudioDeviceIOProcID?
         private let queue = DispatchQueue(label: "ai.deban.audio-run")
-        private var watches: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+        private let watches = Listeners()
         private let lock = NSLock()
         private let order = Order()
         private var rate = Float64(48_000)
@@ -294,12 +329,12 @@ final class SystemAudioHardware: AudioHardware {
                 })
                 try check("AudioDeviceStart", AudioDeviceStart(device, proc))
                 if let changed {
-                    watch(device, kAudioDevicePropertyDeviceIsAlive, changed)
-                    watch(device, kAudioDevicePropertyNominalSampleRate, changed)
-                    if tapped { watch(tap, kAudioTapPropertyFormat, changed) }
+                    watches.add(device, kAudioDevicePropertyDeviceIsAlive, changed)
+                    watches.add(device, kAudioDevicePropertyNominalSampleRate, changed)
+                    if tapped { watches.add(tap, kAudioTapPropertyFormat, changed) }
                     if let input, tapped {
-                        watch(input.id, kAudioDevicePropertyDeviceIsAlive, changed)
-                        watch(input.id, kAudioDevicePropertyNominalSampleRate, changed)  // a headset going into call mode
+                        watches.add(input.id, kAudioDevicePropertyDeviceIsAlive, changed)
+                        watches.add(input.id, kAudioDevicePropertyNominalSampleRate, changed)  // a headset going into call mode
                     }
                 }
             } catch {
@@ -312,14 +347,6 @@ final class SystemAudioHardware: AudioHardware {
             if status != noErr {
                 debanLog("Deban system audio: \(call) returned \(status)")
                 throw AudioFailure(call: call, status: status, refused: status == kAudioDevicePermissionsError)
-            }
-        }
-
-        private func watch(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ changed: @escaping () -> Void) {
-            var address = SystemAudioHardware.address(selector)
-            let block: AudioObjectPropertyListenerBlock = { _, _ in changed() }
-            if AudioObjectAddPropertyListenerBlock(object, &address, queue, block) == noErr {
-                watches.append((object, address, block))
             }
         }
 
@@ -340,11 +367,7 @@ final class SystemAudioHardware: AudioHardware {
 
         func close() {
             lock.lock(); defer { lock.unlock() }
-            for (object, address, block) in watches {
-                var address = address
-                AudioObjectRemovePropertyListenerBlock(object, &address, queue, block)
-            }
-            watches = []
+            watches.removeAll()
             if let proc {
                 _ = AudioDeviceStop(device, proc)
                 _ = AudioDeviceDestroyIOProcID(device, proc)

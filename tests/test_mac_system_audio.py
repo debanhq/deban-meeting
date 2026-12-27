@@ -19,6 +19,7 @@ final class Run: AudioRun {
     let hasMicrophone: Bool
     let tapped: Bool
     var deliver: ((SoundBlock) -> Void)?
+    var from = Date()                          // nothing arrives before this
     private(set) var closed = false
     init(_ tapped: Bool, _ microphone: Bool, _ deliver: @escaping (SoundBlock) -> Void) {
         self.tapped = tapped; self.hasMicrophone = microphone; self.deliver = deliver
@@ -43,13 +44,16 @@ final class Computer: AudioHardware {
     var dead = false                          // the joined device opens and never calls back
     var noMicrophoneAlone = false             // the microphone cannot be opened by itself either
     var both = 0, alone = 0
+    var openTakes = 0.0, warmUp = 0.0          // how long an opening lasts, and until its first block
+    var changesAtOpen = 0                      // this many openings are met by a change notice
+    var changeAtAlone = false                  // and so is the first opening of the microphone alone
 
     init() {
         Thread.detachNewThread { [weak self] in
             while let self {
                 Thread.sleep(forTimeInterval: 0.01)
                 self.lock.lock()
-                let open = self.runs.filter { !$0.closed && !($0.tapped && self.dead) }, quiet = self.frozen
+                let open = self.runs.filter { !$0.closed && Date() >= $0.from && !($0.tapped && self.dead) }, quiet = self.frozen
                 self.lock.unlock()
                 if quiet { continue }
                 for run in open {
@@ -61,17 +65,23 @@ final class Computer: AudioHardware {
     }
 
     func openBoth(microphone: Bool, deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
-        lock.lock(); both += 1; let wait = answer; lock.unlock()
+        lock.lock(); both += 1; let wait = answer, takes = openTakes, notice = changesAtOpen > 0
+        if notice { changesAtOpen -= 1 }
+        lock.unlock()
+        if takes > 0 { Thread.sleep(forTimeInterval: 0.01); if notice { changed?() }; Thread.sleep(forTimeInterval: takes) }
         if let wait { wait.wait(); wait.signal() }
         lock.lock(); defer { lock.unlock() }
         if !failures.isEmpty { throw failures.removeFirst() }
         let run = Run(true, microphone && !noMicrophone, deliver)
+        run.from = Date().addingTimeInterval(warmUp)
         runs.append(run)
         frozen = false
         return run
     }
 
     func openMicrophone(deliver: @escaping (SoundBlock) -> Void) throws -> AudioRun {
+        lock.lock(); let notice = changeAtAlone; changeAtAlone = false; lock.unlock()
+        if notice { DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { self.changed?() } }
         lock.lock(); defer { lock.unlock() }
         alone += 1
         if noMicrophoneAlone { throw AudioFailure(call: "default input", status: 0, refused: false) }
@@ -96,11 +106,15 @@ final class Trial {
     var capture: TapCapture!
 
     var confirmed = 0, had = 0
-    init(microphone wanted: Bool = true, unanswered: Bool = true, _ setUp: (Computer) -> Void = { _ in }) {
+    init(microphone wanted: Bool = true, unanswered: Bool = true,
+         tune: (inout TapCapture.Timing) -> Void = { _ in }, _ setUp: (Computer) -> Void = { _ in }) {
         var timing = TapCapture.Timing()
         timing.waiting = 0.2; timing.firstCheck = 0.3; timing.again = 0.6; timing.stall = 0.5
         timing.tick = 0.02; timing.retryMax = 0.2; timing.slow = 2; timing.firstData = 0.4; timing.deaf = 0.4
         timing.giveUp = 3; timing.stuckAfter = 1.5
+        // Shortened like the rest; the early grace is off except where it is looked at.
+        timing.settle = 0.05; timing.settleMax = 0.3; timing.grace = 0
+        tune(&timing)
         setUp(computer)
         capture = TapCapture(hardware: computer, timing: timing, unanswered: { unanswered },
                              answered: { [weak self] in self?.confirmed += 1 },
@@ -207,6 +221,63 @@ out["deadDevice"] = [t.after(1.6), t.end()]
 t = Trial { $0.noSystem = true }
 for _ in 0..<6 { _ = t.after(0.15); t.computer.changed?() }       // built again before the wait is over
 out["changingWithoutData"] = [t.after(0.1), t.end()]
+
+// The first real run, 2026-12-27: a change notice met each of the first three openings (they
+// took about 50 ms, the first block came some 100 ms later) and the microphone-only one.
+let asShipped = TapCapture.Timing()
+func shipped(_ timing: inout TapCapture.Timing) {
+    timing.settle = asShipped.settle; timing.settleMax = asShipped.settleMax; timing.grace = asShipped.grace
+}
+t = Trial(tune: shipped) { $0.openTakes = 0.05; $0.warmUp = 0.1; $0.changesAtOpen = 3; $0.changeAtAlone = true }
+out["replay"] = [t.after(1.5), t.end()]
+
+// Several notices close together are one change: one new run.
+t = Trial(tune: { $0.settle = 0.2; $0.settleMax = 2 })
+_ = t.after(0.5)
+for _ in 0..<5 { t.computer.changed?(); _ = t.after(0.05) }
+out["noticesTogether"] = [t.after(0.6), t.end()]
+
+// Notices that never stop: still built again, but not for each of them, and the sound goes on.
+func keepNoticing(_ t: Trial, for seconds: Double) {
+    let until = Date().addingTimeInterval(seconds)
+    while Date() < until { t.computer.changed?(); Thread.sleep(forTimeInterval: 0.05) }
+}
+t = Trial(tune: { $0.settle = 0.2; $0.settleMax = 0.6 })
+during = t.after(0.4)
+keepNoticing(t, for: 2.0)
+out["noticesForEver"] = [during, t.after(0.05), t.end()]
+// The same with nothing ever arriving from the computer: said, and in the end as stuck.
+t = Trial(tune: { $0.settle = 0.2; $0.settleMax = 0.4; $0.firstData = 1.5; $0.stall = 1.5; $0.grace = 0.5 }) { $0.noSystem = true }
+keepNoticing(t, for: 3.0)
+out["noticesForEverWithoutData"] = [t.after(0.05), t.end()]
+
+// Early in a meeting a short break is not said: an opening that fails, a run that brings nothing.
+t = Trial(tune: { $0.grace = 3 }) { $0.failures = [broke, broke] }
+out["earlyFault"] = [t.after(1.5), t.end()]
+t = Trial(tune: { $0.grace = 3 }) { $0.noSystem = true }
+_ = t.after(0.6)
+t.computer.lock.lock(); t.computer.noSystem = false; t.computer.lock.unlock()
+out["earlyNothing"] = [t.after(1.2), t.end()]
+// What is really not there from the start is still said, only later; a refusal is not held back.
+t = Trial(tune: { $0.grace = 1.0 }) { $0.noSystem = true }
+during = t.after(0.8)
+out["absentFromStart"] = [during, t.after(3.5), t.end()]
+t = Trial(tune: { $0.grace = 5 }) { $0.failures = [AudioFailure(call: "x", status: 560492391, refused: true)]; $0.systemLevel = 0; $0.probeAnswer = .silent }
+out["earlyRefusal"] = [t.after(0.5), t.end()]
+
+// The headset is pulled out in the middle: the run stops bringing anything and a notice comes.
+func unplug(_ t: Trial, computerGone: Bool) {
+    t.computer.lock.lock(); t.computer.frozen = true; t.computer.noSystem = computerGone; t.computer.lock.unlock()
+    t.computer.changed?()
+}
+t = Trial(tune: { $0.grace = 0.3; $0.stall = 3 })
+during = t.after(0.8)
+unplug(t, computerGone: false)
+out["unplugged"] = [during, t.after(0.6), t.end()]
+t = Trial(tune: { $0.grace = 0.3; $0.stall = 3 })
+during = t.after(0.8)
+unplug(t, computerGone: true)
+out["unpluggedAndNothing"] = [during, t.after(1.5), t.end()]
 
 out["streams"] = [
     "channelsForMono": tapChannels(besides: [1]), "channelsForStereo": tapChannels(besides: [2]),
@@ -505,6 +576,46 @@ class MacSystemAudioTests(unittest.TestCase):
             self.assertGreaterEqual(first["alone"], 1, name)
             self.assertEqual(last["open"], 0, name)
 
+    def test_the_change_notices_of_the_first_real_run_say_nothing_is_missing(self):
+        first, last = self.out["replay"]
+        self.assertEqual(first["words"], [])
+        self.assertEqual(first["alone"], 0)          # never fell back to the microphone alone
+        self.assertLessEqual(first["both"], 4)       # no more openings than notices, plus the first
+        self.assertGreater(last["loud"], 0)
+
+    def test_notices_close_together_make_one_new_run(self):
+        first, _ = self.out["noticesTogether"]
+        self.assertEqual((first["words"], first["both"]), ([], 2))
+
+    def test_notices_that_never_stop_do_not_stop_the_recording_or_rebuild_it_each_time(self):
+        before, first, _ = self.out["noticesForEver"]
+        self.assertEqual(first["words"], [])
+        self.assertTrue(3 <= first["both"] <= 7, first["both"])     # 40 notices in the two seconds
+        self.assertGreater(first["loud"], before["loud"] + 50)
+        silent, _ = self.out["noticesForEverWithoutData"]
+        self.assertEqual(silent["words"][:1], ["computer-lost"], silent["words"])
+
+    def test_a_short_break_at_the_start_of_a_meeting_is_not_said(self):
+        for name in ("earlyFault", "earlyNothing"):
+            first, _ = self.out[name]
+            self.assertEqual(first["words"], [], name)
+            self.assertGreater(first["loud"], 0, name)
+
+    def test_sound_really_not_there_from_the_start_is_still_said(self):
+        early, late, _ = self.out["absentFromStart"]
+        self.assertEqual(early["words"], [])
+        self.assertEqual(late["words"][:1], ["computer-lost"], late["words"])
+        self.assertGreater(late["microphone"], 16_000)
+        refused, _ = self.out["earlyRefusal"]
+        self.assertEqual(refused["words"][:1], ["computer-denied"], refused["words"])
+
+    def test_a_headset_pulled_out_in_a_meeting_is_built_again(self):
+        before, after, _ = self.out["unplugged"]
+        self.assertEqual((before["both"], after["both"], after["words"]), (1, 2, []))
+        self.assertGreater(after["loud"], before["loud"] + 10)
+        _, gone, _ = self.out["unpluggedAndNothing"]
+        self.assertIn("computer-lost", gone["words"])
+
     def test_which_stream_is_the_computers_is_read_from_the_device_not_assumed(self):
         streams = self.out["streams"]
         self.assertEqual([streams[k] for k in ("channelsForMono", "channelsForStereo", "channelsForThree")], [2, 1, 1])
@@ -565,6 +676,83 @@ class MacSystemAudioTests(unittest.TestCase):
 
     def test_the_probe_listens_for_its_own_tone_only(self):
         self.assertEqual(self.out["probeTone"], [True, False, False, False])
+
+
+
+LISTENERS = r"""
+import CoreAudio
+import Foundation
+
+func property<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ value: inout T) {
+    var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var size = UInt32(MemoryLayout<T>.size)
+    _ = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
+}
+var output = AudioObjectID(kAudioObjectUnknown)
+property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice, &output)
+var uid: Unmanaged<CFString>?
+if output != kAudioObjectUnknown { property(output, kAudioDevicePropertyDeviceUID, &uid) }
+var inputs = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+var size: UInt32 = 0
+if output != kAudioObjectUnknown { _ = AudioObjectGetPropertyDataSize(output, &inputs, 0, nil, &size) }
+guard let outputUID = uid?.takeRetainedValue() as String?, size == 0 else { print("none"); exit(0) }
+
+/// Private to this process, the output device only: no input, no tap, nothing started or asked.
+func device() -> AudioObjectID {
+    var made = AudioObjectID(kAudioObjectUnknown)
+    let composition: [String: Any] = [
+        kAudioAggregateDeviceUIDKey: "ai.deban.listener-check.\(UUID().uuidString)",
+        kAudioAggregateDeviceNameKey: "Deban check", kAudioAggregateDeviceIsPrivateKey: true,
+        kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+        kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+    ]
+    precondition(AudioHardwareCreateAggregateDevice(composition as CFDictionary, &made) == noErr)
+    return made
+}
+func callsAfterTheDeviceGoes(removed: Bool) -> Int {
+    let lock = NSLock()
+    var calls = 0
+    let listeners = Listeners()
+    let made = device()
+    Thread.sleep(forTimeInterval: 0.3)
+    listeners.add(made, kAudioDevicePropertyDeviceIsAlive) { lock.lock(); calls += 1; lock.unlock() }
+    Thread.sleep(forTimeInterval: 0.3)
+    if removed { listeners.removeAll() }
+    _ = AudioHardwareDestroyAggregateDevice(made)
+    Thread.sleep(forTimeInterval: 0.5)
+    lock.lock(); defer { lock.unlock() }
+    listeners.removeAll()
+    return calls
+}
+print("\(callsAfterTheDeviceGoes(removed: false)) \(callsAfterTheDeviceGoes(removed: true))")
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class MacListenerTests(unittest.TestCase):
+    """Real Core Audio, on a private device of this check's own with no input in it."""
+
+    def test_a_listener_taken_away_hears_nothing_more(self):
+        hal = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
+        part = hal[hal.index("/// Core Audio listeners"):hal.index("/// The Core Audio side")]
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            (work / "listeners.swift").write_text("import CoreAudio\nimport Foundation\n" + part, encoding="utf-8")
+            (work / "main.swift").write_text(LISTENERS, encoding="utf-8")
+            build = subprocess.run(["swiftc", str(work / "listeners.swift"), str(work / "main.swift"), "-o", str(work / "check")],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(build.returncode, 0, build.stderr[-3000:])
+            run = subprocess.run([str(work / "check")], capture_output=True, text=True, timeout=60)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        if run.stdout.strip() == "none":
+            self.skipTest("no output device to build on")
+        kept, removed = map(int, run.stdout.split())
+        self.assertGreaterEqual(kept, 1)      # the check can tell: a listener left there does hear it
+        self.assertEqual(removed, 0)
+
+    def test_the_block_listeners_that_do_not_come_off_are_not_used(self):
+        hal = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
+        self.assertNotIn("PropertyListenerBlock", hal)
 
 
 if __name__ == "__main__":
