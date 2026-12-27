@@ -6,12 +6,13 @@
 - The default Kimi model is now `kimi-k3`; Moonshot has retired `kimi-k2.5`. A connection you saved earlier keeps its model: change it in Settings.
 - When an alert cannot be produced, a note says so for the whole meeting, also for a call by name whose card has already been replaced by a newer one.
 - A suggested reply in another attitude that does not arrive now says so, during the meeting and in History, instead of staying at “generating”.
-- **A meeting summary that fails now says why and what you can do, with a button to make it again.** The transcript and recording are not affected. Before, the meeting was reported as saved and the summary was simply missing.
+- **A meeting summary that fails now says why and what you can do, with a button to make it again.** The transcript is not affected. Before, the meeting was reported as saved and the summary was simply missing.
 - **A meeting tells you when your own voice is not being recorded,** for example because the system refuses the microphone, or because it stops during the meeting.
 - **A caption that cannot be written to the database is no longer lost.** It stays on screen, Deban tries again until it is written, and a note says how many are waiting. Before, a database that was locked or a failed write dropped that line without a word.
 - When you quit while speech is still to be written down, Deban says how much and lets you wait for it or quit now, and asks again if waiting gets nowhere. Before, it gave up after two minutes without saying so.
 - A meeting that cannot be written to the database when it ends is no longer reported as saved. A summary made while lines were still waiting says so and can be made again.
 - A recording that cannot be written no longer leaves half a file on the disk.
+- **When a recording you asked for was not saved, the meeting now says so:** when it ends and on its page in History. After Deban quit or stopped, the next start says so only for the last meeting and for meetings that were cut off, and only if they have captions. History no longer says that a recording is unaffected when there is none. A recording can still be lost on a full disk or when Deban stops during a meeting; this is to be fixed in 1.0.5.
 - Windows: Deban now also reads the switch “Let apps access your microphone”. With it off, the microphone could not be used and nothing said so; only the other side was recorded.
 - After 30 seconds without captions, the meeting says whether any sound is arriving from the computer and what to check.
 - Desktop app: reloading the window during a meeting (the Reload menu, F5 or Ctrl+R) no longer ends it. The meeting carries on and the window picks it up again.

@@ -350,6 +350,8 @@ def import_archive(src: pathlib.Path, restore_voiceprints=False) -> dict:
                 row = {k: v for k, v in m.items() if k != "id"}
                 row["prev_meeting_id"] = mtg_map.get(m.get("prev_meeting_id"))
                 row["audio_path"] = None
+                # What happened to a recording on that computer cannot be told from here.
+                row["record_on"] = None
                 new_mid = _insert_row("meetings", row)
                 mtg_map[m["id"]] = new_mid
                 umap = {}

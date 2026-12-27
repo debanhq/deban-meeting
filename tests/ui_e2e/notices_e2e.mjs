@@ -233,7 +233,7 @@ try {
       await page.locator('.navlink').nth(1).click()
       await page.locator('.hist-item').filter({ hasNotText: 'old meeting' }).first().click()
       await shows('[data-notice="summary-failed"]', T.summaryReason_rejected)
-      await shows('[data-notice="summary-failed"]', T.summaryUnaffected)
+      await shows('[data-notice="summary-failed"]', T.transcriptUnaffected)  // not recorded, the default
       await shot('9-history-summary-failed')
       await test('mode?kind=summary&value=good')
       await page.locator('[data-notice="summary-failed"] button').click()
