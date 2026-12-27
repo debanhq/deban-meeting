@@ -258,6 +258,9 @@ final class TapCapture {
         var calm = 60.0          // until none was needed for this long
         var gap = 1.5            // none of the computer's samples for this long: noted on the record
         var silent = 60.0        // others playing and nothing but zeros for this long: said, once
+        var quieted = 5.0        // and nobody playing any more for this long: the warning is taken down
+        var together = 3.0       // two changes this close are one (a device going and another coming)
+        var enough = 0.6         // as much of the computer's sound as this share of the time: not lost
         var look = 1.0           // how often the other programs are looked at
         var tail = 0.5           // the probe's own tone may still arrive this long after it
         var giveUp = 3           // this many tries in a row without the computer's sound, and
@@ -290,7 +293,10 @@ final class TapCapture {
     private var sound: Date?              // when the computer's channel last was not all zero
     private var arrivedFromComputer = false  // any sample of it since this run opened
     private var came = Date()             // when a sample of it last arrived at all
-    private var gapped = false, gapSaid = false
+    private var gapped = false, gapSaid = Date.distantPast
+    private var received = 0.0            // seconds of the computer's sound that have arrived
+    private var spell = (began: Date.distantPast, had: 0.0), paired = false  // the changes being followed
+    private var quietSince: Date?         // since when nobody else has been sending sound out
     private var real: Date?               // when it last was not all zero with the probe not sounding
     private var probing = false, probed: Date?
     private var silentSince: Date?        // when "computer-silent" was said
@@ -366,6 +372,7 @@ final class TapCapture {
             arrivedFromComputer = true
             if arrived.timeIntervalSince(came) > timing.gap { gapped = true }
             came = arrived
+            if block.rate > 0 { received += Double(block.system.count) / block.rate }
         }
         if block.system.contains(where: { $0 != 0 }) {
             sound = arrived
@@ -377,8 +384,10 @@ final class TapCapture {
     /// whatever is or is not being said on screen.
     private func drain(_ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) {
         lock.lock()
-        let missed = !gapSaid && (gapped || Date().timeIntervalSince(came) > timing.gap) && !stopped
-        if missed { gapSaid = true }
+        let now = Date()
+        // Said again while it goes on, and for every new one: one said during a pause is not kept.
+        let missed = (gapped || now.timeIntervalSince(came) > timing.gap) && now.timeIntervalSince(gapSaid) >= timing.gap && !stopped
+        if missed { gapSaid = now; gapped = false }
         lock.unlock()
         if missed { say(.computerGap) }
         lock.lock()
@@ -451,13 +460,31 @@ final class TapCapture {
 
     /// Devices changed. At once the first few times; then ever further apart.
     private func mayBuildAgain() -> Bool {
+        let now = Date()
+        // The second change of one plugging in or out: followed at once and not counted again.
+        if turns > 0 && !paired && now.timeIntervalSince(turned) < timing.together {
+            paired = true
+            turned = now
+            return true
+        }
         if turns >= timing.free {
             let wait = min(timing.retryMax, timing.spacing * pow(2, Double(min(turns - timing.free, 16))))
-            if Date().timeIntervalSince(turned) < wait { return false }
+            if now.timeIntervalSince(turned) < wait { return false }
         }
+        if turns == 0 {
+            lock.lock(); spell = (now, received); lock.unlock()
+        }
+        paired = false
         turns += 1
-        turned = Date()
+        turned = now
         return true
+    }
+
+    /// Whether the computer's sound has in fact been arriving while the devices kept changing.
+    private func arriving() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let so = Date().timeIntervalSince(spell.began)
+        return so > 0 && (received - spell.had) / so >= timing.enough
     }
 
     /// Permission there, stream running, and still nothing while others play: it may not
@@ -466,7 +493,14 @@ final class TapCapture {
         let now = Date()
         if now.timeIntervalSince(looked) >= timing.look {
             looked = now
-            playing = hardware.othersPlaying() ? (playing ?? now) : nil
+            let others = hardware.othersPlaying()
+            playing = others ? (playing ?? now) : nil
+            quietSince = others ? nil : (quietSince ?? now)
+        }
+        // They have stopped: there is nothing left that might not be getting recorded.
+        if told == .computerSilent, let quietSince, now.timeIntervalSince(quietSince) >= timing.quieted {
+            told = .computerOK
+            say(.computerOK)
         }
         guard silentSince == nil, told == nil || told == .computerOK, let playing else { return }
         lock.lock(); let last = real ?? began; lock.unlock()
@@ -548,7 +582,7 @@ final class TapCapture {
                         lock.lock(); noticed = nil; rebuild = false; lock.unlock()
                     } else {
                         again = mayBuildAgain()
-                        if again && turns >= timing.restlessAfter { tell(.computerStuck, say); restless = true }
+                        if again && turns >= timing.restlessAfter && !arriving() { tell(.computerStuck, say); restless = true }
                     }
                 }
                 // The probe listens through a device of its own, so it cannot speak for this one.
