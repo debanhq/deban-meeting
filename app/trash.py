@@ -50,6 +50,19 @@ def trash_meeting(mid: int):
     return True
 
 
+def keep_line(row):
+    """A line that could only be written after its meeting was moved here joins it,
+    so that restoring brings it back and erasing takes it too. False if the
+    meeting is not here."""
+    r = db.query_one("SELECT id, payload FROM trash WHERE kind='meeting' AND ref_id=?", (row["meeting_id"],))
+    if not r:
+        return False
+    payload = json.loads(r["payload"])
+    payload.setdefault("utterances", []).append(row)
+    db.execute("UPDATE trash SET payload=? WHERE id=?", (json.dumps(payload, ensure_ascii=False), r["id"]))
+    return True
+
+
 def trash_context(cid: int):
     c = db.query_one("SELECT * FROM contexts WHERE id=?", (cid,))
     if not c:

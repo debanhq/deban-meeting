@@ -67,22 +67,26 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
-def when_told_to_quit(then, hurry=lambda: None, gone=lambda: None):
+def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None):
     """then() at the first word or when the pipe closes. hurry() on "now": the
-    person will not wait. gone() when the pipe closes: there is nobody left to ask."""
+    person will not wait. vanished() when the pipe closes and nothing was ever said:
+    nobody chose anything, and there is nobody left to ask."""
     def watch():
         saving = None
         line = True
+        said = False
         try:
             while line:
                 line = _next_line()
+                said = said or bool(line)
                 if line == "now":
                     hurry()
                 if saving is None:
                     saving = threading.Thread(target=then, daemon=True, name="quit")
                     saving.start()
         finally:
-            gone()
+            if not said:
+                vanished()
             if saving is None:
                 then()
     threading.Thread(target=watch, daemon=True, name="shell-pipe").start()
@@ -123,7 +127,10 @@ def acquire_when_free(instance):
                     self.send_header("X-Deban-Instance", access.instance())
                 self.end_headers()
                 return
-            if self.path.startswith("/api/status"):
+            if self.path == "/api/shell/status":
+                # Nothing is recorded here: quitting now loses nothing.
+                body, kind = json.dumps({"state": "idle", "archiving": [], "unfinished": 0}), "application/json"
+            elif self.path.startswith("/api/status"):
                 body, kind = json.dumps({"waiting": True, "message": message()}), "application/json"
             else:
                 body, kind = PAGE % html.escape(message()), "text/html"

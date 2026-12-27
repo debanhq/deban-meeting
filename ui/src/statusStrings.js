@@ -40,6 +40,8 @@ export const STATUS_STRINGS = {
     quitWaitSaving: '正在保存…',
     quitWaitLeft: (n) => `还有 ${n} 段话没写下来。`,
     quitNow: '现在退出（丢掉没写下来的部分）',
+    ended_not_saved: '会议没有保存完整：整理时写不进数据库。请检查磁盘空间。',
+    summaryReason_unsaved: '结束时还有句子没存下，总结里缺这部分。等句子都存下后，点“重新生成总结”。',
   },
   'zh-Hant': {
     aiLessThinking: '少思考、求快',
@@ -79,6 +81,8 @@ export const STATUS_STRINGS = {
     quitWaitSaving: '正在儲存…',
     quitWaitLeft: (n) => `還有 ${n} 段話沒有寫下來。`,
     quitNow: '現在結束（沒寫下來的部分會遺失）',
+    ended_not_saved: '會議沒有完整儲存：整理時寫不進資料庫。請檢查磁碟空間。',
+    summaryReason_unsaved: '結束時還有句子沒存下，總結裡缺這部分。等句子都存下後，按「重新產生總結」。',
   },
   ja: {
     aiLessThinking: '考える量を減らして速く',
@@ -118,6 +122,8 @@ export const STATUS_STRINGS = {
     quitWaitSaving: '保存しています…',
     quitWaitLeft: (n) => `まだ書き起こしていない音声が ${n} 件あります。`,
     quitNow: '今すぐ終了する（残りは失われます）',
+    ended_not_saved: '会議を最後まで保存できませんでした。整理中にデータベースへ書き込めませんでした。ディスクの空き容量を確認してください。',
+    summaryReason_unsaved: '終了時にまだ保存できていない字幕があったため、まとめにはその分が含まれていません。すべて保存された後で「まとめを作り直す」を押してください。',
   },
   en: {
     aiLessThinking: 'Think less, answer sooner',
@@ -157,5 +163,7 @@ export const STATUS_STRINGS = {
     quitWaitSaving: 'Saving…',
     quitWaitLeft: (n) => `Pieces of speech not written down yet: ${n}.`,
     quitNow: 'Quit now (what is left is lost)',
+    ended_not_saved: 'The meeting was not saved completely: the database could not be written. Check the disk space.',
+    summaryReason_unsaved: 'Some captions were not saved yet when the meeting ended, so the summary would miss them. Once they are all saved, choose “Make the summary again”.',
   },
 }

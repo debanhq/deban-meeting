@@ -262,7 +262,10 @@ export default function App() {
           setHistTick((t) => t + 1)
           break
         case 'meeting_done':
-          if (ev.warning) {
+          if (ev.failed) {  // it could not be written: never "saved"
+            setWarning('not_saved')
+            setToast('')
+          } else if (ev.warning) {
             // A warning that stays, instead of saying it was saved.
             setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
             setToast('')
@@ -555,7 +558,7 @@ export default function App() {
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && warning !== 'not_saved' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}
