@@ -64,7 +64,7 @@ class MacQuitTests(unittest.TestCase):
                 self.assertEqual([out["replied"], out["said"]], [replied, said])
             # No proper answer is "not known", and it is asked: never taken for "nothing".
             out = quit_app(2, unfinished=None)
-            self.assertIn("it is not known", out["asked"][0][0])
+            self.assertIn("did not answer", out["asked"][0][0])
             self.assertEqual(out["asked"][0][1:], three)
             self.assertEqual([out["replied"], out["said"]], [False, []])
             # With no answer at all the language is the system's, whatever that is here.

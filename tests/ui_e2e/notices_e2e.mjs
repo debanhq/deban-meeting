@@ -167,7 +167,14 @@ try {
       // A meeting that could not be written is not reported as archived.
       await test('refuse?on=0')
       await page.locator('[data-notice="unsaved"]').waitFor({ state: 'detached', timeout: 15000 })
+      // Its summary lacks those lines: incomplete, not "not made" and not "unaffected".
       await page.locator('.navlink').nth(1).click()
+      await page.locator('.hist-item').filter({ hasNotText: 'old meeting' }).first().click()
+      await shows('[data-notice="summary-failed"]', T.summaryIncompleteTitle)
+      await shows('[data-notice="summary-failed"]', T.summaryReason_unsaved)
+      const incomplete = await page.locator('[data-notice="summary-failed"]').innerText()
+      assert.ok(!incomplete.includes(T.summaryUnaffected) && !incomplete.includes(T.summaryFailedTitle), incomplete)
+      await shot('13b-summary-incomplete')
       await page.locator('.navlink').nth(0).click()
       await page.waitForTimeout(10000)  // the earlier floating messages have gone
       await page.locator('.start-btn').click()
