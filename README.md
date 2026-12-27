@@ -6,10 +6,10 @@
 
 English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-[Website](https://deban.app/meeting/) · [Latest desktop release](https://github.com/debanian/Deban/releases/latest) · [Changelog](CHANGELOG.md)
+[Website](https://deban.app/meeting/) · [Latest desktop release](https://github.com/debanhq/deban-meeting/releases/latest) · [Changelog](CHANGELOG.md)
 
-- **[Download for Mac](https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg)**: Apple Silicon, macOS 15 or later
-- **[Download for Windows (beta)](https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe)**: x64. Not code-signed; [see what Windows will show](#windows-desktop-app).
+- **[Download for Mac](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg)**: Apple Silicon, macOS 15 or later
+- **[Download for Windows (beta)](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe)**: x64. Not code-signed; [see what Windows will show](#windows-desktop-app).
 
 A computer managed by your company may not let you install Deban Meeting, so ask your IT department first. We suggest keeping at least 2 GB of space free before you start. Some company networks block huggingface.co, where the speech model is downloaded from.
 
@@ -52,7 +52,7 @@ The first launch downloads the speech model, so it needs an internet connection;
 
 ### macOS desktop app
 
-[Download Deban for Apple Silicon (macOS 15+)](https://github.com/debanian/Deban/releases/latest). The released DMG is signed with an Apple Developer ID and notarized by Apple. Open it and drag Deban to Applications. The app includes its local backend; no terminal, Python or Node.js installation is needed. When macOS asks, allow Deban under **Screen & System Audio Recording**; allow the microphone too if you want your own speech included. The first launch downloads the speech model. Closing the window keeps Deban running. Click the Dock icon to reopen it, or press Command–Q to quit.
+[Download Deban for Apple Silicon (macOS 15+)](https://github.com/debanhq/deban-meeting/releases/latest). The released DMG is signed with an Apple Developer ID and notarized by Apple. Open it and drag Deban to Applications. The app includes its local backend; no terminal, Python or Node.js installation is needed. When macOS asks, allow Deban under **Screen & System Audio Recording**; allow the microphone too if you want your own speech included. The first launch downloads the speech model. Closing the window keeps Deban running. Click the Dock icon to reopen it, or press Command–Q to quit.
 
 Deban uses the “Screen & System Audio Recording” permission only to get the sound your computer plays. It doesn't save or send images of your screen.
 
@@ -62,7 +62,9 @@ If you allow it from the first-run setup or with that button, Deban reopens itse
 
 ### Windows desktop app
 
-[Download Deban for Windows x64](https://github.com/debanian/Deban/releases/latest). Run the installer and launch Deban; the local backend is included. It installs for your user account and does not need administrator rights. If the WebView2 Runtime is missing, the installer downloads it from Microsoft. Allow microphone access when prompted; the first launch downloads the speech model.
+[Download Deban for Windows x64](https://github.com/debanhq/deban-meeting/releases/latest). Run the installer and launch Deban; the local backend is included. It installs for your user account and does not need administrator rights. If the WebView2 Runtime is missing, the installer downloads it from Microsoft. Allow microphone access when prompted; the first launch downloads the speech model.
+
+Deban hears what plays on the Windows **default** playback device, not the default communication device. In your meeting app, choose that same device as the speaker, or the other side will not be captioned.
 
 **The installer is not code-signed**, so Windows cannot tell who published it. Expect the following:
 
@@ -71,6 +73,24 @@ If you allow it from the first-run setup or with that button, Deban reopens itse
 - A PC managed by your organization may not let you continue at all.
 
 Each release includes a `.sha256` file. To check your download, run `Get-FileHash .\Deban-windows-x64-setup.exe -Algorithm SHA256` in PowerShell (use the name of the file you downloaded) and compare the result with the matching `.sha256` file. This shows the file matches the published one; it does not identify the publisher.
+
+### If the model downloads slowly
+
+The speech model is four files, about 490 MB together, almost all of it `model.bin`. If the download is very slow, you can download the files yourself:
+
+1. Quit Deban: Command–Q on the Mac, **Quit Deban** from the notification area icon on Windows, or stop it in the terminal if you run it from source. Closing the window does not quit it.
+2. Download the four files and keep their names:
+   - [config.json](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json?download=true)
+   - [model.bin](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin?download=true)
+   - [tokenizer.json](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json?download=true)
+   - [vocabulary.txt](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt?download=true)
+3. Put them in this folder, creating it if it is not there:
+   - macOS: `~/.local/share/deban/models/Systran--faster-whisper-small`
+   - Windows: `%USERPROFILE%\.local\share\deban\models\Systran--faster-whisper-small`
+   - Linux (from source): `~/.local/share/deban/models/Systran--faster-whisper-small`
+
+   On the Mac, use **Go → Go to Folder** in Finder. If you set `XDG_DATA_HOME` or `MC_DATA_DIR`, use `models/Systran--faster-whisper-small` inside your [data folder](#data-and-migration).
+4. Open Deban. It checks the files and uses them without downloading them again. A file that does not match is downloaded again.
 
 ### Web app from source
 
@@ -122,7 +142,7 @@ Deleting the app does not delete your meetings. They are in the [data folder](#d
 1. Right-click the Deban icon in the notification area and choose **Quit Deban**.
 2. Open **Settings → Apps → Installed apps**, find Deban and choose **Uninstall**. The **Delete the application data** box in the uninstaller does not delete your meetings.
 3. To delete your data, delete `%USERPROFILE%\.local\share\deban`.
-4. Logs and window data may remain in `%LOCALAPPDATA%\Deban` and `%LOCALAPPDATA%\ai.deban.desktop`. Delete both folders.
+4. Logs and window data may remain in `%LOCALAPPDATA%\Deban-Desktop` and `%LOCALAPPDATA%\ai.deban.desktop`. Delete both folders if you want nothing left. `%LOCALAPPDATA%\Deban` may hold meetings from the Deban released before November 2026. Check what is in it before you delete it.
 
 ## Desktop builds
 
@@ -191,7 +211,7 @@ The links to the website and GitHub in Settings open only when you click them. D
 - things you said or committed to in earlier meetings, with those meetings' titles and dates
 - questions you ask about a meeting
 
-At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection.
+At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection. A model on your own computer is usually slower, and with alerts on, translation may fall behind. You can turn alerts off before a meeting under **Settings → Preferences → Alerts**; the switch cannot be changed during a meeting. For a long meeting, raise the context length in your local server. The summary after the meeting may still fail.
 
 **Deleting:** deleted meetings, documents and people go to Recently deleted and stay there for 30 days unless you erase them sooner. Erasing a meeting or document there also removes what follow-up meetings carried over from it, excerpts quoted by alerts and the brief saved to the library. Wording that the AI repeated in other meetings' summaries and alerts, and names written into meeting records, remain, as does a saved brief that another meeting also uses. Deban Meeting also keeps automatic copies of its database in `backups/`: the 10 most recent, plus one made before every upgrade of the database format. Deleted text and voiceprints can remain in these copies. **Settings → Data & backup** shows how much space they take and can delete them all. Upgrade copies are not removed until you confirm a cleanup there; after that it keeps only the two newest. Archives you export are also kept in `exports/`.
 
@@ -207,6 +227,13 @@ At start-up Deban Meeting may also finish the summary of a meeting that was not 
 - There is no automatic update. Download new versions from Releases.
 - The Windows installer is not code-signed.
 - In the Mac app, clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
+- Windows: if microphone access is off in Windows settings, your own voice is in neither the captions nor the recording. The other side is still captured, and the meeting tells you so. Before a meeting, open **Settings → Privacy & security → Microphone** (Windows 10: **Settings → Privacy → Microphone**) and check that microphone access, access for apps and access for desktop apps are all on.
+- With recording on, the audio is written to disk only when the meeting ends. If Deban crashes or the computer suddenly loses power during a meeting, the whole recording is lost. Captions are saved as they appear, so the ones already shown are not affected.
+- With recording on, if the disk is full or the free space cannot hold the recording, it may not be saved even though the screen says “Previous meeting archived”. Captions and transcript from before the disk filled up are kept. Once it is completely full, new captions cannot be saved. From 1.0.4 they stay on screen, the meeting says how many are waiting, and they are written when there is room again; in 1.0.3 and earlier, what is said then may not be captioned or saved. A recording takes about 115 MB per hour, so leave enough free space before the meeting.
+- Quitting while speech is not yet written down, because captions are lagging or could not be saved: from 1.0.4, Deban asks first and says how many pieces of speech are left. **Finish, Then Quit** waits until they are written, with a button to quit at once, and asks again if nothing gets written for five minutes. **Quit Now** quits: what is not written yet will not be in the captions or the transcript; what is already written is kept. **Cancel** does not quit. On Windows these are the **Yes**, **No** and **Cancel** buttons of the question. Run from source, there is no window: the first Ctrl+C waits and says how many are left, and a second one quits at once. 1.0.3 does not tell you that anything is left: it waits at most 120 seconds for speech still to be recognized, and what is not processed by then is lost. 1.0.2 and earlier do not wait at all.
+- From 1.0.4 speech can still be lost in these cases. What is not yet written down is held in memory only, and is lost if the computer shuts down or loses power, or if the service behind Deban crashes or is ended. On the Mac, logging out, restarting and shutting down ask the same question. On Windows only **Quit Deban** on the notification area icon asks, so quit that way before you shut down or sign out. If the app is force-quit, the service behind it goes on writing: until it is done if you had chosen to finish, otherwise until ten minutes pass with nothing written. Opened again meanwhile, Deban waits for it; free up disk space and it continues by itself.
+- If a speech model file is damaged, Deban says “The speech model could not be prepared. Check your connection and retry.”, and **Retry** does not download it again. Quit Deban, delete only the `Systran--faster-whisper-small` folder ([where it is](#if-the-model-downloads-slowly)) and open Deban again; it downloads the model again. Do not delete the data folder itself: your meetings are in it.
+- AI connections do not use the system proxy. On a network where the internet is reachable only through a proxy, AI features cannot connect.
 
 ## Data and migration
 

@@ -1,0 +1,60 @@
+// Which notice applies. No imports, so it can be tested without the page.
+
+export const CAPTION_WAIT_SEC = 30
+
+// The hint shown in place of "waiting" once a meeting has had no caption for a while.
+// `elapsed` is the recorded time, so it stands still during a pause.
+// B: nothing from the computer. C: sound, but nothing recognised. A: it cannot be told.
+export function captionHint({ elapsed, captions, sysHeard }) {
+  if (captions > 0 || !(elapsed >= CAPTION_WAIT_SEC)) return null
+  if (typeof sysHeard !== 'boolean') return 'A'
+  return sysHeard ? 'C' : 'B'
+}
+
+// The line under it that says what to check; C has none.
+export function captionCheck(hint, platform) {
+  if (hint !== 'A' && hint !== 'B') return null
+  return platform === 'mac' ? 'captionCheckMac' : platform === 'windows' ? 'captionCheckWindows' : null
+}
+
+export function micMessage(problem, platform) {
+  if (!problem) return null
+  if (platform === 'mac') return 'micMac'
+  if (platform === 'windows') return problem === 'denied' ? 'micDeniedWindows' : 'micUnavailableWindows'
+  return 'micBrowser'
+}
+
+export function summaryReasonKey(code) {
+  if (code === 'timeout') return 'summaryReason_timeout'
+  if (['http_400', 'http_413', 'http_422'].includes(code)) return 'summaryReason_rejected'
+  if (code === 'http_429') return 'summaryReason_limit'
+  if (['http_401', 'http_403', 'http_404'].includes(code)) return 'summaryReason_key'
+  if (code === 'connection_error') return 'summaryReason_connection'
+  if (['no_usable_answer', 'empty_response', 'invalid_response', 'stream_error'].includes(code)) return 'summaryReason_unreadable'
+  if (code === 'notice_required') return 'summaryReason_notice'
+  if (code === 'missing_connection') return 'summaryReason_missing'
+  if (code === 'lines_unsaved') return 'summaryReason_unsaved'
+  return 'summaryReason_other'
+}
+
+// A reply that is still missing this long after its alert is not coming. Covers
+// alerts saved before a failure was recorded, and a quit while generating.
+export const STANCE_GIVE_UP_SEC = 120
+export function stanceGivenUp(createdAt, now = Date.now() / 1000) {
+  return typeof createdAt === 'number' && now - createdAt > STANCE_GIVE_UP_SEC
+}
+
+// Deban's AI connection uses no proxy, which matters only for a server elsewhere.
+export function needsProxyNote(code, local) {
+  return code === 'connection_error' && !local
+}
+
+export function isLocalAddress(provider, baseUrl) {
+  if (provider !== 'compatible') return false
+  try {
+    const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, '')
+    return host === 'localhost' || host === '::1' || /^127\./.test(host)
+  } catch {
+    return false
+  }
+}

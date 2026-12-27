@@ -1,8 +1,25 @@
 # Changelog
 
+## 1.0.4
+
+- **AI models that think for a long time before answering.** Requests you are waiting for (alerts, suggested replies and translations) now ask the model to think less, on Anthropic, DeepSeek, Gemini and Kimi. For your own OpenAI-compatible server, turn on **Think less, answer sooner** under **Settings → AI connection**. A service that does not accept the setting is asked again without it. Answers may be less thorough. Summaries are not affected.
+- The default Kimi model is now `kimi-k3`; Moonshot has retired `kimi-k2.5`. A connection you saved earlier keeps its model: change it in Settings.
+- When an alert cannot be produced, a note says so for the whole meeting, also for a call by name whose card has already been replaced by a newer one.
+- A suggested reply in another attitude that does not arrive now says so, during the meeting and in History, instead of staying at “generating”.
+- **A meeting summary that fails now says why and what you can do, with a button to make it again.** The transcript and recording are not affected. Before, the meeting was reported as saved and the summary was simply missing.
+- **A meeting tells you when your own voice is not being recorded,** for example because the system refuses the microphone, or because it stops during the meeting.
+- **A caption that cannot be written to the database is no longer lost.** It stays on screen, Deban tries again until it is written, and a note says how many are waiting. Before, a database that was locked or a failed write dropped that line without a word.
+- When you quit while speech is still to be written down, Deban says how much and lets you wait for it or quit now, and asks again if waiting gets nowhere. Before, it gave up after two minutes without saying so.
+- A meeting that cannot be written to the database when it ends is no longer reported as saved. A summary made while lines were still waiting says so and can be made again.
+- A recording that cannot be written no longer leaves half a file on the disk.
+- Windows: Deban now also reads the switch “Let apps access your microphone”. With it off, the microphone could not be used and nothing said so; only the other side was recorded.
+- After 30 seconds without captions, the meeting says whether any sound is arriving from the computer and what to check.
+- Ending a meeting in which nothing was said now says that no speech was recorded, instead of “saved”. A recording is kept as before.
+- When the AI service cannot be reached, the message now says that Deban’s AI connection does not use the system proxy.
+
 ## 1.0.3
 
-- **Security: fixed a problem with access control of the service Deban runs on your computer. Updating is all you need to do.** Details: [GHSA-9cqj-4g4h-jqrx](https://github.com/debanian/Deban/security/advisories/GHSA-9cqj-4g4h-jqrx). If you run Deban from source, open the link printed in the terminal.
+- **Security: fixed a problem with access control of the service Deban runs on your computer. Updating is all you need to do.** Details: [GHSA-9cqj-4g4h-jqrx](https://github.com/debanhq/deban-meeting/security/advisories/GHSA-9cqj-4g4h-jqrx). If you run Deban from source, open the link printed in the terminal.
 - The meeting app is now called Deban Meeting. The app appears as “Deban” once installed.
 - **Please check your glossary and your expertise list after upgrading (Settings → Profile). Version 1.0.2 and earlier could empty them.** Both were saved in the computer's system encoding. Where that is not UTF-8, as on a Japanese, Chinese or English Windows, saving a character the encoding cannot hold left the whole file empty, including everything saved before. For example:
   - Japanese system (code page 932): Simplified Chinese such as 数据库, é or ü, or a dash – —

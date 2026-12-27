@@ -521,7 +521,7 @@ class Connector:
             lost = pipeline.recordings_lost.get(mid)  # None: written; else whether a copy falls short
             row = db.query_one("SELECT status, missing_audio FROM meetings WHERE id=?", (mid,))
             # A meeting that could not be saved properly is reported without a title.
-            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost:
+            if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_lost or pipeline._unsaved_of(mid):
                 store.set_verdict(uuid, False, "error", recording_lost=lost)
             elif cut_off:
                 store.set_verdict(uuid, False, cut_off, recording_lost=lost)

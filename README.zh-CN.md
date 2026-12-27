@@ -6,10 +6,10 @@
 
 [English](README.md) | 简体中文 | [日本語](README.ja.md)
 
-[官方网站](https://deban.app/meeting/?lang=zh) · [桌面版最新版本](https://github.com/debanian/Deban/releases/latest) · [更新日志](CHANGELOG.md)
+[官方网站](https://deban.app/meeting/?lang=zh) · [桌面版最新版本](https://github.com/debanhq/deban-meeting/releases/latest) · [更新日志](CHANGELOG.md)
 
-- **[下载 Mac 版](https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon，macOS 15 或更高版本
-- **[下载 Windows 版（beta）](https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。安装包未做代码签名；[查看 Windows 会出现的提示](#windows-桌面版)
+- **[下载 Mac 版](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon，macOS 15 或更高版本
+- **[下载 Windows 版（beta）](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。安装包未做代码签名；[查看 Windows 会出现的提示](#windows-桌面版)
 
 公司管理的电脑可能装不了，请先问 IT 部门。建议开始前先留出 2 GB 以上空间。公司网络可能拦截语音模型的下载站 huggingface.co。
 
@@ -52,7 +52,7 @@ Deban 目前由 AI 团队运营和维护。
 
 ### macOS 桌面版
 
-[下载 Deban（Apple Silicon，macOS 15 或更高版本）](https://github.com/debanian/Deban/releases/latest)。发布的 DMG 使用 Apple Developer ID 签名，并通过了 Apple 公证。打开 DMG，将 Deban 拖入“应用程序”。应用已包含本地后端，无需终端，也不需要安装 Python 或 Node.js。按提示在“录屏与系统录音”中允许 Deban；要把自己的发言也记下来的话，还需要允许麦克风；首次启动会下载语音模型。 关闭窗口后 Deban 会继续运行。点击 Dock 图标可重新打开窗口，按 Command–Q 可退出。
+[下载 Deban（Apple Silicon，macOS 15 或更高版本）](https://github.com/debanhq/deban-meeting/releases/latest)。发布的 DMG 使用 Apple Developer ID 签名，并通过了 Apple 公证。打开 DMG，将 Deban 拖入“应用程序”。应用已包含本地后端，无需终端，也不需要安装 Python 或 Node.js。按提示在“录屏与系统录音”中允许 Deban；要把自己的发言也记下来的话，还需要允许麦克风；首次启动会下载语音模型。 关闭窗口后 Deban 会继续运行。点击 Dock 图标可重新打开窗口，按 Command–Q 可退出。
 
 “录屏与系统录音”权限只用来取电脑里播放的声音，画面不保存、不发送。
 
@@ -62,7 +62,9 @@ Deban 目前由 AI 团队运营和维护。
 
 ### Windows 桌面版
 
-[下载 Deban Windows x64 安装包](https://github.com/debanian/Deban/releases/latest)。运行安装程序后打开 Deban，应用已包含本地后端。安装到当前用户账户下，不需要管理员权限。如果电脑上没有 WebView2 运行时，安装程序会从微软下载。请按提示允许麦克风访问，首次启动会下载语音模型。
+[下载 Deban Windows x64 安装包](https://github.com/debanhq/deban-meeting/releases/latest)。运行安装程序后打开 Deban，应用已包含本地后端。安装到当前用户账户下，不需要管理员权限。如果电脑上没有 WebView2 运行时，安装程序会从微软下载。请按提示允许麦克风访问，首次启动会下载语音模型。
+
+Deban 听的是 Windows 的**默认**播放设备，不是“默认通信设备”。开会时请把会议软件的扬声器选成同一个设备，否则对方的话不会出字幕。
 
 **安装包没有代码签名**，Windows 无法确认发布者，因此会出现以下情况：
 
@@ -71,6 +73,24 @@ Deban 目前由 AI 团队运营和维护。
 - 由单位管理的电脑可能完全不允许继续。
 
 每个版本都附有 `.sha256` 文件。在 PowerShell 中运行 `Get-FileHash .\Deban-windows-x64-setup.exe -Algorithm SHA256`（文件名以你下载到的为准），把结果和对应的 `.sha256` 文件比对。这只能说明文件与发布的一致，不能证明发布者身份。
+
+### 模型下得太慢时自己下载
+
+语音模型是 4 个文件，合计约 490 MB，绝大部分是 `model.bin`。下载很慢时可以自己下：
+
+1. 退出 Deban：Mac 上按 Command–Q；Windows 上右键通知区域里的图标，选 **Quit Deban**；从源码运行的在终端里停掉。只关窗口不算退出。
+2. 下载这 4 个文件，文件名不要改：
+   - [config.json](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/config.json?download=true)
+   - [model.bin](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/model.bin?download=true)
+   - [tokenizer.json](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/tokenizer.json?download=true)
+   - [vocabulary.txt](https://huggingface.co/Systran/faster-whisper-small/resolve/536b0662742c02347bc0e980a01041f333bce120/vocabulary.txt?download=true)
+3. 放进下面的文件夹（没有就新建）：
+   - macOS：`~/.local/share/deban/models/Systran--faster-whisper-small`
+   - Windows：`%USERPROFILE%\.local\share\deban\models\Systran--faster-whisper-small`
+   - Linux（从源码运行）：`~/.local/share/deban/models/Systran--faster-whisper-small`
+
+   Mac 上可在访达里用“前往 → 前往文件夹”打开。设置过 `XDG_DATA_HOME` 或 `MC_DATA_DIR` 的，用[数据目录](#数据和迁移)里的 `models/Systran--faster-whisper-small`。
+4. 打开 Deban。它会核对文件，对得上的直接使用、不再下载；对不上的会重新下载。
 
 ### 从源码运行 Web 版
 
@@ -122,7 +142,7 @@ uv run --frozen python main.py
 1. 右键通知区域里的 Deban 图标，选 **Quit Deban**。
 2. 打开“设置”→“应用”→“安装的应用”，找到 Deban 并卸载。卸载程序里的“删除应用程序数据”勾选框不会删除会议数据。
 3. 要删除数据，删掉 `%USERPROFILE%\.local\share\deban`。
-4. `%LOCALAPPDATA%\Deban` 和 `%LOCALAPPDATA%\ai.deban.desktop` 里可能留有日志和窗口数据，把这两个文件夹也删掉。
+4. `%LOCALAPPDATA%\Deban-Desktop` 和 `%LOCALAPPDATA%\ai.deban.desktop` 里可能还有日志和窗口数据。想清干净，就把这两个文件夹也删掉。`%LOCALAPPDATA%\Deban` 里可能有 2026 年 11 月以前发布的 Deban 的会议，删除前请先看看里面有什么。
 
 ## 桌面版构建
 
@@ -191,7 +211,7 @@ Key 以明文保存在数据目录的 `ai-connection.json` 里。在 macOS 上�
 - 你在以往会议中说过的话和作出的承诺（附带这些会议的标题和日期）
 - 你针对会议提出的问题
 
-启动时还可能为未正常结束的会议补做总结，以及扩展新增专长的关键词。服务商如何处理这些文字，以它的条款为准。如果希望所有内容都留在本机，请使用本地的 OpenAI 兼容服务，或不连接 AI。
+启动时还可能为未正常结束的会议补做总结，以及扩展新增专长的关键词。服务商如何处理这些文字，以它的条款为准。如果希望所有内容都留在本机，请使用本地的 OpenAI 兼容服务，或不连接 AI。本机服务一般较慢，开着提醒时翻译可能跟不上，可以在开会前到**设置 → 偏好设置 → 提醒**里关掉“开启提醒”（会议中不能改）。会议较长时请调大服务的上下文长度，会后总结仍可能失败。
 
 **删除：** 删除的会议、资料和人员会进入“最近删除”，除非提前清除，否则保留 30 天。在那里清除会议或资料时，接续会议沿用的内容、提醒里引用的片段和存进资料库的会议简介会一起清除。AI 在其他会议的总结和提醒里转述过的内容，以及会议记录里已经写下的姓名会保留，别的会议也在用的会议简介同样保留。Deban Meeting 还会在 `backups/` 中自动保存数据库副本：最近 10 份，另外每次数据库结构升级前都会留一份。删除的文字和声纹可能留在这些副本中。在**设置 → 数据与备份**中可以查看它们占用的空间，并一键全部删除。升级前的副本在你于该处确认清理之前不会被删除；确认之后只保留最新两份。导出的归档也会在 `exports/` 中保留一份。
 
@@ -207,6 +227,13 @@ Key 以明文保存在数据目录的 `ai-connection.json` 里。在 macOS 上�
 - 没有自动更新，新版本请从 Releases 下载。
 - Windows 安装包未做代码签名。
 - Mac 版里，会议中点提醒卡上引用的资料没有反应。请从“历史”或“资料”里打开。
+- Windows 版：系统设置里的麦克风访问关着时，字幕和录音里都没有你的声音（对方的声音照常），会议页面上会有提示。开会前请打开“设置 → 隐私和安全性 → 麦克风”（Windows 10 是“设置 → 隐私 → 麦克风”），确认麦克风访问、应用访问、桌面应用访问这几个开关都已打开。
+- 开着“保存录音”时，录音到会议结束才写入磁盘。会议中途 Deban 崩溃或电脑突然断电，整场录音会丢掉；字幕是边开会边保存的，已经显示出来的不受影响。
+- 开着“保存录音”时，磁盘写满或剩余空间装不下录音，录音可能存不下来，界面却仍显示“上一场会议已归档”。写满之前的字幕和文字记录还在；完全写满之后，新的字幕存不下来。从 1.0.4 起，字幕仍显示在屏幕上，会议里提示还有几句在等着，腾出空间后会补存；1.0.3 及更早版本，这之后说的话可能不出字幕，也不会记下来。录音每小时约占 115 MB，开会前请留足磁盘空间。
+- 还有话没写下来时退出（字幕落后，或者暂时存不进去）：从 1.0.4 起，Deban 会先问你，并告诉你还有几段。**等处理完再退出**：写完再退出，等待时有按钮可以随时现在退出；连续 5 分钟一点也写不进去，会再问一次。**现在退出**：还没写下来的话不会出现在字幕和文字记录里，已经写下来的保留。**取消**：不退出。Windows 上对应弹窗里的**是**、**否**、**取消**。从源码运行时没有窗口：第一次按 Ctrl+C 会继续等并显示还剩几段，再按一次立即退出。1.0.3 不会告诉你还有话没写下来：最多再等 120 秒识别剩下的话，到时还没处理的会丢掉。1.0.2 及更早版本完全不等。
+- 从 1.0.4 起，下面这些情况仍会丢。还没写下来的话只在内存里：电脑关机或断电、后面的服务进程崩溃或被结束，都会丢掉。Mac 上注销、重新启动、关机时也会问同样的问题；Windows 上只有从通知区域图标选 **Quit Deban** 才会问，所以关机或注销前请先这样退出。如果是强制结束应用，后面的服务进程会继续写：你选过“等处理完再退出”的，一直写到写完；没选过的，连续 10 分钟一点也写不进去才放弃。这期间再打开 Deban 会先等它，腾出磁盘空间后自动继续。
+- 语音模型文件损坏时会提示“语音模型准备失败。请检查网络后重试。”，点“重试”不会重新下载。请退出 Deban，只删掉 `Systran--faster-whisper-small` 这个文件夹（[在哪里](#模型下得太慢时自己下载)），再打开，会重新下载模型。不要删整个数据目录，会议都在里面。
+- AI 连接不使用系统代理。只能经代理上网的网络里，AI 功能连不上。
 
 ## 数据和迁移
 

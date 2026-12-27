@@ -225,6 +225,8 @@ class Lifecycle:
             asked = connector.waiting or (connector.request and connector.request["status"] in ("waiting", "starting"))
         return not (asked
                     or pipeline.state != "idle" or pipeline.archiving_ids or connector.watching  # recording, finishing
+                    # Lines not written yet: quitting now would put up the box about them.
+                    or pipeline.unfinished() or pipeline.summarizing
                     # A model half fetched goes on next time: not waited for when asked to quit.
                     or (not asked_to and pipeline._model_lock.locked())
                     or any(t.name == "summary-translate" for t in threading.enumerate())  # a summary's translation

@@ -151,6 +151,12 @@ export default function App() {
   const [llmOn, setLlmOn] = useState(false)
   const [llmError, setLlmError] = useState('')
   const [alertMissed, setAlertMissed] = useState('')
+  const [thinkLess, setThinkLess] = useState(false)  // a missed alert that the "think less" switch could help
+  const [llmLocal, setLlmLocal] = useState(true)
+  const [sysHeard, setSysHeard] = useState(null)  // sound from the computer in this meeting; null: not known
+  const [micProblem, setMicProblem] = useState(null)  // why the user's voice is not being recorded (desktop)
+  const [micLost, setMicLost] = useState(false)  // the browser's microphone stopped during the meeting
+  const [summarizing, setSummarizing] = useState([])
   const [ready, setReady] = useState(false)
   const [modelProg, setModelProg] = useState(null)
   const [modelsWaiting, setModelsWaiting] = useState(false)  // started for the plugin: not fetched until asked
@@ -177,6 +183,9 @@ export default function App() {
   const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
   const [notSaved, setNotSaved] = useState('')  // a recording that was not saved: held by the service until closed
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
+  const [unsaved, setUnsaved] = useState(0)  // captions the database has not taken yet
+  const [quitting, setQuitting] = useState(false)
+  const [unfinished, setUnfinished] = useState(0)  // stretches of speech not written down yet
   const [rosterTick, setRosterTick] = useState(0)
   const [histTick, setHistTick] = useState(0)
   const [histOpenId, setHistOpenId] = useState(null)
@@ -244,6 +253,14 @@ export default function App() {
           if ('title' in ev) setLiveTitle(ev.title || '')
           if ('llm_on' in ev) setLlmOn(ev.llm_on !== false)
           if ('llm_error' in ev) setLlmError(ev.llm_error || '')
+          if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
+          if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
+          if ('unsaved' in ev) setUnsaved(ev.unsaved || 0)
+          if ('quitting' in ev) setQuitting(!!ev.quitting)
+          if ('unfinished' in ev) setUnfinished(ev.unfinished || 0)
+          if ('mic_problem' in ev) setMicProblem(ev.mic_problem || null)
+          if ('summarizing' in ev) setSummarizing(ev.summarizing || [])
+          if (ev.mode === 'idle') setMicLost(false)
           if ('ai_notice_pending' in ev) setAiPending(!!ev.ai_notice_pending)
           if ('tidying' in ev) setTidying(!!ev.tidying)
           if ('archiving' in ev) setArchiving(ev.archiving.length > 0)
@@ -276,14 +293,21 @@ export default function App() {
           setHistTick((t) => t + 1)
           break
         case 'meeting_done':
-          if (ev.warning) {
+          if (ev.failed) {  // it could not be written: never "saved"
+            setWarning('not_saved')
+            setToast('')
+          } else if (ev.warning) {
             // A warning that stays, instead of saying it was saved.
             // A recording that was not saved has its own banner, from the service's state.
             if (!ev.warning.startsWith('not_recorded')) setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
             setToast('')
+          } else if (ev.unsaved) {
+            // Not "saved": the banner stays until they are.
+            setToast(T('unsavedDoneToast', ev.unsaved))
+            setTimeout(() => setToast(''), 9000)
           } else {
-            setToast(T('archivedDone'))
-            setTimeout(() => setToast(''), 4000)
+            setToast(T(ev.summary_failed ? 'summaryFailedToast' : 'archivedDone'))
+            setTimeout(() => setToast(''), ev.summary_failed ? 9000 : 4000)
           }
           setHistTick((t) => t + 1)
           break
@@ -292,10 +316,11 @@ export default function App() {
           if (ev.text === 'audio_lost') flash(window.__DEBAN_DESKTOP__ === true ? 'desktopAudioLost' : 'captureLost')
           break
         case 'reset':
-          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed('')
+          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setMicLost(false)
           break
         case 'alert_missed':
           setAlertMissed(ev.reason || 'error')
+          setThinkLess(!!ev.think_less)
           break
         case 'spk_suggest':
           setSuggests((m) => ({ ...m, [ev.spk]: { member: ev.member, name: ev.name } }))
@@ -305,6 +330,9 @@ export default function App() {
           break
         case 'utterance':
           setUtts((u) => [...u.slice(-400), { ...ev, uid: ev.uid, zh: '', pendingZh: ev.pending_tr !== false }])
+          break
+        case 'utterance_saved':  // shown while it waited to be written
+          setUtts((u) => u.map((x) => x.uid === ev.temp ? { ...x, uid: ev.uid, pendingZh: ev.pending_tr } : x))
           break
         case 'translation':
           setUtts((u) => u.map((x) => x.uid === ev.uid ? { ...x, zh: ev.text, pendingZh: false } : x))
@@ -414,7 +442,7 @@ export default function App() {
         if (window.__DEBAN_DESKTOP__ === true) await answerSoundQuestions(mic, setAskingSound)
         if (mic) {
           await candidate.enableMic(() => {
-            if (capture.current) void post('/meeting/mic', { on: false })
+            if (capture.current) { setMicLost(true); void post('/meeting/mic', { on: false }) }
           })
         }
         const result = await post('/meeting/start', { ...opts, consent: true })
@@ -452,10 +480,12 @@ export default function App() {
         return
       }
       try {
-        if (on) await active.enableMic(() => void post('/meeting/mic', { on: false }))
+        if (on) await active.enableMic(() => { setMicLost(true); void post('/meeting/mic', { on: false }) })
         else active.disableMic()
+        setMicLost(false)
         if (capture.current === active) await post('/meeting/mic', { on })
       } catch {
+        if (on) setMicLost(true)
         flash('captureMicDenied')
       }
     },
@@ -583,6 +613,7 @@ export default function App() {
           </span>
         </header>
         <main className="view">
+          {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}</div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
             {T(`ended_${notSaved}`)}
@@ -590,7 +621,7 @@ export default function App() {
           </div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
             {T(`ended_${warning}`)}
-            {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {warning !== 'stalled' && warning !== 'not_saved' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {modelsWaiting && <div className="live-notice" data-notice="models-waiting">{connectorText(getUiLang(), 'conModelWait')}
@@ -623,11 +654,12 @@ export default function App() {
           {view === 'live' && (
             <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed}
+                  thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
                   showIv={(iv) => setCurrentIv(iv)} />
           )}
-          {view === 'history' && <History onRenamed={onRenamed} mode={mode} histTick={histTick} openId={histOpenId} onOpened={() => setHistOpenId(null)} openIv={histOpenIv} onOpenedIv={() => setHistOpenIv(null)} listHidden={histListHidden} />}
+          {view === 'history' && <History onRenamed={onRenamed} mode={mode} histTick={histTick} openId={histOpenId} onOpened={() => setHistOpenId(null)} openIv={histOpenIv} onOpenedIv={() => setHistOpenIv(null)} listHidden={histListHidden} summarizing={summarizing} llmLocal={llmLocal} />}
           {view === 'library' && <Library />}
           {view === 'people' && <People />}
           {settingsOpen && (
@@ -641,6 +673,15 @@ export default function App() {
           )}
         </main>
       </div>
+      {quitting && (
+        <div className="quit-wait" role="alertdialog" aria-label={T('quitWaitTitle')} data-notice="quitting">
+          <div className="modal">
+            <div className="m-title">{T('quitWaitTitle')}</div>
+            <div className="m-msg" role="status">{unfinished > 0 ? T('quitWaitLeft', unfinished) : T('quitWaitSaving')}</div>
+            {unfinished > 0 && <div className="m-btns"><button onClick={() => post('/quit-now')}>{T('quitNow')}</button></div>}
+          </div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
       <ModalHost />
       <TooltipHost />

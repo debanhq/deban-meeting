@@ -3,8 +3,8 @@ earlier run to finish writing.
 
 The app keeps a pipe open to this process (MC_PARENT_PIPE). The line "orca" means
 the plugin asked for Deban while it was running, "person" that the person opened
-a Deban the plugin had started; any other line means the app is quitting; the pipe closing means the app is gone, however it went. The other way,
-the Mac app reads this process's output for the two words it is told with
+a Deban the plugin had started; any other line means the app is quitting; the pipe closing means the app is gone, however it went.
+The other way, the Mac app reads this process's output for the words it is told with
 (tell_app). Only the app and what it started hold either end."""
 import html
 import json
@@ -48,7 +48,8 @@ def read_line():
         line += byte
 
 
-def _read_some():
+def _next_line():
+    """The next thing the app says; "" once the pipe has closed."""
     if sys.platform == "win32":
         # A thread blocked reading the pipe can stall the loading of DLLs, so look instead.
         import ctypes
@@ -56,25 +57,9 @@ def _read_some():
         from ctypes import wintypes
         handle = wintypes.HANDLE(msvcrt.get_osfhandle(0))
         waiting = wintypes.DWORD()
-        while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None):
-            if waiting.value:
-                return os.read(0, min(waiting.value, 64))
+        while ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None) and not waiting.value:
             time.sleep(0.2)
-        return b""
-    return os.read(0, 64)  # not sys.stdin: a thread inside its lock can abort the exit
-
-
-def _lines():
-    """What the app sends, a line at a time, until it is gone."""
-    pending = b""
-    while True:
-        chunk = _read_some()
-        if not chunk:
-            return
-        *whole, pending = (pending + chunk).split(b"\n")
-        yield from whole
-        if len(pending) > 64:
-            return  # no word of the app's is that long
+    return read_line()  # not sys.stdin: a thread inside its lock can abort the exit
 
 
 def tell_app(word):
@@ -94,19 +79,37 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
-def when_told_to_quit(then, asked_for_the_plugin=lambda: None, opened_by_person=lambda: None):
+def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
+                      asked_for_the_plugin=lambda: None, opened_by_person=lambda: None):
+    """then() at the first word to quit or when the pipe closes. hurry() on "now":
+    the person will not wait. vanished() when the pipe closes and no such word was
+    ever said: nobody chose anything, and there is nobody left to ask. "orca" and
+    "person" do not mean quit."""
     def watch():
+        saving = None
+        line = True
+        said = False
         try:
-            for line in _lines():
-                heard = {b"orca": asked_for_the_plugin, b"person": opened_by_person}.get(line.strip())
-                if heard is None:
-                    break
-                try:
-                    heard()
-                except Exception:  # never a reason to quit
-                    logging.getLogger("server.shell").exception("a word from the app could not be taken")
+            while line:
+                line = _next_line()
+                heard = {"orca": asked_for_the_plugin, "person": opened_by_person}.get(line)
+                if heard:
+                    try:
+                        heard()
+                    except Exception:  # never a reason to quit
+                        logging.getLogger("server.shell").exception("a word from the app could not be taken")
+                    continue
+                said = said or bool(line)
+                if line == "now":
+                    hurry()
+                if saving is None:
+                    saving = threading.Thread(target=then, daemon=True, name="quit")
+                    saving.start()
         finally:
-            then()
+            if not said:
+                vanished()
+            if saving is None:
+                then()
     threading.Thread(target=watch, daemon=True, name="shell-pipe").start()
 
 
@@ -145,7 +148,10 @@ def acquire_when_free(instance):
                     self.send_header("X-Deban-Instance", access.instance())
                 self.end_headers()
                 return
-            if self.path.startswith("/api/status"):
+            if self.path == "/api/shell/status":
+                # Nothing is recorded here: quitting now loses nothing.
+                body, kind = json.dumps({"state": "idle", "archiving": [], "unfinished": 0}), "application/json"
+            elif self.path.startswith("/api/status"):
                 body, kind = json.dumps({"waiting": True, "message": message()}), "application/json"
             else:
                 body, kind = PAGE % html.escape(message()), "text/html"

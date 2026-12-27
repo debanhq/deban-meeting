@@ -26,7 +26,8 @@ class NativeAudioTests(unittest.TestCase):
         pipeline = SimpleNamespace(lock=threading.Lock(), meeting_id=1, state="recording",
                                    cur_record=True, cur_mic=True, recorder=recorder,
                                    vads={"sys": vad, "mic": vad}, _native_record_anchor=10,
-                                   _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0})
+                                   _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0},
+                                   _hear=lambda samples: None)
         with patch('app.pipeline.time.monotonic', return_value=12):
             Pipeline.receive_native_audio(pipeline, 1, 'mic', np.ones(1600, dtype=np.float32))
         self.assertEqual(len(frames['mic'][0]), 30400)
@@ -92,7 +93,8 @@ print(json.dumps([channel, samples.tolist(), source.read(), said]))
             vad = SimpleNamespace(feed=lambda samples: None)
             pipeline = SimpleNamespace(lock=threading.Lock(), meeting_id=1, state="recording", cur_record=True, cur_mic=True,
                                        recorder=recorder, vads={"sys": vad, "mic": vad}, _native_record_anchor=0.0,
-                                       _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0})
+                                       _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0},
+                                       _hear=lambda samples: None)
             now = 0.0
             for _ in range(72_000):  # two hours in blocks of a tenth of a second of the device's time
                 now += 0.1 * (1 + drift)

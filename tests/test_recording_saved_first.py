@@ -18,7 +18,8 @@ def hang(*a, **k):
 class Connected:
     available = True
     label = check_error = ""
-    notice_pending = False
+    notice_pending = can_think_less = False
+    local = True
     def set_meeting_ctx(self, mid): pass
     chat_json = hang
 
@@ -147,18 +148,18 @@ told(mid)
 def held():
     return pipeline.snapshot()["not_saved"]
 def next_start():
-    pipeline.unsaved = None
+    pipeline.unsaved_recording = None
     pipeline._bring_back_unsaved()
     return held()
 results = [held(), next_start()]                       # no recording yet: kept
 db.insert("audio_segments", {"meeting_id": mid, "path": "x.wav", "start_off": 0, "duration": 4})
 results += [next_start(), next_start()]                # the copy gave all of it back: done with
-pipeline.unsaved = {"meeting_id": mid, "warning": "not_recorded", "partial": True}
-partial_audio.note_unsaved(pipeline.unsaved)
+pipeline.unsaved_recording = {"meeting_id": mid, "warning": "not_recorded", "partial": True}
+partial_audio.note_unsaved(pipeline.unsaved_recording)
 results.append(next_start())                           # the copy had stopped: part is missing, kept
 results.append([client.post("/api/recording-warning/seen").status_code, held(), next_start()])
-pipeline.unsaved = {"meeting_id": 999, "warning": "not_recorded", "partial": True}
-partial_audio.note_unsaved(pipeline.unsaved)
+pipeline.unsaved_recording = {"meeting_id": 999, "warning": "not_recorded", "partial": True}
+partial_audio.note_unsaved(pipeline.unsaved_recording)
 results.append(next_start())                           # the meeting is gone
 def cannot(*a, **k):
     raise OSError(28, "No space left on device")

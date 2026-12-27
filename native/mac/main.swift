@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         try process.run()
         backend = process
         try quitting?.send([launchCode, instanceValue, statusKey])
-        orca.tell = { [weak quitting] word in quitting?.tell(word) }
+        orca.tell = { [weak quitting] word in quitting?.pass(word) }
     }
 
     private func waitForBackend(attempt: Int) {

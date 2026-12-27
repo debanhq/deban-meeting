@@ -306,7 +306,8 @@ def _open():
                 "ALTER TABLE speakers ADD COLUMN grp TEXT DEFAULT ''",
                 "ALTER TABLE interventions ADD COLUMN ask_native TEXT DEFAULT ''",
                 # "computer", "microphone" or both: sound that was not recorded, for all or part of a meeting
-                "ALTER TABLE meetings ADD COLUMN missing_audio TEXT DEFAULT ''"):
+                "ALTER TABLE meetings ADD COLUMN missing_audio TEXT DEFAULT ''",
+                "ALTER TABLE meetings ADD COLUMN summary_error TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception:
@@ -373,6 +374,15 @@ def user_version():
 _tx_depth = 0
 
 
+def _undo():
+    """After a write that failed. Without this a commit that was refused stays
+    open, the next commit takes it along, and writing it again saves it twice."""
+    try:
+        conn().rollback()
+    except sqlite3.Error:
+        log.warning("db: could not roll back", exc_info=True)
+
+
 class transaction:
     def __enter__(self):
         global _tx_depth
@@ -388,7 +398,11 @@ class transaction:
         try:
             if _tx_depth == 0:
                 if et is None:
-                    conn().commit()
+                    try:
+                        conn().commit()
+                    except BaseException:
+                        _undo()
+                        raise
                 else:
                     conn().rollback()
         finally:
@@ -398,9 +412,14 @@ class transaction:
 
 def execute(sql, params=()):
     with _lock:
-        cur = conn().execute(sql, params)
-        if _tx_depth == 0:
+        if _tx_depth:
+            return conn().execute(sql, params)
+        try:
+            cur = conn().execute(sql, params)
             conn().commit()
+        except BaseException:
+            _undo()
+            raise
         return cur
 
 
