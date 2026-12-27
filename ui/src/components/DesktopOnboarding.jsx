@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { isImeKey } from '../keyboard.js'
-import { T } from '../i18n.js'
+import { T, getUiLang } from '../i18n.js'
+import { connectorText } from '../connectorStrings.js'
 import { api, post } from '../api.js'
 
 export default function DesktopOnboarding({ onDone }) {
@@ -110,7 +111,8 @@ export default function DesktopOnboarding({ onDone }) {
     </Step>
     <Step n={before + 3} ok={modelOk} title={T('obModel')} desc={T('obModelDesc')}>
       <div className="ob-model"><div className="ob-bar"><div className="ob-bar-in" style={{ width: `${pct}%` }} /></div>
-        <div className="hint">{models?.error || models?.asr_error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
+        <div className="hint">{models?.waiting ? connectorText(getUiLang(), 'conModelWait') : models?.error || models?.asr_error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
+        {models?.waiting && <button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>}
         {(models?.error || models?.asr_error) && <button onClick={() => post('/models/prepare', {})}>{T('fatalRetry')}</button>}
       </div>
     </Step>

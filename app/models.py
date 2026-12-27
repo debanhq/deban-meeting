@@ -33,6 +33,8 @@ SHA256 = {
     },
 }
 FILES = {repo: tuple(hashes) for repo, hashes in SHA256.items()}
+# Bytes of the recognition model's files, as scripts/model_sizes.json records them.
+SIZES = {"config.json": 2370, "model.bin": 483546902, "tokenizer.json": 2203239, "vocabulary.txt": 459861}
 _locks = {}
 _locks_guard = threading.Lock()
 _items = {}
@@ -62,6 +64,32 @@ def _digest(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def needs_fetch(repo):
+    """Whether getting this model ready would use the network."""
+    if is_ready(repo):
+        return False
+    d = local_dir(repo)
+    return not all((d / name).exists() and _digest(d / name) == wanted for name, wanted in SHA256[repo].items())
+
+
+def fetched():
+    """(bytes on disk, bytes in all) of the recognition model."""
+    d, done = local_dir(WHISPER), 0
+    for name, size in SIZES.items():
+        for path in (d / name, (d / name).with_suffix((d / name).suffix + ".part")):
+            try:
+                done += min(path.stat().st_size, size)
+                break
+            except OSError:
+                pass
+    return done, sum(SIZES.values())
+
+
+def needs_download_now():
+    """Whether a file is being fetched at this moment."""
+    return bool(_items)
 
 
 def status():

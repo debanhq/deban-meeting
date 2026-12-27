@@ -213,12 +213,15 @@ def request_desktop_permission(body: DesktopPermissionIn):
 def models_status():
     from . import models
 
-    return {**models.status(), "asr_error": pipeline.asr_error, "pipeline_ready": pipeline.can_record}
+    return {**models.status(), "asr_error": pipeline.asr_error, "pipeline_ready": pipeline.can_record,
+            "waiting": pipeline.models_waiting}
 
 
 @app.post("/api/models/prepare")
 def models_prepare():
-    if pipeline.ready:
+    if pipeline.downloads_held:
+        pipeline.release_downloads()  # asked for in Deban's own window
+    elif pipeline.ready:
         pipeline.prepare_models()
     return {"ok": True}
 

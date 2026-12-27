@@ -1,0 +1,227 @@
+"""What Deban does when the connected app is no longer there, and when to leave.
+
+The plugin makes a signed request every 30 seconds while it is running. Silence
+means Orca was quit or the plugin turned off. Then:
+
+- started by the plugin, nothing going on: the Mac app is told it may leave
+  (it stays if the person has opened it, or if a window is up);
+- a meeting the plugin started is still running: the window comes up and says so.
+  Recording goes on;
+- and after hours of that with nobody at the computer, the person is asked
+  whether the meeting is still on. No answer ends it, normally: everything
+  recorded until then is kept.
+
+Time that counts here is time the computer was awake (time.monotonic), so sleep
+is neither silence from the plugin nor hours of recording.
+"""
+import logging
+import secrets
+import sys
+import threading
+import time
+
+from . import connector_store as store, localization
+from .events import bus
+
+log = logging.getLogger("server.lifecycle")
+
+TICK_SECONDS = 2
+SAY_AGAIN_SECONDS = 30  # the app may have a window up: told again, not every tick
+SLEPT_SECONDS = 60      # the wall clock ran this far ahead of the awake one: the computer slept
+READ_SECONDS = 10       # after "quit" was asked and all is saved: time to read the result
+
+
+def system_idle_seconds() -> float:
+    """How long since anyone touched the keyboard or the mouse. Reading it needs
+    no permission. Zero where it cannot be read: nobody is then taken to be away."""
+    if sys.platform != "darwin":
+        return 0.0
+    import ctypes
+    graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    since = graphics.CGEventSourceSecondsSinceLastEventType
+    since.restype = ctypes.c_double
+    since.argtypes = [ctypes.c_int32, ctypes.c_uint32]
+    return since(0, 0xFFFFFFFF)  # this login session, any input
+
+
+class Lifecycle:
+    gone_after = 60             # of a running meeting: the window says the plugin has gone
+    quit_after = 180            # with nothing going on: leave
+    long_after = 3 * 3600       # recorded, before anyone is asked
+    idle_after = 3600           # with the computer untouched this long
+    answer_within = 600
+    ask_again_after = 2 * 3600
+
+    def __init__(self, connector):
+        self.connector = connector
+        self.clock, self.wall, self.idle = time.monotonic, time.time, system_idle_seconds
+        self.for_plugin = False  # this run of Deban was started by the plugin
+        self.by_person = False   # and the person has since opened it
+        self.thread = None
+        self.heard_at = None
+        self.quit_wanted = False
+        self.said_leave = None
+        self.ready_since = None  # when a quit that was asked for could first happen
+        self.meeting = None      # the running one, with what follows about it
+        self.recorded = 0.0
+        self.away = None         # {"id", "seen"} while the window says the plugin has gone
+        self.question = None     # {"id", "deadline"} while the person is asked
+        self.snoozed_until = 0.0
+        self._ticked = None      # (awake, wall)
+        self._lock = threading.RLock()
+
+    def heard(self):
+        """A request the connected app signed."""
+        self.heard_at = self.clock()
+
+    def start(self):
+        with self._lock:
+            if self.thread:
+                return
+            self.heard_at = self.heard_at or self.clock()  # it has this long to show up
+            self.thread = threading.Thread(target=self._run, daemon=True, name="lifecycle")
+        self.thread.start()
+
+    def _run(self):
+        while True:
+            time.sleep(TICK_SECONDS)
+            try:
+                self.tick()
+            except Exception:  # never a reason to stop watching
+                log.exception("the watch over the connected app failed")
+
+    def silent_for(self) -> float:
+        return self.clock() - self.heard_at if self.heard_at is not None else 0.0
+
+    def tick(self):
+        from .pipeline import pipeline
+        with self._lock:
+            now, wall = self.clock(), self.wall()
+            before, self._ticked = self._ticked, (now, wall)
+            awake = now - before[0] if before else 0.0
+            slept = bool(before) and (wall - before[1]) - awake > SLEPT_SECONDS
+            mid, state = pipeline.meeting_id, pipeline.state
+            if mid != self.meeting:
+                self.meeting, self.recorded, self.snoozed_until = mid, 0.0, 0.0
+                self._clear()
+            elif state == "recording":
+                self.recorded += awake
+            self._watch_meeting(pipeline, mid, state, now, slept)
+            self._leave_if_done(pipeline, now)
+
+    # --- a meeting of the plugin's with the plugin gone ---
+
+    def _clear(self):
+        """Nothing is said or asked about the meeting any more."""
+        if self.away or self.question:
+            self.away = self.question = None
+            self.connector._changed()
+
+    def _watch_meeting(self, pipeline, mid, state, now, slept):
+        # Only a meeting the plugin started: one begun in Deban is the person's.
+        if mid is None or mid != self.connector.plugin_meeting or state == "idle" or self.silent_for() < self.gone_after:
+            self._clear()
+            return
+        # Not said to someone who has just disconnected it here themselves.
+        if not self.away and store.connected():
+            self.away = {"id": secrets.token_hex(8), "seen": False}
+            self.connector._changed()
+            self.connector._attention(True)
+        if self.question:
+            if state != "recording":
+                self.question = None  # paused by the person: nothing is piling up
+                self.connector._changed()
+            elif slept:
+                self.question["deadline"] = now + self.answer_within  # the full time again
+            elif now >= self.question["deadline"]:
+                self._end_unattended(pipeline, mid)
+        elif (state == "recording" and self.recorded >= self.long_after and now >= self.snoozed_until
+              and self.idle() >= self.idle_after):
+            self.question = {"id": secrets.token_hex(8), "deadline": now + self.answer_within}
+            log.info("meeting %s: asking whether it is still on", mid)
+            self.connector._changed()
+            self.connector._attention(True)
+            self.connector._tell("ask-" + localization.language())  # and a notification
+
+    def _end_unattended(self, pipeline, mid):
+        self.question = self.away = None
+        if pipeline.end_meeting(expected_mid=mid):
+            log.info("meeting %s ended: nobody answered", mid)
+            self.connector.notice = "unattended_ended"  # stays until it has been seen
+        self.connector._changed()
+
+    def still_there(self) -> bool:
+        """The person says the meeting is still on."""
+        with self._lock:
+            if not self.question:
+                return False
+            self.question = None
+            self.snoozed_until = self.clock() + self.ask_again_after
+            if self.away:
+                self.away["seen"] = True
+        self.connector._changed()
+        self.connector._attention(False)
+        return True
+
+    def away_seen(self) -> bool:
+        with self._lock:
+            if not self.away:
+                return False
+            self.away["seen"] = True
+        self.connector._changed()
+        return True
+
+    def window_state(self) -> dict:
+        away, question = self.away, self.question
+        from .pipeline import pipeline
+        return {
+            "still": {"id": question["id"], "minutes": max(1, round(self.answer_within / 60))} if question else None,
+            "away": ({"id": away["id"], "paused": pipeline.state == "paused"}
+                     if away and not away["seen"] and not question else None),
+        }
+
+    # --- leaving ---
+
+    def person_opened(self):
+        """Opened from the Dock or the Finder: an ordinary Deban from here on."""
+        from .pipeline import pipeline
+        self.by_person, self.quit_wanted = True, False
+        pipeline.release_downloads()
+
+    def quittable(self) -> bool:
+        return self.for_plugin and not self.by_person
+
+    def _may_leave(self, pipeline, asked_to) -> bool:
+        connector = self.connector
+        with connector.lock:
+            connector._expire()
+            asked = connector.waiting or (connector.request and connector.request["status"] in ("waiting", "starting"))
+        return not (asked
+                    or pipeline.state != "idle" or pipeline.archiving_ids or connector.watching  # recording, finishing
+                    # A model half fetched goes on next time: not waited for when asked to quit.
+                    or (not asked_to and pipeline._model_lock.locked())
+                    or pipeline.tidying or pipeline.upgrading_since
+                    or not (pipeline.ready or pipeline.boot_error))                             # still starting
+
+    def _leave_if_done(self, pipeline, now):
+        if not self.quittable():
+            return
+        if self.quit_wanted and pipeline.state != "idle" and pipeline.meeting_id != self.connector.plugin_meeting:
+            self.quit_wanted = False  # the person began a meeting of their own meanwhile
+        if not (self.quit_wanted or self.silent_for() >= self.quit_after) or not self._may_leave(pipeline, self.quit_wanted):
+            self.ready_since = None
+            return
+        if self.quit_wanted:
+            self.ready_since = now if self.ready_since is None else self.ready_since
+            if now - self.ready_since < READ_SECONDS:
+                return
+        if self.said_leave is None or now - self.said_leave >= SAY_AGAIN_SECONDS:
+            self.said_leave = now
+            log.info("nothing left to do for the plugin: the app may leave")
+            self.connector._tell("quit" if self.quit_wanted else "gone")
+
+    def quit_asked(self):
+        """The panel's "end the meeting and quit Deban". The recording is saved and
+        summed up first; the app is told to leave once that is done."""
+        self.quit_wanted, self.said_leave, self.ready_since = True, None, None
+        bus.publish({"type": "connector"}, store=False)

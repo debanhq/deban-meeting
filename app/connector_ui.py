@@ -45,6 +45,14 @@ def add_routes(app):
         connector.window_closed()
         return {"ok": True}
 
+    @app.post("/api/connector/still-there")
+    def still_there():
+        return _done(connector.lifecycle.still_there())
+
+    @app.post("/api/connector/away-seen")
+    def away_seen():
+        return _done(connector.lifecycle.away_seen())
+
     @app.post("/api/connector/disconnect")
     def disconnect():
         return _done(connector.disconnect())

@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import UserNotifications
 import WebKit
 
 /// Running for the Orca plugin. The plugin starts Deban with `--orca`: the service
@@ -10,18 +11,37 @@ import WebKit
 /// While a meeting the plugin asked for is recording, the app is in the Dock, with
 /// no window brought up for it: clicking there opens the meeting.
 ///
+/// Nor does it stay for ever: with the plugin gone and nothing left to do, the service
+/// says so, and an app the person has neither opened nor has a window of leaves.
+///
 /// The app and its service speak over pipes only the two of them hold: the service
 /// asks for the window and hands it back with a line on its output, and the app
-/// tells a running service that the plugin wants it with a line on its input.
+/// tells a running service that the plugin wants it, or that the person has opened
+/// it, with a line on its input.
 /// No signals: anything on this computer could send those.
 final class Orca: NSObject {
     static let flag = "--orca"
     static let showFlag = "--show"  // after a restart in the middle of setting up
-    static let asked = Notification.Name("app.deban.desktop.open-for-orca")
+    /// Each build of Deban has its own, so that a copy being tried never reaches the installed one.
+    static let asked = Notification.Name("\(Bundle.main.bundleIdentifier ?? "app.deban.desktop").open-for-orca")
+    /// Where this build keeps the lock that lets one of it run.
+    static let supportFolder = Bundle.main.object(forInfoDictionaryKey: "DebanSupportFolder") as? String ?? "Deban-Desktop"
     /// Anything on this computer can post that notification: passed on this often at most.
     static let every: TimeInterval = 5
     /// The service's words, as app/shell.py writes them after "@deban ".
-    enum Word: String { case show, hide, keep, recording, idle }
+    enum Word: String {
+        case show, hide, keep, recording, idle
+        case gone, quit  // leave: on its own, or because the plugin's panel asked
+        case askEnglish = "ask-en", askChinese = "ask-zh", askTraditional = "ask-zh-Hant", askJapanese = "ask-ja"
+    }
+
+    // The notification beside the question in the window, when a meeting has been left running.
+    static let question: [Word: (title: String, body: String)] = [
+        .askEnglish: ("Still in the meeting?", "The Orca plugin has gone and Deban is still recording. Answer in the Deban window. With no answer it ends and saves the meeting; everything recorded until then is kept."),
+        .askChinese: ("还在开会吗？", "Orca 插件断开了，Deban 还在录。请到 Deban 窗口里回答。没人回答会结束并保存，停之前录到的都会保存。"),
+        .askTraditional: ("還在開會嗎？", "Orca 外掛程式中斷了，Deban 還在錄。請到 Deban 視窗裡回答。沒人回答會結束並儲存，停止前錄到的都會保存。"),
+        .askJapanese: ("会議はまだ続いていますか？", "Orca プラグインとの接続が切れ、Deban は録音を続けています。Deban のウィンドウで答えてください。応答がなければ会議を終了して保存します。終了までに録音した内容はすべて保存されます。"),
+    ]
 
     let background: Bool
     private let forceShow: Bool
@@ -31,7 +51,10 @@ final class Orca: NSObject {
     private var unread = Data()
     /// Sends a word to the service; set once it is running.
     var tell: ((String) -> Void)? {
-        didSet { if wantedBeforeReady { wantedBeforeReady = false; openForPlugin() } }
+        didSet {
+            if byPerson { tell?("person") }
+            if wantedBeforeReady { wantedBeforeReady = false; openForPlugin() }
+        }
     }
     private var wantedBeforeReady = false
     private var told = Date.distantPast
@@ -41,6 +64,9 @@ final class Orca: NSObject {
     private(set) var recording = false     // in the Dock for a meeting of the plugin's
     private var ordinary = false           // started by the plugin, then opened by the person
     var policy: (NSApplication.ActivationPolicy) -> Void = { NSApp.setActivationPolicy($0) }  // a check looks instead
+    private(set) var byPerson = false      // opened from the Dock or the app: never left on its own
+    var leave: () -> Void = { NSApp.terminate(nil) }  // a check looks instead
+    lazy var notify: (_ title: String, _ body: String) -> Void = { [weak self] title, body in self?.post(title, body) }
 
     init(arguments: [String]) {
         background = arguments.contains(Self.flag)
@@ -103,6 +129,27 @@ final class Orca: NSObject {
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
         case .recording: indicate(true)
         case .idle: indicate(false)
+        case .gone: if background && !byPerson && !ordinary && !hasWindow() { leave() }
+        case .quit: if background && !byPerson { leave() }  // asked for, also with a window Deban brought up
+        case .askEnglish, .askChinese, .askTraditional, .askJapanese:
+            ask(true)
+            window?.orderFrontRegardless()
+            NSApp?.requestUserAttention(.criticalRequest)
+            if let words = Self.question[word] { notify(words.title, words.body) }
+        }
+    }
+
+    /// Delivered quietly to Notification Center: asking macOS for leave to interrupt
+    /// would itself be a box nobody is there to answer. The window is the question.
+    private func post(_ title: String, _ body: String) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound, .provisional]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier: "deban-still-there", content: content, trigger: nil))
         }
     }
 
@@ -192,17 +239,17 @@ final class Orca: NSObject {
         }
     }
 
-    /// The person opened Deban, from the Dock or the app itself. While a meeting of
-    /// the plugin's records, that meeting is what they see; otherwise it is an
-    /// ordinary app from here on.
+    /// The person opened Deban, from the Dock or the app itself: it is theirs from
+    /// here on. While a meeting of the plugin's records, that meeting is what they see.
     func opened() {
         broughtForward = false
         guard background else { return }
+        byPerson = true
+        ordinary = true
+        tell?("person")
         policy(.regular)
         if recording {
             webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-show-meeting'))", completionHandler: nil)
-        } else {
-            ordinary = true
         }
     }
 

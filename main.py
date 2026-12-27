@@ -51,13 +51,20 @@ def show_link(port, link_file):
 def main():
     config.ensure_dirs()
     # The app may say the plugin asked for Deban before the connector can be used.
-    ready, asked = threading.Event(), threading.Event()
+    ready, asked, opened = threading.Event(), threading.Event(), threading.Event()
+    for_plugin = os.environ.get("MC_ORCA") == "1"
 
     def plugin_asked():
         asked.set()
         if ready.is_set():
             from app.connector import connector
             connector.asked_for()
+
+    def person_opened():
+        opened.set()
+        if ready.is_set():
+            from app.connector import connector
+            connector.lifecycle.person_opened()
 
     # Read before anything waits for the quit word on the same pipe, and before
     # waiting for the data: the page shown while waiting needs the health value.
@@ -74,7 +81,7 @@ def main():
             logging.shutdown()
             os._exit(0)
 
-        shell.when_told_to_quit(quit_now, plugin_asked)
+        shell.when_told_to_quit(quit_now, plugin_asked, person_opened)
         shell.acquire_when_free(instance)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")
@@ -108,13 +115,18 @@ def main():
 
     if not desktop:
         signal.signal(signal.SIGTERM, remove_link_and_end)
+    # Started by the plugin, the speech model is fetched only once a click asks for it.
+    pipeline.downloads_held = for_plugin and not opened.is_set()
     pipeline.boot()
     from app.connector import connector
+    connector.lifecycle.for_plugin = for_plugin
     ready.set()
     # Shut unless the plugin started Deban, or an app is already connected.
-    connector.start_if_wanted(background=os.environ.get("MC_ORCA") == "1")
+    connector.start_if_wanted(background=for_plugin)
     if asked.is_set():
         connector.asked_for()
+    if opened.is_set():
+        connector.lifecycle.person_opened()
     log.info("http://127.0.0.1:%s", cfg["port"])
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cfg["port"], log_level="warning",
                                            access_log=False, timeout_graceful_shutdown=3, log_config=None))

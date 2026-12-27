@@ -14,7 +14,7 @@ final class SingleInstanceLock {
     static func acquire() throws -> SingleInstanceLock? {
         let directory = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                     appropriateFor: nil, create: true)
-            .appendingPathComponent("Deban-Desktop", isDirectory: true)
+            .appendingPathComponent(Orca.supportFolder, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fd = open(directory.appendingPathComponent("launcher.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
@@ -102,7 +102,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             guard mkfifo(pipe.path, S_IRUSR | S_IWUSR) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
             fifo = pipe
             capture = NativeAudioCapture(fifo: pipe)
+            #if !BLIND_TEST
             capture?.start()
+            #endif
             let config = WKWebViewConfiguration()
             config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "debanPermissions")
             webview = WKWebView(frame: .zero, configuration: config)
@@ -110,13 +112,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             webview.uiDelegate = files
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            window.title = "Deban"
+            window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban"
             window.contentView = webview
             window.delegate = self
             window.center()
             // Screen recording is asked for only when it is how the computer's sound is taken.
+            #if BLIND_TEST
+            let shows = orca.showsWindow(screenAllowed: true, micAsked: true)  // nothing to ask macOS
+            #else
             let shows = orca.showsWindow(screenAllowed: NativeAudioCapture.throughTap || launchedWithScreenCapture,
                                          micAsked: AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined)
+            #endif
             orca.attach(window, webview, showing: shows)
             if shows {
                 window.makeKeyAndOrderFront(nil)
@@ -214,6 +220,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                "prepareSoundAndMic", "mic", "micSettings", "onboardingDone"].contains(action) else {
             replyHandler(nil, "Invalid request"); return
         }
+        #if BLIND_TEST
+        onboardingActive = false
+        replyHandler(BlindTest.permissionState(), nil)  // no question is ever put to macOS
+        return
+        #endif
         if action == "onboardingDone" {
             onboardingActive = false
             replyHandler(permissionState(), nil)

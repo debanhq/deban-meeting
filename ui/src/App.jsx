@@ -153,9 +153,10 @@ export default function App() {
   const [alertMissed, setAlertMissed] = useState('')
   const [ready, setReady] = useState(false)
   const [modelProg, setModelProg] = useState(null)
+  const [modelsWaiting, setModelsWaiting] = useState(false)  // started for the plugin: not fetched until asked
   useEffect(() => {
     if (ready) { setModelProg(null); return }
-    const tick = () => api('/models/status').then((m) => { if (m) { setModelProg(m.total ? { done: m.done, total: m.total } : null); setReady(m.pipeline_ready); setAsrError(m.asr_error || '') } })
+    const tick = () => api('/models/status').then((m) => { if (m) { setModelProg(m.total ? { done: m.done, total: m.total } : null); setReady(m.pipeline_ready); setAsrError(m.asr_error || ''); setModelsWaiting(!!m.waiting) } })
     tick(); const t = setInterval(tick, 2000); return () => clearInterval(t)
   }, [ready])
   const [micOn, setMicOn] = useState(true)
@@ -251,6 +252,7 @@ export default function App() {
           if ('ready' in ev) setReady(ev.ready !== false && !ev.asr_loading)
           if (ev.boot_error) setBootError(ev.boot_error)
           if ('asr_error' in ev) setAsrError(ev.asr_error || '')
+          if ('models_waiting' in ev) setModelsWaiting(!!ev.models_waiting)
           if (ev.mode === 'idle' && capture.current) {
             capture.current.close()
             capture.current = null
@@ -384,7 +386,10 @@ export default function App() {
     starting,
     start: async (opts) => {
       if (startingRef.current || capture.current) return
-      if (!ready) { flash(tidying ? 'tidying' : asrError ? 'modelFailed' : 'modelLoadingToast'); return }
+      if (!ready) {
+        if (modelsWaiting) { setToast(connectorText(getUiLang(), 'conModelWait')); return }
+        flash(tidying ? 'tidying' : asrError ? 'modelFailed' : 'modelLoadingToast'); return
+      }
       startingRef.current = true
       setStarting(true)
       let candidate
@@ -564,7 +569,7 @@ export default function App() {
           {/* A connected app's pause can always be ended here, by the person, whatever has become of the app. */}
           {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
           <span className={'statuspill ' + pillCls}>
-            <span className="dot" />{!ready && conn === 'ok' ? T(asrError ? 'modelFailed' : 'modelLoading') : statusText}
+            <span className="dot" />{!ready && conn === 'ok' ? (modelsWaiting ? connectorText(getUiLang(), 'conModelShort') : T(asrError ? 'modelFailed' : 'modelLoading')) : statusText}
             {!ready && modelProg && <span className="pill-bar" title={`${Math.round(modelProg.done / 1e6)} / ${Math.round(modelProg.total / 1e6)} MB`}><span style={{ width: `${Math.min(100, Math.round(modelProg.done / modelProg.total * 100))}%` }} /></span>}
           </span>
         </header>
@@ -578,6 +583,9 @@ export default function App() {
             {T(`ended_${warning}`)}
             {warning !== 'stalled' && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {' '}<button className="ghost" onClick={() => setWarning(null)} aria-label={T('close')}><IcX size={13} /></button>
+          </div>}
+          {modelsWaiting && <div className="live-notice" data-notice="models-waiting">{connectorText(getUiLang(), 'conModelWait')}
+            {' '}<button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>
           </div>}
           {asrError && <div className="live-notice">{T('modelFailed')}
             {' '}<button onClick={async () => { setAsrError(''); await post('/models/prepare', {}) }}>{T('fatalRetry')}</button>

@@ -3,9 +3,13 @@ import os
 import pathlib
 import threading
 
+from . import identity
 
 
 def _resolve_data_dir():
+    if identity.DATA_FOLDER:  # a copy to be tried beside an installed Deban: never its data
+        base = pathlib.Path(os.environ.get("XDG_DATA_HOME") or pathlib.Path.home() / ".local" / "share")
+        return base / identity.DATA_FOLDER
     override = os.environ.get("MC_DATA_DIR")
     if override:
         return pathlib.Path(override).expanduser()

@@ -103,7 +103,7 @@ class MacOrcaTests(unittest.TestCase):
         self.assertEqual(out["heard"], [1, 2, 2])
         self.assertEqual(out["dock"], [
             [[], False], [[], True], [["in"], True], [["in", "out"], True],
-            [["in", "in", "out"], True],          # looking at a meeting does not make it the person's app
+            [["in", "in"], False],                # clicked to see a meeting: the person's from then on, and not left
             [["in", "in"], False],                # opening it does, and then it stays in the Dock
             [[], False],
             [["in"], False],                      # the meeting over, the window still there: stays in the Dock

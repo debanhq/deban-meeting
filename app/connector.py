@@ -10,6 +10,8 @@ agree in Deban's window), and pause, end and read the meetings it started. It ha
 no way to reach other meetings, recordings, exports, settings or stored keys,
 and nothing it sends counts as consent.
 
+What Deban does when the app goes quiet, and when it leaves, is in lifecycle.py.
+
 What the person does in Deban always wins: a pause made there is ended only there,
 and after a no there, nothing is asked again until they turn it back on.
 
@@ -43,14 +45,15 @@ import time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl, urlsplit
 
-from . import APP_VERSION, config, connector_store as store, db, meetings, shell
+from . import APP_VERSION, config, connector_store as store, db, identity, meetings, shell
 from .events import bus
+from .lifecycle import Lifecycle
 from .logging_setup import describe
 
 log = logging.getLogger("server.connector")
 
 API = 1
-PORT = 47651
+PORT = identity.CONNECTOR_PORT
 PAIR_SECONDS = 120
 CONFIRM_SECONDS = 120
 QUIET_SECONDS = 60   # after a request that got no yes
@@ -77,12 +80,12 @@ def pair_dir() -> pathlib.Path:
     if PAIR_DIR is not None:
         return pathlib.Path(PAIR_DIR)
     if sys.platform == "win32":
-        return pathlib.Path(os.environ["LOCALAPPDATA"]) / "Deban-Orca" / "pair"
+        return pathlib.Path(os.environ["LOCALAPPDATA"]) / identity.PAIR_FOLDER / "pair"
     import pwd
     home = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir)
     if sys.platform == "darwin":
-        return home / "Library" / "Application Support" / "Deban-Orca" / "pair"
-    return home / ".local" / "share" / "deban-orca" / "pair"
+        return home / "Library" / "Application Support" / identity.PAIR_FOLDER / "pair"
+    return home / ".local" / "share" / identity.PAIR_FOLDER.lower() / "pair"
 
 
 def mac(secret: bytes, *parts: str) -> str:
@@ -184,6 +187,7 @@ class Connector:
         self.plugin_meeting = None  # the last one the window agreed to for the plugin
         self.shown_for_sound = None  # the meeting whose missing sound has brought the window up
         self._reset()
+        self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
         self._watched_pipeline = None
 
@@ -199,6 +203,8 @@ class Connector:
     # --- open and shut ---
 
     def start_if_wanted(self, background: bool):
+        if background:
+            self.lifecycle.start()  # also when the port cannot be had: then it leaves
         if background or store.connected():
             return self.open()
         return False
@@ -228,6 +234,7 @@ class Connector:
             self.opened_at = time.time()
             threading.Thread(target=server.serve_forever, daemon=True, name="connector").start()
             log.info("the port for connected apps is open")
+        self.lifecycle.start()
         self._changed()
         return True
 
@@ -253,14 +260,17 @@ class Connector:
 
     def _attention(self, wanted: bool):
         """Asks the Mac app to bring the window forward, or to put it away again."""
-        if os.environ.get("MC_SHELL_WINDOW") != "1" or not shell.from_app():
-            return
         word = "show" if wanted else "hide"
         if not wanted:
             from .pipeline import pipeline
             if pipeline.meeting_id not in (None, self.plugin_meeting):
                 word = "keep"  # the person's own meeting is running: the window stays with them
-        shell.tell_app(word)
+        self._tell(word)
+
+    def _tell(self, word: str):
+        """One word to the Mac app, when it is the one listening."""
+        if os.environ.get("MC_SHELL_WINDOW") == "1" and shell.from_app():
+            shell.tell_app(word)
 
     def sound_trouble(self, meeting_id, word):
         """Sound is not being recorded, or may not be, in a meeting with no window on
@@ -302,6 +312,7 @@ class Connector:
                 "unsaved": store.revoke_unsaved(),
                 "port_busy": self.port_busy,
                 "notice": self.notice,
+                **{name: value for name, value in self.lifecycle.window_state().items() if value},
             }
 
     def _end_pair(self, pair: dict, status: str):
@@ -538,7 +549,44 @@ class Connector:
         if pipeline.meeting_id and pipeline.state != "idle":
             row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))
             current = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
-        return {"ready": bool(pipeline.can_record), "meeting": current}
+        return {"ready": bool(pipeline.can_record), "meeting": current, "models": self._models(),
+                "quittable": self.lifecycle.quittable()}
+
+    def _models(self) -> dict:
+        from . import models
+        from .pipeline import pipeline
+        done, total = models.fetched()
+        return {"state": pipeline.model_state(), "done": done, "total": total}
+
+    def download(self) -> dict:
+        """The person pressed "download" in the plugin's panel."""
+        from .pipeline import pipeline
+        pipeline.release_downloads()
+        return {"models": self._models()}
+
+    def quit_for_plugin(self, connection_id: str) -> dict:
+        """"End the meeting and quit Deban": only for a Deban the plugin started
+        and the person has not opened, and never over a meeting of their own."""
+        from .pipeline import pipeline
+        if not self.lifecycle.for_plugin:
+            raise Refused(409, "not_yours")
+        with self.lock:
+            self._expire()
+            mid = pipeline.meeting_id
+            row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (mid,)) if mid else None
+            if not self.lifecycle.quittable() or (mid and not (row and store.owns(connection_id, row["uuid"]))):
+                raise Refused(409, "in_use")
+            if self.request and self.request["status"] == "starting":
+                raise Refused(409, "not_now")
+            withdrawn = bool(self.request and self.request["status"] == "waiting")
+            if withdrawn:
+                self.request["status"] = "cancelled"
+        if withdrawn:
+            self._attention(False)
+        if mid:
+            pipeline.end_meeting(expected_mid=mid, by_user=True)
+        self.lifecycle.quit_asked()
+        return {"state": "quitting"}
 
     def _recording_failed(self, row) -> bool:
         """The finished recording could not be written, and no later start has made
@@ -607,6 +655,7 @@ class Connector:
             self.request = {"id": secrets.token_hex(16), "connection": connection_id, "status": "waiting",
                             "expires": time.time() + CONFIRM_SECONDS}
             request_id = self.request["id"]
+            self.lifecycle.quit_wanted = False
         self._changed()
         self._attention(True)
         return {"request": request_id, "status": "waiting", "expires_in": CONFIRM_SECONDS}
@@ -681,6 +730,7 @@ class Connector:
                                 "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS,
                                 "code": pair_code(secret, pair_id, client_nonce, server_nonce)}
                 self.used, self.notice = (name, secret), ""
+                self.lifecycle.heard()
         self._changed()
         self._attention(True)
         if taken:
@@ -701,6 +751,7 @@ class Connector:
                 raise Refused(404, "not_found")
         if not hmac.compare_digest(proof, mac(secret, "deban-pair-status", pair_id)):
             raise Refused(403, "proof")
+        self.lifecycle.heard()
         return {"status": status, "proof": mac(secret, "deban-pair-result", pair_id, status)}
 
     # --- a request ---
@@ -735,6 +786,7 @@ class Connector:
             if nonce in seen:
                 raise Refused(401, "replayed")
             seen[nonce] = int(when) + SKEW_SECONDS + 1
+        self.lifecycle.heard()
         store.used()
         return connection_id, key, nonce
 
@@ -757,6 +809,10 @@ class Connector:
             _fields(body)  # these take nothing: no setting, no claim
             if parts == ["meeting", "start"]:
                 return self.ask_to_start(connection_id)
+            if parts == ["models", "download"]:
+                return self.download()
+            if parts == ["quit"]:
+                return self.quit_for_plugin(connection_id)
             if len(parts) == 3 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]) \
                     and parts[2] in ("pause", "resume", "end"):
                 return self.control(connection_id, parts[1], parts[2])

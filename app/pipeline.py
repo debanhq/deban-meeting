@@ -10,7 +10,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, native_text, partial_audio, shell, upgrade_backup
+from . import answers, config, consent, db, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -213,6 +213,8 @@ class Pipeline:
         self.asr_error = ""
         self.ready = False
         self.asr_loading = False
+        self.downloads_held = False  # started for the plugin: nothing is fetched until a click
+        self.models_waiting = False  # and there is something to fetch
         self.speaker_recognition_ready = False
         self.speaker_recognition_error = ""
         self.boot_error = None
@@ -382,7 +384,11 @@ class Pipeline:
         def run():
             try:
                 self.asr_error = ""
-                if self.asr.engine is None:
+                self.models_waiting = bool(self.asr.engine is None and self.downloads_held
+                                           and models.needs_fetch(models.WHISPER))
+                if self.models_waiting:
+                    self._pub_state()
+                if self.asr.engine is None and not self.models_waiting:
                     self.asr_loading = True
                     self._pub_state()
                     try:
@@ -396,7 +402,8 @@ class Pipeline:
                         self.asr_loading = False
                         self._pub_state()
                 # Not fetched for someone who has not agreed to speaker recognition.
-                if not self.speaker_recognition_ready and consent.voiceprint_allowed():
+                if (not self.speaker_recognition_ready and consent.voiceprint_allowed()
+                        and not (self.downloads_held and models.needs_fetch(models.ECAPA))):
                     try:
                         self.speakers.load_model()
                         self.speaker_recognition_ready = True
@@ -408,6 +415,30 @@ class Pipeline:
                 self._model_lock.release()
 
         threading.Thread(target=run, daemon=True, name="models-prepare").start()
+
+    def release_downloads(self):
+        """A click asked for the models: in the plugin, or in Deban's own window."""
+        self.downloads_held = False
+        self.models_waiting = False
+        if not self.ready:
+            return  # still starting: fetched at the end of that
+
+        def after():
+            with self._model_lock:  # a try that was held back finishes first
+                pass
+            self.prepare_models()
+
+        threading.Thread(target=after, daemon=True, name="models-asked").start()
+
+    def model_state(self):
+        """For a connected app: where the recognition model stands."""
+        if self.can_record:
+            return "ready"
+        if self.asr_error or self.boot_error:
+            return "failed"
+        if self.models_waiting:
+            return "waiting"
+        return "downloading" if self.asr_loading and models.needs_download_now() else "loading"
 
     def _recover_orphans(self, mids):
         if self._ai_check:
@@ -499,6 +530,7 @@ class Pipeline:
                 **self._sound_at_risk(),
                 "ai_notice_pending": self.llm.notice_pending,
                 "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
+                "models_waiting": self.models_waiting,
                 "boot_error": self.boot_error, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                 "tidying": self.tidying, "upgrading_since": self.upgrading_since,
                 "undeleted": erased_files.count(),
@@ -1172,7 +1204,7 @@ class Pipeline:
 
     def _pub_state(self):
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
-                     "boot_error": self.boot_error, "tidying": self.tidying,
+                     "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),
                      "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available,

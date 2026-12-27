@@ -685,7 +685,8 @@ for uuid in (window_uuid, old_uuid):
 numbers = ask(mine, "GET", "/v1/meeting/1")[0]
 print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
-        self.assertEqual(out, [{"ready": True, "meeting": None}, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
+        status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False}
+        self.assertEqual(out, [status, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
 
     def test_a_pause_made_in_deban_is_ended_only_there(self):
         out = self.run_app("""

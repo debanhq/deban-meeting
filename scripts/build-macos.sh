@@ -12,6 +12,8 @@ ARCHIVE="cpython-${VERSION}+${TAG}-aarch64-apple-darwin-install_only_stripped.ta
 CHECKSUM=81a359f1cfadd4da11766534c5913791cea55f26e1bb902cacd2a531bb1e4b2b
 CACHE="$ROOT/.build-cache"
 mkdir -p "$CACHE" "$ROOT/dist"
+# release (the default), trial or blind: see scripts/flavor.py.
+FLAVOR="${DEBAN_FLAVOR:-release}"
 STAGE="$(mktemp -d "$ROOT/dist/.deban-build.XXXXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/Deban.app"
@@ -31,23 +33,28 @@ cp -R app "$APP/Contents/Resources/backend/approot/"
 find "$APP/Contents/Resources/backend/approot/app" -type d -name __pycache__ -prune -exec rm -rf {} +
 cp main.py "$APP/Contents/Resources/backend/approot/"
 cp -R ui/dist "$APP/Contents/Resources/backend/approot/ui/"
+"$PY" -I scripts/flavor.py stage "$FLAVOR" "$APP/Contents/Resources/backend/approot"
 # Match the production packaging: ship Deban's bytecode without its Python
 # sources. Third-party sources stay intact because some libraries inspect them.
 APPROOT="$APP/Contents/Resources/backend/approot"
-"$PY" -m compileall -q -b -s "$APPROOT" -p . "$APPROOT/app" "$APPROOT/main.py"
+"$PY" -m compileall -q -b -s "$APPROOT" -p . "$APPROOT/app" "$APPROOT"/*.py
 find "$APPROOT/app" -type f -name '*.py' -delete
-rm "$APPROOT/main.py"
+rm "$APPROOT"/*.py
 find "$APPROOT/app" -type d -name __pycache__ -prune -exec rm -rf {} +
 [ -f "$APPROOT/main.pyc" ] && ! find "$APPROOT/app" -name '*.py' -print -quit | grep -q .
 cp src-tauri/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp native/mac/Info.plist "$APP/Contents/Info.plist"
+"$PY" -I scripts/flavor.py plist "$FLAVOR" "$APP/Contents/Info.plist"
 # The system's permission questions, in its language, naming the app as the system lists it.
-APP_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' native/mac/Info.plist)"
+APP_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Contents/Info.plist")"
 for language in en zh-Hans zh-Hant ja; do
   mkdir -p "$APP/Contents/Resources/$language.lproj"
   sed "s/{app}/$APP_NAME/g" "native/mac/lproj/$language.lproj/InfoPlist.strings" > "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
 done
-swiftc -O -target arm64-apple-macos15.0 native/mac/main.swift native/mac/NativeAudio.swift native/mac/SystemAudio.swift native/mac/SystemAudioHAL.swift native/mac/Files.swift native/mac/Quit.swift native/mac/Orca.swift -o "$APP/Contents/MacOS/Deban"
+"$PY" -I scripts/flavor.py localize "$FLAVOR" "$APP/Contents/Resources"
+BLIND_ONLY=()
+[ "$FLAVOR" = blind ] && BLIND_ONLY=(-D BLIND_TEST blindtest/Blind.swift)
+swiftc -O -target arm64-apple-macos15.0 ${BLIND_ONLY[@]+"${BLIND_ONLY[@]}"} native/mac/main.swift native/mac/NativeAudio.swift native/mac/SystemAudio.swift native/mac/SystemAudioHAL.swift native/mac/Files.swift native/mac/Quit.swift native/mac/Orca.swift -o "$APP/Contents/MacOS/Deban"
 # TCC identifies ad-hoc builds by their code hash, which changes on each build.
 # Prefer the same Developer ID identity as the validated desktop build so
 # permissions continue to match across rebuilds. CI can still build ad-hoc.
@@ -63,11 +70,13 @@ else
   codesign --force --deep --sign - "$APP"
 fi
 codesign --verify --deep --strict "$APP"
-rm -rf "$ROOT/dist/Deban.app"
-mv "$APP" "$ROOT/dist/Deban.app"
-APP="$ROOT/dist/Deban.app"
+[ "$FLAVOR" = blind ] || "$PY" -I scripts/check_blind_free.py "$APP"
+OUT="$ROOT/dist/$("$PY" -I scripts/flavor.py name "$FLAVOR")"
+rm -rf "$OUT"
+mv "$APP" "$OUT"
+APP="$OUT"
 # Register only the complete bundle so Finder does not cache its placeholder.
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-if [ -x "$LSREGISTER" ]; then "$LSREGISTER" -f "$APP" || true; fi
+if [ "$FLAVOR" = release ] && [ -x "$LSREGISTER" ]; then "$LSREGISTER" -f "$APP" || true; fi
 touch "$APP"
 printf 'Built: %s\n' "$APP"

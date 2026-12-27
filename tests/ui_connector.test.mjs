@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { answerPair, answerStart } from '../ui/src/connectorFlow.js'
+import { answerAway, answerPair, answerStart, answerStill } from '../ui/src/connectorFlow.js'
 import { CONNECTOR_STRINGS } from '../ui/src/connectorStrings.js'
 
 const AI = { name: 'OpenAI', provider: 'openai', base_url: 'https://api.openai.com/v1' }
@@ -100,3 +100,50 @@ test('the card has no backdrop, waits before its buttons work, and puts "don\'t 
   assert.equal(source.match(/<button /g).length, source.match(/disabled=\{!armed\}/g).length)
   assert.ok(source.indexOf('ref={safe}') < source.indexOf('answer-yes'))
 })
+
+// Nobody may be there: only a button answers either of these.
+for (const [name, flow, kind, seen] of [
+  ['still there', answerStill, 'connector-still', '/connector/still-there'],
+  ['the plugin has gone', answerAway, 'connector-away', '/connector/away-seen'],
+]) {
+  test(`${name}: its two buttons, and a dismissal answers nothing`, async () => {
+    const stop = io(settled, { [kind]: { ok: true } })
+    await flow(stop, { id: 'q' })
+    assert.deepEqual(posts(stop), ['/meeting/end'])
+    const go = io(settled, { [kind]: { ok: false } })
+    await flow(go, { id: 'q' })
+    assert.deepEqual(posts(go), [seen])
+    const nothing = io(settled, {})
+    await flow(nothing, { id: 'q' })
+    assert.deepEqual(posts(nothing), [])
+  })
+}
+
+test('the question and the notice say that what was recorded is kept', () => {
+  const kept = { zh: '停之前录到的都会保存', 'zh-Hant': '停止前錄到的都會保存', ja: '終了までに録音した内容はすべて保存されます', en: /recorded until .* is kept/ }
+  for (const [language, words] of Object.entries(kept)) {
+    const strings = CONNECTOR_STRINGS[language]
+    for (const text of [strings.conStillBody(10), strings.conAwayBody, strings.conAwayPausedBody]) {
+      if (words instanceof RegExp) assert.match(text, words, language)
+      else assert.ok(text.includes(words), `${language}: ${text}`)
+    }
+    assert.ok(strings.conStillBody(10).includes('10'), language)
+    assert.match(strings.conModelWait, /486 MB.*huggingface\.co/, language)
+  }
+})
+
+test('the card shows both, says what ended on its own, and takes each away when it is over', () => {
+  const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
+  for (const piece of ["'unattended_ended'", 'state.still?.id, state.away?.id', 'answerStill(io, state.still)', 'answerAway(io, state.away)', '!asked(state).includes(handling.current)']) {
+    assert.ok(host.includes(piece), piece)
+  }
+})
+
+test('the window offers the download when the models wait for it', () => {
+  for (const file of ['App.jsx', 'components/DesktopOnboarding.jsx']) {
+    const source = readFileSync(new URL(`../ui/src/${file}`, import.meta.url), 'utf8')
+    assert.match(source, /post\('\/models\/prepare', \{\}\)\}>\{connectorText\(getUiLang\(\), 'conModelFetch'\)/, file)
+    assert.ok(source.includes("'conModelWait'"), file)
+  }
+})
+

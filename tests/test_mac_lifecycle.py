@@ -1,0 +1,122 @@
+"""When the Mac app leaves on the service's word, what it tells the service, the
+notification about a meeting left running, and that each build keeps to its own
+names. native/mac/Orca.swift is compiled with a few lines that ask it; nothing is
+shown, posted or sent to a running Deban."""
+import json
+import os
+import pathlib
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import flavor  # noqa: E402
+
+CHECK = """
+import Foundation
+
+func look(_ arguments: [String], _ steps: (Orca) -> Void) -> [String: Any] {
+    let orca = Orca(arguments: arguments)
+    var left = 0, notes: [[String]] = [], told: [String] = []
+    orca.policy = { _ in }
+    orca.leave = { left += 1 }
+    orca.notify = { notes.append([$0, $1]) }
+    orca.tell = { told.append($0) }
+    steps(orca)
+    return ["left": left, "told": told, "notes": notes, "byPerson": orca.byPerson]
+}
+let plugin = ["Deban", "--orca"]
+var out: [String: Any] = [:]
+out["gone"] = look(plugin) { $0.obey(.gone) }
+out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
+out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
+out["gone, the person's app"] = look(["Deban"]) { $0.obey(.gone) }
+out["gone, opened while recording"] = look(plugin) { $0.indicate(true); $0.opened(); $0.indicate(false); $0.obey(.gone) }
+out["quit"] = look(plugin) { $0.obey(.quit) }
+out["quit, window Deban brought up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.quit) }
+out["quit, opened"] = look(plugin) { $0.opened(); $0.obey(.quit) }
+out["quit, the person's app"] = look(["Deban"]) { $0.obey(.quit) }
+out["opened, the person's app"] = look(["Deban"]) { $0.opened() }
+out["asked"] = look(plugin) { orca in
+    for word in orca.words(in: Data("@deban ask-en\\n@deban ask-zh\\n@deban ask-zh-Hant\\n@deban ask-ja\\n".utf8)) { orca.obey(word) }
+}
+out["words"] = Orca(arguments: plugin).words(in: Data("@deban gone\\n@deban quit\\n".utf8)).map { $0.rawValue }
+
+// Opened before the service was running: said once it is.
+let early = Orca(arguments: plugin)
+early.policy = { _ in }
+var heard: [String] = []
+early.opened()
+early.tell = { heard.append($0) }
+out["early"] = heard
+out["names"] = [Orca.asked.rawValue, Orca.supportFolder]
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class MacLifecycleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory()
+        work = pathlib.Path(cls.folder.name)
+        (work / "main.swift").write_text(CHECK, encoding="utf-8")
+        build = subprocess.run(["swiftc", str(ROOT / "native/mac/Orca.swift"), str(work / "main.swift"), "-o",
+                                str(work / "check")], capture_output=True, text=True, timeout=600)
+        assert build.returncode == 0, build.stderr[-3000:]
+        cls.work = work
+        cls.results = {}
+        for which in ("release", "trial"):   # the same program inside each build's Info.plist
+            contents = work / which / "Check.app" / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            shutil.copy(work / "check", contents / "MacOS" / "Deban")
+            shutil.copy(ROOT / "native/mac/Info.plist", contents / "Info.plist")
+            flavor.plist(which, contents / "Info.plist")
+            run = subprocess.run([str(contents / "MacOS" / "Deban")], capture_output=True, text=True, timeout=120,
+                                 env={**os.environ, "CFFIXED_USER_HOME": str(work), "HOME": str(work)})
+            assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
+            cls.results[which] = json.loads(run.stdout.strip().splitlines()[-1])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def test_it_leaves_only_what_the_person_has_not_made_theirs(self):
+        out = self.results["release"]
+        left = {name: out[name]["left"] for name in out if name.startswith(("gone", "quit"))}
+        self.assertEqual(left, {
+            "gone": 1, "gone, window up": 0, "gone, opened once": 0, "gone, the person's app": 0,
+            "gone, opened while recording": 0,
+            "quit": 1, "quit, window Deban brought up": 1, "quit, opened": 0, "quit, the person's app": 0,
+        })
+        self.assertEqual(out["words"], ["gone", "quit"])
+
+    def test_the_service_is_told_the_person_opened_it(self):
+        out = self.results["release"]
+        self.assertEqual(out["gone, opened once"]["told"], ["person"])
+        self.assertEqual(out["opened, the person's app"]["told"], [])
+        self.assertEqual(out["early"], ["person"])
+
+    def test_the_notification_says_everything_so_far_is_kept(self):
+        notes = self.results["release"]["asked"]["notes"]
+        self.assertEqual(len(notes), 4)
+        for (title, body), kept in zip(notes, ("everything recorded until then is kept", "停之前录到的都会保存",
+                                               "停止前錄到的都會保存", "終了までに録音した内容はすべて保存されます")):
+            self.assertTrue(title)
+            self.assertIn(kept, body)
+
+    def test_each_build_keeps_to_its_own_names_and_the_released_one_to_the_old(self):
+        self.assertEqual(self.results["release"]["names"], ["app.deban.desktop.open-for-orca", "Deban-Desktop"])
+        self.assertEqual(self.results["trial"]["names"],
+                         ["app.deban.desktop.trial.open-for-orca", "Deban-Desktop-Trial"])
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("appendingPathComponent(Orca.supportFolder, isDirectory: true)", shell)
+        self.assertNotIn('"Deban-Desktop"', shell)
+
+
+if __name__ == "__main__":
+    unittest.main()

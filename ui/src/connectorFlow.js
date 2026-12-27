@@ -20,6 +20,19 @@ export async function answerStart(io, id) {
   return io.post(`/connector/start/${id}/confirm`, {})
 }
 
+// Nobody may be at the computer: only a button answers. Dismissed is no answer.
+export async function answerStill(io, still) {
+  const answer = await io.ask('connector-still', still)
+  if (answer?.ok === true) return io.post('/meeting/end', {})
+  if (answer?.ok === false) return io.post('/connector/still-there', {})
+}
+
+export async function answerAway(io, away) {
+  const answer = await io.ask('connector-away', away)
+  if (answer?.ok === true) return io.post('/meeting/end', {})
+  if (answer?.ok === false) return io.post('/connector/away-seen', {})
+}
+
 export async function answerPair(io, pair) {
   const answer = await io.ask('connector-pair', pair)
   return io.post(`/connector/pair/${pair.id}/${answer?.ok === true ? 'approve' : 'deny'}`, {})

@@ -2,8 +2,8 @@
 earlier run to finish writing.
 
 The app keeps a pipe open to this process (MC_PARENT_PIPE). The line "orca" means
-the plugin asked for Deban while it was running; any other line means the app is
-quitting; the pipe closing means the app is gone, however it went. The other way,
+the plugin asked for Deban while it was running, "person" that the person opened
+a Deban the plugin had started; any other line means the app is quitting; the pipe closing means the app is gone, however it went. The other way,
 the Mac app reads this process's output for the two words it is told with
 (tell_app). Only the app and what it started hold either end."""
 import html
@@ -94,16 +94,17 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
-def when_told_to_quit(then, asked_for_the_plugin=lambda: None):
+def when_told_to_quit(then, asked_for_the_plugin=lambda: None, opened_by_person=lambda: None):
     def watch():
         try:
             for line in _lines():
-                if line.strip() != b"orca":
+                heard = {b"orca": asked_for_the_plugin, b"person": opened_by_person}.get(line.strip())
+                if heard is None:
                     break
                 try:
-                    asked_for_the_plugin()
+                    heard()
                 except Exception:  # never a reason to quit
-                    logging.getLogger("server.shell").exception("the plugin's request could not be taken")
+                    logging.getLogger("server.shell").exception("a word from the app could not be taken")
         finally:
             then()
     threading.Thread(target=watch, daemon=True, name="shell-pipe").start()

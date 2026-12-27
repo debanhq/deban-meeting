@@ -1,4 +1,4 @@
-// The questions a connected app raises. Beside <App/>, not inside it, so they
+// The questions a connected app raises, and those raised when it has gone. Beside <App/>, not inside it, so they
 // also appear over the first-run page. For someone with no connected app this
 // draws nothing.
 //
@@ -11,14 +11,15 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from '../api.js'
 import { T, getUiLang } from '../i18n.js'
 import { isImeKey } from '../keyboard.js'
-import { answerPair, answerStart } from '../connectorFlow.js'
+import { answerAway, answerPair, answerStart, answerStill } from '../connectorFlow.js'
 import { answerSoundQuestions, macBridge } from '../macShell.js'
 import { connectorText } from '../connectorStrings.js'
 
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
 
 const ARM_MS = 1000
-const NOTICES = ['taken', 'not_saved', 'revoke_unsaved']
+const NOTICES = ['taken', 'not_saved', 'revoke_unsaved', 'unattended_ended']
+const asked = (state) => [state.start?.id, state.pair?.id, state.still?.id, state.away?.id]
 
 // Whether anything of Deban's own lies over the card: its corners and its buttons.
 function covered(card) {
@@ -42,6 +43,13 @@ function words(kind, data) {
   if (kind === 'voiceprint') {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
   }
+  if (kind === 'connector-still') {
+    return { title: CT('conStillTitle'), body: [CT('conStillBody', data.minutes)], no: CT('conStillGo'), ok: CT('conStillEnd') }
+  }
+  if (kind === 'connector-away') {
+    return { title: CT(data.paused ? 'conAwayPausedTitle' : 'conAwayTitle'), body: [CT(data.paused ? 'conAwayPausedBody' : 'conAwayBody')], no: CT('conCompetingOk'), ok: CT('conStillEnd') }
+  }
+  if (kind === 'unattended_ended') return { title: CT('conEndedTitle'), body: [CT('conEndedBody')], ok: CT('conCompetingOk') }
   if (kind === 'taken') return { title: CT('conCompetingTitle'), body: [CT('conTaken')], ok: CT('conCompetingOk') }
   if (kind === 'not_saved') return { title: CT('conCompetingTitle'), body: [CT('conNotSaved')], ok: CT('conCompetingOk') }
   if (kind === 'revoke_unsaved') return { title: CT('conUnsavedTitle'), body: [CT('conRevokeUnsaved')], ok: CT('conCompetingOk') }
@@ -68,10 +76,10 @@ export default function ConnectorHost() {
   const refresh = useCallback(async () => {
     const state = await api('/connector/state', { quiet: true })
     if (!state) return
-    const current = state.start?.id || state.pair?.id || null
+    const current = asked(state).find(Boolean) || null
     if (handling.current) {
       // Run out, withdrawn or gone: take the question away. No answer is sent.
-      if (![state.start?.id, state.pair?.id].includes(handling.current)) { handling.current = 'gone'; close(null) }
+      if (!asked(state).includes(handling.current)) { handling.current = 'gone'; close(null) }
       return
     }
     if (state.notice !== told.current) told.current = ''
@@ -99,7 +107,9 @@ export default function ConnectorHost() {
     }
     try {
       if (state.start) await answerStart(io, state.start.id)
-      else await answerPair(io, state.pair)
+      else if (state.pair) await answerPair(io, state.pair)
+      else if (state.still) await answerStill(io, state.still)
+      else await answerAway(io, state.away)
     } finally {
       handling.current = null
       void refresh()

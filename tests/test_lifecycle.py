@@ -1,0 +1,538 @@
+"""What Deban does when the plugin goes quiet, when it leaves, the plugin's "quit",
+and the speech model that waits for a click.
+
+Time, the computer's idle time and the words to the Mac app are stood in for;
+the requests are real signed ones to the real service (see test_connector.py).
+"""
+import unittest
+
+from test_connector import Case
+
+SETUP = r"""
+class T:
+    now, wall, idle = 1000.0, 5_000_000.0, 0.0
+life = it.lifecycle
+life.start = lambda: None            # ticked by hand here
+life.clock, life.wall, life.idle = lambda: T.now, lambda: T.wall, lambda: T.idle
+told = []
+it._tell = told.append               # what the Mac app would be told
+
+def later(seconds, heard=False, step=2):
+    # The watch looks every `step` seconds; `heard`: the plugin asks every 30 s meanwhile.
+    passed, since = 0, 0
+    while passed < seconds:
+        d = min(step, seconds - passed)
+        T.now += d; T.wall += d; passed += d; since += d
+        if heard and since >= 30:
+            life.heard(); since = 0
+        life.tick()
+
+def asleep(hours):
+    # The wall clock goes on; the awake clock does not.
+    T.wall += hours * 3600
+    later(2)
+
+def leaving():
+    return [w for w in told if w in ("gone", "quit")]
+
+def plugin_meeting():
+    who = pair()
+    uuid = start(who)
+    say(uuid, "a line")
+    told.clear()
+    life.heard(); life.tick()
+    return who, uuid
+
+def own_meeting():
+    assert window.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
+    told.clear()
+
+def seen():
+    s = state()
+    return s.get("away"), s.get("still")
+"""
+
+
+class LeaveCase(Case):
+    def run_life(self, code):
+        return self.run_app(SETUP + code)
+
+
+class LeavingTests(LeaveCase):
+    def test_leaves_three_minutes_after_the_plugin_stops_asking_and_not_before(self):
+        out = self.run_life("""
+life.for_plugin = True
+pair(); life.tick()
+later(600, heard=True); connected = leaving()[:]
+later(178); early = leaving()[:]
+later(4)                                  # Orca quit, or the plugin turned off
+print(json.dumps([connected, early, leaving()]))
+""")
+        self.assertEqual(out, [[], [], ["gone"]])
+
+    def test_an_update_of_the_plugin_or_a_short_break_counts_for_nothing(self):
+        out = self.run_life("""
+life.for_plugin = True
+pair(); life.tick()
+later(8); life.heard()                     # the plugin restarted after an update
+for _ in range(5):
+    later(170); life.heard()               # away nearly long enough, and back: from nothing again
+print(json.dumps(leaving()))
+""")
+        self.assertEqual(out, [])
+
+    def test_a_sleeping_computer_is_not_the_plugin_gone(self):
+        out = self.run_life("""
+life.for_plugin = True
+pair(); life.tick()
+asleep(8); later(60)
+print(json.dumps(leaving()))
+""")
+        self.assertEqual(out, [])
+        # What makes that so for real: the clock the watch reads does not run while the Mac sleeps.
+        real = self.run_life("""
+from app.lifecycle import Lifecycle
+print(json.dumps([Lifecycle(it).clock is time.monotonic, time.get_clock_info("monotonic").implementation, sys.platform]))
+""")
+        self.assertTrue(real[0])
+        if real[2] == "darwin":
+            self.assertIn("mach_absolute_time", real[1])
+
+    def test_only_a_deban_the_plugin_started_and_the_person_never_opened(self):
+        out = self.run_life("""
+pair(); life.tick()
+later(1000); theirs = leaving()[:]        # the person started it
+life.for_plugin = True
+life.person_opened()                       # opened from the Dock in between
+later(1000)
+print(json.dumps([theirs, leaving(), life.quittable()]))
+""")
+        self.assertEqual(out, [[], [], False])
+
+    def test_stays_while_anything_is_going_on(self):
+        out = self.run_life("""
+life.for_plugin = True
+pair(); life.tick()
+results = {}
+def held(name, begin, end):
+    told.clear(); life.said_leave = None
+    begin(); later(400); results[name] = [leaving()[:]]
+    end(); later(40); results[name].append(bool(leaving()))
+held("own meeting", own_meeting, lambda: (window.post("/api/meeting/end"), time.sleep(.3), pipeline.archiving_ids.clear()))
+held("finishing", lambda: pipeline.archiving_ids.add(99), pipeline.archiving_ids.clear)
+held("judging", lambda: it.watching.add("x"), it.watching.clear)
+held("model", lambda: pipeline._model_lock.acquire(), lambda: pipeline._model_lock.release())
+held("tidying", lambda: setattr(pipeline, "tidying", True), lambda: setattr(pipeline, "tidying", False))
+held("upgrading", lambda: setattr(pipeline, "upgrading_since", 1.0), lambda: setattr(pipeline, "upgrading_since", None))
+held("starting", lambda: setattr(pipeline, "ready", False), lambda: setattr(pipeline, "ready", True))
+print(json.dumps(results))
+""")
+        self.assertEqual(out, {name: [[], True] for name in
+                               ("own meeting", "finishing", "judging", "model", "tidying", "upgrading", "starting")})
+
+    def test_stays_while_a_question_waits_in_the_window(self):
+        out = self.run_life("""
+life.for_plugin = True
+it.open(); life.heard()
+begin_pairing(); life.tick()
+T.now += 500; T.wall += 500; life.tick()
+while_pairing = leaving()[:]
+window.post("/api/connector/pair/%s/deny" % state()["pair"]["id"]); window.post("/api/connector/ask-again")
+who = pair(); told.clear()
+ask_start(who); life.tick()
+T.now += 500; T.wall += 500; life.tick()
+while_start = leaving()[:]
+it.request["expires"] = time.time() - 1     # it runs out unanswered
+later(4)
+print(json.dumps([while_pairing, while_start, leaving()]))
+""")
+        self.assertEqual(out, [[], [], ["gone"]])
+
+
+class MeetingLeftBehindTests(LeaveCase):
+    def test_after_a_minute_the_window_says_so_once_and_recording_goes_on(self):
+        out = self.run_life("""
+life.for_plugin = True
+who, uuid = plugin_meeting()
+later(600, heard=True); connected = [told[:], seen()]
+later(58); early = told[:]
+later(4); first = [told[:], seen()]
+later(600); again = told[:]
+T.idle = 0
+print(json.dumps([connected, early, first[0], first[1][0]["paused"], again, pipeline.state, leaving()]))
+""")
+        self.assertEqual(out, [[[], [None, None]], [], ["show"], False, ["show"], "recording", []])
+
+    def test_the_plugin_coming_back_takes_the_notice_away_and_the_next_break_says_it_again(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+later(70); first = seen()[0]["id"]
+ask(who, "GET", "/v1/status"); later(2); back = seen()[0]
+later(70); second = seen()[0]["id"]
+print(json.dumps([back, first != second, told]))
+""")
+        self.assertEqual(out, [None, True, ["show", "show"]])
+
+    def test_a_paused_meeting_is_said_to_be_paused_and_stays(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+ask(who, "POST", f"/v1/meeting/{uuid}/pause", {})
+later(70)
+print(json.dumps([seen()[0]["paused"], pipeline.state]))
+""")
+        self.assertEqual(out, [True, "paused"])
+
+    def test_the_persons_own_meeting_and_a_disconnect_in_deban_bring_nothing_up(self):
+        out = self.run_life("""
+T.idle = 100000
+pair(); own_meeting(); later(5 * 3600, step=30); own = [told[:], seen()]
+window.post("/api/meeting/end"); time.sleep(.3)
+window.post("/api/connector/disconnect"); window.post("/api/connector/ask-again")
+who, uuid = plugin_meeting()
+window.post("/api/connector/disconnect"); told.clear()
+later(70)
+print(json.dumps([own, told, seen(), pipeline.state]))
+""")
+        self.assertEqual(out, [[[], [None, None]], [], [None, None], "recording"])
+
+    def test_it_can_be_seen_and_put_away_or_ended_there(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+later(70)
+window.post("/api/connector/away-seen"); put_away = [seen()[0], pipeline.state]
+ask(who, "GET", "/v1/status"); later(2); later(70)
+window.post("/api/meeting/end"); later(2)
+print(json.dumps([put_away, seen(), settled(who, uuid)["state"]]))
+""")
+        self.assertEqual(out, [[None, "recording"], [None, None], "final"])
+
+
+class UnattendedTests(LeaveCase):
+    def test_three_hours_recorded_and_an_hour_untouched_are_both_needed(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 3599
+later(4 * 3600, step=30); busy = seen()[1]
+T.idle = 3600
+later(30)
+print(json.dumps([busy, bool(seen()[1]), seen()[0], told, pipeline.state]))
+""")
+        self.assertEqual(out[:3], [None, True, None])
+        self.assertEqual(out[3][:2], ["show", "show"])
+        self.assertTrue(out[3][2].startswith("ask-"), out[3])
+        self.assertEqual(out[4], "recording")
+
+    def test_not_a_moment_before_three_hours_and_paused_time_does_not_count(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3600, step=30)
+ask(who, "POST", f"/v1/meeting/{uuid}/pause", {}); life.heard()
+later(5 * 3600, step=30)
+ask(who, "POST", f"/v1/meeting/{uuid}/resume", {})
+later(2 * 3600 - 60, step=30); early = seen()[1]
+later(90, step=30)
+print(json.dumps([early, bool(seen()[1])]))
+""")
+        self.assertEqual(out, [None, True])
+
+    def test_sleep_is_not_recording(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(600); asleep(10); later(600)
+print(json.dumps(seen()[1]))
+""")
+        self.assertIsNone(out)
+
+    def test_never_while_the_plugin_is_there(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(6 * 3600, heard=True, step=30)
+print(json.dumps([told, seen(), pipeline.state]))
+""")
+        self.assertEqual(out, [[], [None, None], "recording"])
+
+    def test_no_answer_in_ten_minutes_ends_and_saves_it(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3 * 3600 + 2, step=30)
+asked = bool(seen()[1])
+later(596); before = pipeline.state
+later(8)
+view = settled(who, uuid)
+print(json.dumps([asked, before, pipeline.state, view["state"], view["complete"], len(view["lines"]),
+                  state()["notice"], seen()]))
+""")
+        self.assertEqual(out, [True, "recording", "idle", "final", True, 1, "unattended_ended", [None, None]])
+
+    def test_keep_recording_asks_again_only_after_two_hours(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3 * 3600 + 2, step=30)
+answered = window.post("/api/connector/still-there").status_code
+later(2 * 3600 - 60, step=30); quiet = [seen()[1], pipeline.state]
+later(90, step=30)
+print(json.dumps([answered, quiet, bool(seen()[1]), pipeline.state, window.post("/api/connector/still-there").status_code]))
+""")
+        self.assertEqual(out, [200, [None, "recording"], True, "recording", 200])
+
+    def test_the_plugin_coming_back_or_a_pause_in_deban_withdraws_the_question(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3 * 3600 + 2, step=30)
+ask(who, "GET", "/v1/status"); later(2); back = seen()[1]
+later(900, heard=True); still_on = pipeline.state
+later(62); again = bool(seen()[1])
+window.post("/api/meeting/pause"); later(2); paused = seen()[1]
+later(900)
+print(json.dumps([back, still_on, again, paused, pipeline.state]))
+""")
+        self.assertEqual(out, [None, "recording", True, None, "paused"])
+
+    def test_after_sleep_the_question_gets_its_ten_minutes_again(self):
+        out = self.run_life("""
+who, uuid = plugin_meeting()
+T.idle = 100000
+later(3 * 3600 + 2, step=30)
+later(590); asleep(9)
+later(590); after = pipeline.state
+later(20)
+print(json.dumps([after, pipeline.state]))
+""")
+        self.assertEqual(out, ["recording", "idle"])
+
+    def test_the_computers_idle_time_can_be_read(self):
+        out = self.run_life("""
+from app.lifecycle import system_idle_seconds
+print(json.dumps(system_idle_seconds()))
+""")
+        self.assertGreaterEqual(out, 0)
+        self.assertLess(out, 90 * 86400)
+
+
+class QuitTests(LeaveCase):
+    def test_refused_for_a_deban_that_is_the_persons(self):
+        out = self.run_life("""
+who = pair()
+not_started = ask(who, "POST", "/v1/quit", {})
+life.for_plugin = True
+quittable = ask(who, "GET", "/v1/status")[1]["quittable"]
+own_meeting()
+own = ask(who, "POST", "/v1/quit", {})
+recording = pipeline.state
+window.post("/api/meeting/end"); time.sleep(.3)
+life.person_opened()
+opened = [ask(who, "POST", "/v1/quit", {}), ask(who, "GET", "/v1/status")[1]["quittable"]]
+later(60)
+unsigned = raw("POST", "/v1/quit", {})[0]
+print(json.dumps([not_started, quittable, own, recording, opened, leaving(), unsigned]))
+""")
+        self.assertEqual(out, [[409, {"error": "not_yours"}], True, [409, {"error": "in_use"}], "recording",
+                               [[409, {"error": "in_use"}], False], [], 401])
+
+    def test_ends_the_meeting_waits_for_it_to_be_saved_then_leaves(self):
+        out = self.run_life("""
+life.for_plugin = True
+who, uuid = plugin_meeting()
+window.post("/api/meeting/pause")                  # even one the person paused: the plugin may end it
+gate = threading.Event()
+write = pipeline._write_recording
+def slowly(*a):
+    gate.wait(20); return write(*a)
+pipeline._write_recording = slowly
+answer = ask(who, "POST", "/v1/quit", {})
+again = ask(who, "POST", "/v1/quit", {})
+later(120, heard=True); finishing = [leaving(), ask(who, "GET", "/v1/meeting/" + uuid)[1]["state"]]
+gate.set(); view = settled(who, uuid)
+later(8); reading = leaving()[:]
+later(6)
+print(json.dumps([answer, again, finishing, view["state"], reading, leaving()]))
+""")
+        self.assertEqual(out, [[200, {"state": "quitting"}], [200, {"state": "quitting"}], [[], "finishing"],
+                               "final", [], ["quit"]])
+
+    def test_withdraws_its_own_waiting_question_and_does_not_wait_for_the_model(self):
+        out = self.run_life("""
+life.for_plugin = True
+who = pair(); told.clear()
+request = ask_start(who)
+pipeline._model_lock.acquire()
+answer = ask(who, "POST", "/v1/quit", {})[0]
+withdrawn = request_status(who, request)
+later(14)
+print(json.dumps([answer, withdrawn, state()["start"], leaving()]))
+""")
+        self.assertEqual(out, [200, "cancelled", None, ["quit"]])
+
+    def test_a_new_start_or_a_meeting_of_the_persons_takes_it_back(self):
+        out = self.run_life("""
+life.for_plugin = True
+who = pair(); told.clear()
+ask(who, "POST", "/v1/quit", {})
+ask_start(who); wanted = life.quit_wanted
+window.post("/api/connector/start/%s/cancel" % state()["start"]["id"])
+it.quiet_until = 0
+ask(who, "POST", "/v1/quit", {})
+own_meeting(); later(20, heard=True)
+window.post("/api/meeting/end"); time.sleep(.5); later(20, heard=True)
+it.request = {"id": "0" * 32, "connection": who[0], "status": "starting", "expires": time.time() + 60}
+being_made = ask(who, "POST", "/v1/quit", {})
+print(json.dumps([wanted, leaving(), being_made]))
+""")
+        self.assertEqual(out, [False, [], [409, {"error": "not_now"}]])
+
+
+FAKE_MODELS = r"""
+import urllib.request
+from app import models
+fetched = []
+def offline(request, *a, **k):
+    fetched.append([request.full_url.split("/resolve/")[0].rsplit("/", 1)[-1], request.headers.get("Range")])
+    raise OSError("no network in a test")
+models.urllib.request.urlopen = offline
+contents = {"config.json": b"c" * 10, "model.bin": b"m" * 100}
+models.SHA256[models.WHISPER] = {n: hashlib.sha256(v).hexdigest() for n, v in contents.items()}
+models.FILES[models.WHISPER] = tuple(contents)
+models.SIZES.clear(); models.SIZES.update({n: len(v) for n, v in contents.items()})
+folder = models.local_dir(models.WHISPER)
+def warmup():
+    models.ensure(models.WHISPER)          # the real fetching; only loading the model is stood in for
+    pipeline.asr.engine = object()
+pipeline.asr.warmup = warmup
+pipeline.asr.engine = None
+meeting_pipeline.preload_vad = lambda: None
+
+def quiet():
+    for _ in range(400):
+        time.sleep(.02)
+        if not pipeline._model_lock.locked():
+            time.sleep(.05)
+            if not pipeline._model_lock.locked():
+                return
+def status(who):
+    return ask(who, "GET", "/v1/status")[1]
+"""
+
+
+class ModelTests(LeaveCase):
+    def run_models(self, code):
+        return self.run_life(FAKE_MODELS + code)
+
+    def test_nothing_is_fetched_until_the_click_in_the_plugin(self):
+        out = self.run_models("""
+pipeline.downloads_held = True
+who = pair()
+pipeline.prepare_models(); quiet()
+waiting = [fetched[:], status(who), window.get("/api/models/status").json()["waiting"]]
+answer = ask(who, "POST", "/v1/models/download", {})[0]
+time.sleep(.3); quiet()
+print(json.dumps([waiting, answer, [f[0] for f in fetched], status(who)["models"]["state"]]))
+""")
+        (nothing, before, shown), answer, after, state = out
+        self.assertEqual(nothing, [])
+        self.assertEqual((before["ready"], before["models"]), (False, {"state": "waiting", "done": 0, "total": 110}))
+        self.assertTrue(shown)
+        self.assertEqual((answer, after, state), (200, ["faster-whisper-small"], "failed"))
+
+    def test_half_fetched_shows_what_is_there_and_goes_on_from_it(self):
+        out = self.run_models("""
+folder.mkdir(parents=True)
+(folder / "config.json").write_bytes(contents["config.json"])
+(folder / "model.bin.part").write_bytes(b"m" * 40)
+pipeline.downloads_held = True
+who = pair()
+pipeline.prepare_models(); quiet()
+held = [fetched[:], status(who)["models"]]
+ask(who, "POST", "/v1/models/download", {}); time.sleep(.3); quiet()
+print(json.dumps([held, fetched]))
+""")
+        self.assertEqual(out, [[[], {"state": "waiting", "done": 50, "total": 110}],
+                               [["faster-whisper-small", "bytes=40-"]]])
+
+    def test_progress_while_it_comes(self):
+        out = self.run_models("""
+gate = threading.Event()
+def slowly(url, dest, key=""):
+    dest.with_suffix(dest.suffix + ".part").write_bytes(b"c" * 4)
+    models._progress(key, done=4, total=10)
+    gate.wait(20); raise OSError("stopped")
+models._fetch = slowly
+pipeline.downloads_held = True
+who = pair()
+pipeline.prepare_models(); quiet()
+ask(who, "POST", "/v1/models/download", {}); time.sleep(.5)
+coming = status(who)["models"]
+gate.set(); quiet()
+print(json.dumps(coming))
+""")
+        self.assertEqual(out, {"state": "downloading", "done": 4, "total": 110})
+
+    def test_what_is_already_there_is_loaded_without_a_click_and_without_the_network(self):
+        out = self.run_models("""
+folder.mkdir(parents=True)
+for name, content in contents.items():
+    (folder / name).write_bytes(content)          # there, but not yet marked by this version
+pipeline.downloads_held = True
+who = pair()
+pipeline.prepare_models(); quiet()
+print(json.dumps([fetched, status(who)["models"]["state"], status(who)["ready"]]))
+""")
+        self.assertEqual(out, [[], "ready", True])
+
+    def test_opening_deban_or_asking_in_its_window_fetches_as_ever(self):
+        for release in ("life.person_opened()", "window.post('/api/models/prepare')"):
+            out = self.run_models("""
+pipeline.downloads_held = True
+pipeline.prepare_models(); quiet()
+before = len(fetched)
+%s; time.sleep(.3); quiet()
+print(json.dumps([before, len(fetched), pipeline.downloads_held]))
+""" % release)
+            self.assertEqual(out, [0, 1, False], release)
+
+    def test_a_click_while_the_held_try_is_still_looking_is_not_lost(self):
+        out = self.run_models("""
+gate = threading.Event()
+look = models.needs_fetch
+def slowly(repo):
+    gate.wait(20); return look(repo)
+models.needs_fetch = slowly
+pipeline.downloads_held = True
+pipeline.prepare_models()
+pipeline.release_downloads()
+models.needs_fetch = look
+gate.set(); time.sleep(.3); quiet()
+print(json.dumps(len(fetched)))
+""")
+        self.assertEqual(out, 1)
+
+    def test_an_ordinary_start_fetches_at_once_and_agreeing_to_voices_waits_too(self):
+        out = self.run_models("""
+pipeline.prepare_models(); quiet()
+ordinary = len(fetched)
+consent.set_voiceprint(True)
+pipeline.asr.engine = object(); fetched.clear()
+pipeline.downloads_held = True
+pipeline.prepare_models(); quiet()
+held = fetched[:]
+pipeline.downloads_held = False
+pipeline.prepare_models(); quiet()
+print(json.dumps([ordinary, held, [f[0] for f in fetched]]))
+""")
+        self.assertEqual(out, [1, [], ["spkrec-ecapa-voxceleb"]])
+
+    def test_the_sizes_said_are_the_models(self):
+        import json
+        import pathlib
+        from app import models
+        recorded = json.loads((pathlib.Path(__file__).resolve().parents[1] / "scripts/model_sizes.json").read_text())
+        self.assertEqual(models.SIZES, recorded[f"{models.WHISPER}@{models.REVISIONS[models.WHISPER]}"])
+
+
+if __name__ == "__main__":
+    unittest.main()
