@@ -144,6 +144,12 @@ export default function App() {
   const [llmOn, setLlmOn] = useState(false)
   const [llmError, setLlmError] = useState('')
   const [alertMissed, setAlertMissed] = useState('')
+  const [thinkLess, setThinkLess] = useState(false)  // a missed alert that the "think less" switch could help
+  const [llmLocal, setLlmLocal] = useState(true)
+  const [sysHeard, setSysHeard] = useState(null)  // sound from the computer in this meeting; null: not known
+  const [micProblem, setMicProblem] = useState(null)  // why the user's voice is not being recorded (desktop)
+  const [micLost, setMicLost] = useState(false)  // the browser's microphone stopped during the meeting
+  const [summarizing, setSummarizing] = useState([])
   const [ready, setReady] = useState(false)
   const [modelProg, setModelProg] = useState(null)
   useEffect(() => {
@@ -218,6 +224,11 @@ export default function App() {
           if ('title' in ev) setLiveTitle(ev.title || '')
           if ('llm_on' in ev) setLlmOn(ev.llm_on !== false)
           if ('llm_error' in ev) setLlmError(ev.llm_error || '')
+          if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
+          if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
+          if ('mic_problem' in ev) setMicProblem(ev.mic_problem || null)
+          if ('summarizing' in ev) setSummarizing(ev.summarizing || [])
+          if (ev.mode === 'idle') setMicLost(false)
           if ('ai_notice_pending' in ev) setAiPending(!!ev.ai_notice_pending)
           if ('tidying' in ev) setTidying(!!ev.tidying)
           if ('archiving' in ev) setArchiving(ev.archiving.length > 0)
@@ -250,8 +261,8 @@ export default function App() {
             setWarning((known) => known === 'stalled' ? known : ev.warning)  // the page saw the cause itself
             setToast('')
           } else {
-            setToast(T('archivedDone'))
-            setTimeout(() => setToast(''), 4000)
+            setToast(T(ev.summary_failed ? 'summaryFailedToast' : 'archivedDone'))
+            setTimeout(() => setToast(''), ev.summary_failed ? 9000 : 4000)
           }
           setHistTick((t) => t + 1)
           break
@@ -260,10 +271,11 @@ export default function App() {
           if (ev.text === 'audio_lost') flash(window.__DEBAN_DESKTOP__ === true ? 'desktopAudioLost' : 'captureLost')
           break
         case 'reset':
-          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed('')
+          setUtts([]); setIvs([]); setCurrentIv(null); setSuggests({}); setAlertMissed(''); setThinkLess(false); setMicLost(false)
           break
         case 'alert_missed':
           setAlertMissed(ev.reason || 'error')
+          setThinkLess(!!ev.think_less)
           break
         case 'spk_suggest':
           setSuggests((m) => ({ ...m, [ev.spk]: { member: ev.member, name: ev.name } }))
@@ -374,7 +386,7 @@ export default function App() {
         const mic = !!opts.mic
         if (mic) {
           await candidate.enableMic(() => {
-            if (capture.current) void post('/meeting/mic', { on: false })
+            if (capture.current) { setMicLost(true); void post('/meeting/mic', { on: false }) }
           })
         }
         const result = await post('/meeting/start', { ...opts, consent: true })
@@ -407,10 +419,12 @@ export default function App() {
       const active = capture.current
       if (!active) return
       try {
-        if (on) await active.enableMic(() => void post('/meeting/mic', { on: false }))
+        if (on) await active.enableMic(() => { setMicLost(true); void post('/meeting/mic', { on: false }) })
         else active.disableMic()
+        setMicLost(false)
         if (capture.current === active) await post('/meeting/mic', { on })
       } catch {
+        if (on) setMicLost(true)
         flash('captureMicDenied')
       }
     },
@@ -542,11 +556,12 @@ export default function App() {
           {view === 'live' && (
             <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed}
+                  thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
                   showIv={(iv) => setCurrentIv(iv)} />
           )}
-          {view === 'history' && <History onRenamed={onRenamed} mode={mode} histTick={histTick} openId={histOpenId} onOpened={() => setHistOpenId(null)} openIv={histOpenIv} onOpenedIv={() => setHistOpenIv(null)} listHidden={histListHidden} />}
+          {view === 'history' && <History onRenamed={onRenamed} mode={mode} histTick={histTick} openId={histOpenId} onOpened={() => setHistOpenId(null)} openIv={histOpenIv} onOpenedIv={() => setHistOpenIv(null)} listHidden={histListHidden} summarizing={summarizing} llmLocal={llmLocal} />}
           {view === 'library' && <Library />}
           {view === 'people' && <People />}
           {settingsOpen && (

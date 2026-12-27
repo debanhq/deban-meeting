@@ -8,6 +8,8 @@ log = logging.getLogger("audio.desktop")
 
 
 class DesktopCapture:
+    MIC_CHECK_SEC = 2.0
+
     def __init__(self, pipeline):
         self.pipeline = pipeline
         self._lock = threading.Lock()
@@ -36,11 +38,20 @@ class DesktopCapture:
         except Exception:
             log.exception("Unable to stop native audio capture")
 
+    def _watch_mic(self, meeting_id, source, stop):
+        while not stop.wait(self.MIC_CHECK_SEC):
+            try:
+                self.pipeline.check_mic(meeting_id, source.mic_problem())
+            except Exception:
+                log.exception("Unable to check the microphone")
+
     def _run(self, meeting_id, source, stop):
         try:
             if stop.is_set():
                 return
             source.start()
+            threading.Thread(target=self._watch_mic, args=(meeting_id, source, stop),
+                             name="desktop-mic", daemon=True).start()
             while not stop.is_set():
                 block = source.read()
                 if block is None:

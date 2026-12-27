@@ -171,10 +171,10 @@ answer["content"] = {"summary": ["plain", {"text": "良い", "uid": uid, "owner"
 summary, todos, decisions = pipeline._final_summary(mid)
 answer["content"] = ["not", "an", "object"]
 print(json.dumps([[i["text"] for i in summary], summary[1].get("owner"), [(i["text"], i.get("owner"), i.get("src")) for i in todos],
-                  [i["text"] for i in decisions], pipeline._final_summary(mid)]))
+                  [i["text"] for i in decisions], pipeline._summary_or_reason(mid, None)]))
 """)
         self.assertEqual(out, [["plain", "良い", "一つ 二つ"], "田村 林", [["資料を作る", None, "a"], ["nested", None, None]],
-                               ["not a list"], [[], [], []]])
+                               ["not a list"], [[], [], [], "no_usable_answer"]])
 
     def test_bare_sentences_in_the_summary_are_kept_without_a_source(self):
         out = self.run_more("""

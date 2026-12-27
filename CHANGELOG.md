@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.4
+
+- **AI models that think for a long time before answering.** Requests you are waiting for (alerts, suggested replies and translations) now ask the model to think less, on Anthropic, DeepSeek, Gemini and Kimi. For your own OpenAI-compatible server, turn on **Think less, answer sooner** under **Settings → AI connection**. A service that does not accept the setting is asked again without it. Answers may be less thorough. Summaries are not affected.
+- The default Kimi model is now `kimi-k3`; Moonshot has retired `kimi-k2.5`. A connection you saved earlier keeps its model: change it in Settings.
+- When an alert cannot be produced, a note says so for the whole meeting, also for a call by name whose card has already been replaced by a newer one.
+- A suggested reply in another attitude that does not arrive now says so, during the meeting and in History, instead of staying at “generating”.
+- **A meeting summary that fails now says why and what you can do, with a button to make it again.** The transcript and recording are not affected. Before, the meeting was reported as saved and the summary was simply missing.
+- **A meeting tells you when your own voice is not being recorded,** for example because the system refuses the microphone, or because it stops during the meeting.
+- Windows: Deban now also reads the switch “Let apps access your microphone”. With it off, the microphone could not be used and nothing said so; only the other side was recorded.
+- After 30 seconds without captions, the meeting says whether any sound is arriving from the computer and what to check.
+- Ending a meeting in which nothing was said now says that no speech was recorded, instead of “saved”. A recording is kept as before.
+- When the AI service cannot be reached, the message now says that Deban’s AI connection does not use the system proxy.
+
 ## 1.0.3
 
 - **Security: fixed a problem with access control of the service Deban runs on your computer. Updating is all you need to do.** Details: [GHSA-9cqj-4g4h-jqrx](https://github.com/debanhq/deban-meeting/security/advisories/GHSA-9cqj-4g4h-jqrx). If you run Deban from source, open the link printed in the terminal.
