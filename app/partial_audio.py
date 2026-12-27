@@ -30,6 +30,7 @@ import time
 import numpy as np
 
 from . import config
+from .audio.base import SAMPLE_RATE
 from .logging_setup import describe
 
 log = logging.getLogger("recorder")
@@ -214,6 +215,24 @@ def held() -> set:
             ids.add(meta["meeting_id"])
         elif named:
             ids.add(int(named[1]))
+    return ids
+
+
+def with_sound() -> set:
+    """The meetings whose copy still has something to make a recording from: a
+    second of sound or more, or a recording already written under the name it notes."""
+    ids = set()
+    for folder, meta in pending():
+        if not meta:
+            continue
+        try:
+            sizes = [(folder / f"{c}.s16").stat().st_size for c in CHANNELS if (folder / f"{c}.s16").exists()]
+            final = meta.get("final")
+            if max(sizes, default=0) >= 2 * SAMPLE_RATE or \
+                    (final and (config.DATA_DIR / "audio" / pathlib.PurePath(str(final)).name).is_file()):
+                ids.add(meta["meeting_id"])
+        except OSError:
+            ids.add(meta["meeting_id"])  # it is there, and cannot be looked at
     return ids
 
 

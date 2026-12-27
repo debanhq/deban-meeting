@@ -1058,7 +1058,7 @@ who = pair()
 def full(*a, **k): raise OSError(28, "No space left on device")
 def view(uuid):
     v = settled(who, uuid)
-    return [v["state"], v["complete"], v["recording_failed"]]
+    return [v["state"], v["complete"], v["recording_failed"], v["recording_in_copy"]]
 uuid = start(who); say(uuid, "x"); pipeline.end_meeting(by_user=True)
 results = [view(uuid)]
 time.sleep(0.3)
@@ -1075,10 +1075,17 @@ pipeline.end_meeting(by_user=True)
 view(uuid)
 db.insert("audio_segments", {"meeting_id": number(uuid), "path": "y.wav", "start_off": 0, "duration": 1})
 results.append(view(uuid))                              # only part came back
+time.sleep(0.3)
+config.update({"record_audio": True})                   # a running copy is kept
+uuid = start(who); say(uuid, "x")
+pipeline.recorder.feed("sys", np.zeros(32000, dtype="float32"))  # two seconds, in the running copy too
+pipeline.end_meeting(by_user=True)
+results.append(view(uuid))                              # not written, and the copy is there
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [["final", True, False], ["final", True, True], ["final", True, False],
-                               ["final", True, True]])
+        self.assertEqual(out, [["final", True, False, False], ["final", True, True, False],
+                               ["final", True, False, False], ["final", True, True, False],
+                               ["final", True, True, True]])
 
 
 class MissingSoundTests(Case):

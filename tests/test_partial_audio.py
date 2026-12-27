@@ -193,8 +193,8 @@ print(json.dumps([round(m["duration"], 1), round(m["ended_at"] - m["started_at"]
 """, data)
                 self.assertEqual(out, [expected, expected], record)
 
-    def test_said_lost_when_it_could_not_be_written_and_saved_once_the_copy_has_given_it_back(self):
-        # 1.0.4's notice and the running copy together: told at the time, taken back at the next start.
+    def test_said_kept_when_it_could_not_be_written_and_saved_once_the_copy_has_given_it_back(self):
+        # 1.0.4's notice and the running copy together.
         with tempfile.TemporaryDirectory() as folder:
             data = pathlib.Path(folder)
             now = self.run_app("""
@@ -208,7 +208,7 @@ time.sleep(.3)
 print(json.dumps([[n["id"] for n in client.get("/api/status").json()["recording_lost"]],
                   client.get(f"/api/meeting/{mid}").json()["recording"], client.get("/api/status").json()["not_saved"]]))
 """, data)
-            self.assertEqual(now, [[1], "lost", ""])          # once, and in 1.0.4's words
+            self.assertEqual(now, [[], "copy", "in_copy"])    # not called lost: the copy is there
             later = self.run_app("""
 boot()
 status = client.get("/api/status").json()
@@ -397,6 +397,73 @@ def told():
     status = client.get("/api/status").json()
     return [[n["id"] for n in status["recording_lost"]], status["not_saved"], status["unrecovered"]]
 """
+
+
+# What is said of the recording: the window's own warning, 1.0.4's notices, the
+# count of copies that could not be recovered, and History.
+SAID = """
+def said():
+    status = client.get("/api/status").json()
+    return [status["not_saved"], status["recording_lost"], status["unrecovered"],
+            client.get("/api/meeting/1").json()["recording"]]
+"""
+
+
+class CopyIsThereTests(Case):
+    """While the copy is there, the recording is not called unsaved."""
+
+    def test_at_the_end_at_a_start_that_cannot_recover_it_and_once_it_is_recovered(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            now = self.run_app(ONLY_A_COPY + SAID + """
+print(json.dumps(said()))
+""", data)
+            self.assertEqual(now, ["in_copy", [], 0, "copy"])
+            still_full = self.run_app(SAID + """
+import wave
+real = wave.open
+def full(*a, **k):
+    if len(a) > 1 and a[1] == "wb":
+        raise OSError(28, "No space left on device")
+    return real(*a, **k)
+wave.open = full
+boot()
+print(json.dumps([said(), bool(parts()), partial_audio.unsaved_note()]))
+""", data)
+            self.assertEqual(still_full, [["", [], 1, "copy"], True, None])   # said once, by the count
+            later = self.run_app(SAID + """
+boot()
+print(json.dumps([said(), parts()]))
+""", data)
+            self.assertEqual(later, [["", [], 0, "saved"], {}])
+
+    def test_closed_it_stays_closed_and_keeps_nothing_waiting(self):
+        out = self.run_app(ONLY_A_COPY + SAID + """
+client.post("/api/recording-warning/seen")
+print(json.dumps([said(), pipeline.unsaved_recording, partial_audio.unsaved_note()]))
+""")
+        self.assertEqual(out, [["", [], 0, "copy"], None, None])
+
+    def test_a_copy_that_had_stopped_says_what_is_missing_once_it_is_used_up(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            now = self.run_app(ONLY_A_COPY.replace("end()\n", "pipeline.recorder.unprotected = True\nend()\n") + SAID + """
+print(json.dumps(said()))
+""", data)
+            self.assertEqual(now, ["in_copy", [], 0, "copy"])
+            later = self.run_app(SAID + """
+boot()
+print(json.dumps(said()))
+""", data)
+            self.assertEqual(later, ["not_recorded", [], 0, "saved"])
+
+    def test_without_a_second_of_sound_in_the_copy_it_is_lost(self):
+        out = self.run_app(ONLY_A_COPY + SAID + """
+for channel in ("sys", "mic"):
+    os.truncate(unfinished / f"meeting-{mid}-0" / f"{channel}.s16", 100)
+print(json.dumps([said()[0], client.get("/api/meeting/1").json()["recording"]]))
+""")
+        self.assertEqual(out, ["not_recorded", "lost"])
 
 
 class DeletionTests(Case):

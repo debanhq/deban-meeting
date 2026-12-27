@@ -649,7 +649,7 @@ export default function App() {
           {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}</div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
-            {T(`ended_${notSaved}`)}
+            {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : T(`ended_${notSaved}`)}
             {' '}<button className="ghost" onClick={() => { setNotSaved(''); void post('/recording-warning/seen', {}) }} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>

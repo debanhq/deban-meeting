@@ -45,7 +45,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl, urlsplit
 
-from . import APP_VERSION, config, connector_store as store, db, identity, meetings, shell
+from . import APP_VERSION, config, connector_store as store, db, identity, meetings, partial_audio, shell
 from .events import bus
 from .lifecycle import Lifecycle
 from .logging_setup import describe
@@ -723,9 +723,12 @@ class Connector:
                 return own_name
             return pipeline.disp(number, mid) if running else names.get(number, "")
 
+        failed = self._recording_failed(row)
         out = {
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
-            "recording_failed": self._recording_failed(row),  # says nothing about the lines
+            "recording_failed": failed,  # says nothing about the lines
+            # Not there yet, and its running copy is: a later start tries again.
+            "recording_in_copy": failed and mid in partial_audio.with_sound(),
             "unsaved_lines": pipeline._unsaved_of(mid),  # said, and not yet in the database: being tried again
             "missing_audio": [part for part in (row.get("missing_audio") or "").split(",") if part],
             # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.

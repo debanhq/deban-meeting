@@ -983,14 +983,19 @@ class Pipeline:
 
     def recording_of(self, mid):
         """What can be said of a meeting's recording: "saved", "lost" (one was asked
-        for and was never written), or "" when neither is certain."""
+        for and was never written), "copy" (not written yet, and its running copy
+        is still there), or "" when none is certain."""
         written = self.written.get(mid)
         if mid == self.meeting_id or (written and not written.is_set()):
             return ""  # not due yet
         if mid in self.recording_lost:  # seen to fail, whatever the database can tell
-            return "lost"
-        state = meetings.recording_state(mid)
-        return "" if state == "lost" and mid in self.recording_short else state
+            state = "lost"
+        else:
+            state = meetings.recording_state(mid)
+            if state == "lost" and mid in self.recording_short:
+                state = ""
+        # Not "lost" while its sound is still in the running copy: a later start tries again.
+        return "copy" if state == "lost" and mid in partial_audio.with_sound() else state
 
     def text_kept(self, mid):
         """Whether "the text is still there" can be said: every line was seen to be
@@ -1384,7 +1389,12 @@ class Pipeline:
         mid = note["meeting_id"]
         there = db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,))
         whole = not note.get("partial") and db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,))
-        if there and not whole:
+        if there and mid in self.unrecovered_ids & partial_audio.with_sound():
+            # Its copy could not be made into the recording yet: that is what is said
+            # (unrecovered). A warning of a part that is lost for good waits on disk.
+            if not note.get("partial"):
+                partial_audio.note_unsaved(None)
+        elif there and not whole:
             self.unsaved_recording = note
         else:
             partial_audio.note_unsaved(None)
@@ -1398,7 +1408,10 @@ class Pipeline:
         ours = self.unsaved_recording
         if ours and ours["meeting_id"] in self.recording_notices:
             ours = None
-        return {"not_saved": ours["warning"] if ours else "",
+        warning = ours["warning"] if ours else ""
+        if warning and ours["meeting_id"] in partial_audio.with_sound():
+            warning = "in_copy"  # not to be called unsaved while the copy is there
+        return {"not_saved": warning,
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(self.state != "idle" and self.cur_record and self.recorder.unprotected),
                 "unrecovered": self._unrecovered_count()}

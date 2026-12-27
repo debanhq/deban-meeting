@@ -140,12 +140,14 @@ print(json.dumps(told(mid)))
 
     def test_the_warning_is_held_until_it_is_closed_also_across_a_start(self):
         out = self.run_app(FULL + """
+import shutil
 from app import partial_audio
 pipeline._note_lost_recording = lambda mid: False   # where 1.0.4's notice cannot tell, ours says it
 real = pipeline.recorder.save_segment
 pipeline.recorder.save_segment = disk_full
 mid = recorded_meeting()
 told(mid)
+shutil.rmtree(partial_audio.root())                    # no copy to fall back on (test_partial_audio has that)
 def held():
     return pipeline.snapshot()["not_saved"]
 def next_start():
@@ -167,6 +169,7 @@ def cannot(*a, **k):
 real_open, partial_audio.os.open = partial_audio.os.open, cannot
 mid = recorded_meeting()
 told(mid)
+shutil.rmtree(partial_audio.root(), ignore_errors=True)
 partial_audio.os.open = real_open
 results.append([held(), partial_audio.unsaved_note()])  # not even the note can be written: held in this run
 print(json.dumps(results))
@@ -177,6 +180,7 @@ print(json.dumps(results))
     def test_a_lost_recording_is_told_once_by_the_one_that_can_tell(self):
         out = self.run_app(FULL + """
 from app import partial_audio
+partial_audio.low_on_space = lambda: True              # no copy to fall back on (test_partial_audio has that)
 pipeline.recorder.save_segment = disk_full
 mid = recorded_meeting()
 told(mid)
