@@ -149,8 +149,19 @@ try {
       assert.equal((await (await call('/api/ai/connection')).json()).less_thinking, true)
       await shot('6c-switch')
       assert.ok((await theSwitch.boundingBox()).width < 30, 'the box is not stretched across the form')
+      // A connection that was not in use is checked again, and a failure is said, not "saved".
+      await test('unchecked')
+      await test('mode?kind=check&value=down')
       await theSwitch.click()
-      await page.waitForFunction(() => !document.querySelector('.settings-dialog .ai-settings input[type=checkbox]').checked)
+      await page.locator('.settings-dialog .ai-status.error').first().waitFor()
+      assert.equal(await page.locator('.settings-dialog .ai-status.success').count(), 0)
+      await shot('6c2-check-failed')
+      await test('mode?kind=check&value=good')
+      await theSwitch.click()
+      await page.locator('.settings-dialog .ai-status.success').waitFor()
+      assert.equal((await (await call('/api/ai/connection')).json()).available, true)
+      await theSwitch.click()
+      await page.waitForFunction(() => { const box = document.querySelector('.settings-dialog .ai-settings input[type=checkbox]'); return !box.checked && !box.matches(':disabled') })
       await page.locator('.settings-dialog .drawer-x').click()
 
       // The card lies beside or over "End meeting": its ✕ has to take a real click.

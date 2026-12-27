@@ -1370,7 +1370,10 @@ class LessThinkingIn(BaseModel):
 
 @app.get("/api/ai/less-thinking")
 def ai_less_thinking_default(base_url: str = ""):
-    return {"on": pipeline.llm.default_thinks_less(base_url.strip())}
+    try:
+        return {"on": pipeline.llm.default_thinks_less(base_url.strip())}
+    except ValueError:  # an address still being typed, such as "https://["
+        return {"error": "invalid_url"}
 
 
 @app.post("/api/ai/less-thinking")

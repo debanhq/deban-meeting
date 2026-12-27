@@ -65,6 +65,7 @@ def ask(role="translation", **more):
 LESS = {"reasoning_effort": "low", "chat_template_kwargs": {"enable_thinking": False}}
 PLAIN = [{}, 900]
 ASKED = [LESS, 4000]
+ROOMY = [{}, 4000]
 WHOLE = {"out": "whole"}
 
 
@@ -141,13 +142,44 @@ print(json.dumps([asked, nothing, off["less_thinking"], off["available"], tested
 """)
         self.assertEqual(out, [[True, False], {"error": "invalid_connection"}, False, True, 0, [False, False], None])
 
+    def test_a_half_typed_address_is_not_a_server_error(self):
+        out = self.run_app("""
+from app import server
+print(json.dumps(server.ai_less_thinking_default("https://[")))
+""")
+        self.assertEqual(out, {"error": "invalid_url"})
+
+    def test_the_switch_checks_again_a_connection_that_was_not_in_use(self):
+        out = self.run_app("""
+def flip(on, *steps, error="timeout"):
+    pipeline.llm._valid, pipeline.llm.check_error = False, error  # failed, or "" for not back yet
+    plan[:] = list(steps)
+    before = len(sent)
+    got = pipeline.llm.choose_less_thinking(on)
+    return [got["available"], got.get("check_error", ""), requests(before)]
+config.update({"src_lang": "ja", "ui_lang": "ja"})
+use()
+print(json.dumps([flip(True), flip(True, error=""), flip(False, {"status": 500})]))
+""")
+        self.assertEqual(out, [[True, "", [[LESS, 4000]]], [True, "", [[LESS, 4000]]], [False, "http_500", [[{}, 700]]]])
+
     def test_a_service_that_refuses_the_default_is_asked_again_without(self):
         out = self.run_app("""
 use(CLOUD)
 plan[:] = [REFUSED]
 print(json.dumps([ask(), ask()]))
 """)
-        self.assertEqual(out, [[WHOLE, [ASKED, PLAIN]], [WHOLE, [PLAIN]]])
+        self.assertEqual(out, [[WHOLE, [ASKED, ROOMY]], [WHOLE, [ROOMY]]])
+
+    def test_a_service_that_will_not_take_the_room_either_is_asked_in_the_request_s_own_size(self):
+        out = self.run_app("""
+use(CLOUD)
+plan[:] = [REFUSED, REFUSED]
+first = ask()
+plan[:] = [REFUSED]
+print(json.dumps([first, ask()]))
+""")
+        self.assertEqual(out, [[WHOLE, [ASKED, ROOMY, PLAIN]], [WHOLE, [ROOMY, PLAIN]]])
 
 
 class OutOfRoomTests(Case):
@@ -165,34 +197,55 @@ print(json.dumps(out))
 """)
         self.assertEqual(out, [[WHOLE, [PLAIN, ASKED]]] * 3)
 
-    def test_still_short_is_said_and_nothing_more_is_sent(self):
+    def test_whatever_was_asked_the_second_try_has_more_room(self):
         out = self.run_app("""
-use()
-plan[:] = [SHORT, HALF, GOOD]
-twice = ask()
-use(CLOUD)  # already asked to think less: the same request is not sent again
-plan[:] = [SHORT, GOOD]
-once = ask()
-use(provider_id="openai", base_url="")  # no way to ask it
-plan[:] = [SHORT, GOOD]
-other = ask()
-use(provider_id="anthropic", base_url="")  # thinking already off
-plan[:] = [SHORT, GOOD]
-anthropic = ask()
-print(json.dumps([twice, once, other, [anthropic[0], len(anthropic[1])]]))
+def run(base_url=LOCAL, provider_id="compatible", **more):
+    use(base_url, provider_id, **more)
+    plan[:] = [SHORT]
+    got = ask()
+    return [got[0], [[sorted(f), room] for f, room in got[1]]]
+def anthropic():
+    use(provider_id="anthropic", base_url="")
+    plan[:] = [SHORT]
+    before = len(sent)
+    got = ask()[0]
+    return [got, [[b.get("thinking"), b["max_tokens"]] for b in sent[before:]]]
+print(json.dumps([run(CLOUD), run("", "openai"), anthropic()]))
 """)
-        self.assertEqual(out, [["out_of_room", [PLAIN, ASKED]], ["out_of_room", [ASKED]], ["out_of_room", [PLAIN]],
-                               ["out_of_room", 1]])
+        both = ["chat_template_kwargs", "reasoning_effort"]
+        off = {"type": "disabled"}
+        self.assertEqual(out, [[WHOLE, [[both, 4000], [both, 8000]]], [WHOLE, [[[], 900], [[], 4000]]],
+                               [WHOLE, [[off, 900], [off, 4000]]]])
 
-    def test_a_second_try_that_is_refused_is_not_made_again_in_the_meeting(self):
+    def test_still_short_is_said_after_one_more_try(self):
         out = self.run_app("""
-use()
-plan[:] = [SHORT, REFUSED]
-first = ask()
-plan[:] = [SHORT, GOOD]
-print(json.dumps([first, ask()]))
+out = []
+for base_url, provider_id in ((LOCAL, "compatible"), (CLOUD, "compatible"), ("", "openai")):
+    use(base_url, provider_id)
+    plan[:] = [SHORT, HALF, GOOD]
+    got = ask()
+    out.append([got[0], len(got[1])])
+use()  # an unreadable second answer is asked for again as before, but the room is made only once
+plan[:] = [SHORT, {"content": "no json", "finish": "stop"}, SHORT, GOOD]
+got = ask()
+out.append([got[0], len(got[1])])
+print(json.dumps(out))
 """)
-        self.assertEqual(out, [["out_of_room", [PLAIN, ASKED]], ["out_of_room", [PLAIN]]])
+        self.assertEqual(out, [["out_of_room", 2]] * 3 + [["out_of_room", 3]])
+
+    def test_a_refusal_still_leaves_the_second_try(self):
+        out = self.run_app("""
+use(CLOUD)
+plan[:] = [REFUSED, SHORT]
+refused_first = ask()
+use()
+plan[:] = [SHORT, REFUSED]  # it is the added request to think less that is refused
+refused_second = ask()
+plan[:] = [SHORT]
+print(json.dumps([refused_first, refused_second, ask()]))
+""")
+        self.assertEqual(out, [[WHOLE, [ASKED, ROOMY, [{}, 8000]]], ["out_of_room", [PLAIN, ASKED]],
+                               [WHOLE, [ROOMY, [{}, 8000]]]])
 
     def test_a_whole_answer_at_the_limit_is_used_and_other_requests_are_left_alone(self):
         out = self.run_app("""
@@ -236,12 +289,13 @@ def test(base_url, ui_lang, *steps):
         said = str(error)
     return [said, requests(before)]
 print(json.dumps([test(CLOUD, "ja"), test(LOCAL, "ja"), test(LOCAL, "zh"), test(LOCAL, "ja", SHORT),
-                  test(LOCAL, "ja", SHORT, SHORT), test(CLOUD, "ja", REFUSED),
+                  test(LOCAL, "ja", SHORT, SHORT), test(CLOUD, "ja", SHORT), test(CLOUD, "ja", REFUSED),
                   test(LOCAL, "ja", {"content": "", "finish": "stop"})]))
 """)
         self.assertEqual(out, [["ok", [[LESS, 4000]]], ["ok", [[{}, 700]]], ["ok", [[{}, 1400]]],
                                ["ok", [[{}, 700], [LESS, 4000]]], ["out_of_room", [[{}, 700], [LESS, 4000]]],
-                               ["ok", [[LESS, 4000], [{}, 700]]], ["empty_response", [[{}, 700]]]])
+                               ["ok", [[LESS, 4000], [LESS, 8000]]], ["ok", [[LESS, 4000], [{}, 4000]]],
+                               ["empty_response", [[{}, 700]]]])
 
 
 MEETING = """

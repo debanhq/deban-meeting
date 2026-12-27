@@ -108,9 +108,10 @@ first, second = added(), added()
 pipeline.meeting_id = 2
 print(json.dumps([first, second, added()]))
 """)
-        self.assertEqual(out[0], [[BOTH, 4000], [{}, 1400]])
-        self.assertEqual(out[1], [[{}, 1400]])
-        self.assertEqual(out[2], [[BOTH, 4000], [{}, 1400]])
+        # Left without them, the model thinks as it usually does: the room stays.
+        self.assertEqual(out[0], [[BOTH, 4000], [{}, 4000]])
+        self.assertEqual(out[1], [[{}, 4000]])
+        self.assertEqual(out[2], [[BOTH, 4000], [{}, 4000]])
 
     def test_a_400_for_another_reason_is_still_an_error(self):
         out = self.run_app("""
