@@ -188,6 +188,41 @@ let next = Orca(arguments: plugin)
 out["later"] = [atFirst, next.showsWindow(screenAllowed: true, micAsked: false),
                 next.showsWindow(screenAllowed: false, micAsked: true),
                 Orca(arguments: ["Deban"]).showsWindow(screenAllowed: true, micAsked: false)]
+/// What the service says when it has no first use on record.
+func needed(marked: Bool) -> [Bool] {
+    var mark = marked
+    let orca = Orca(arguments: plugin)
+    orca.policy = { _ in }
+    orca.setUpBefore = { mark }
+    orca.forgetSetUp = { mark = false }
+    orca.noteSetUp = { mark = true }
+    orca.hidden = { false }
+    let window = Probe(contentRect: NSRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: false)
+    let shows = orca.showsWindow(screenAllowed: true, micAsked: false)
+    window.up = shows  // as main.swift does
+    orca.attach(window, WKWebView(), showing: shows)
+    orca.obey(.setupNeeded)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    return [window.up, mark, orca.settingUp]
+}
+out["needed"] = ["data cleared since": needed(marked: true), "never finished": needed(marked: false)]
+out["needed word"] = Orca(arguments: plugin).words(in: Data("@deban setup-needed\\n".utf8)).map { $0.rawValue }
+/// The window came for a permission that the person still has to give.
+func lacking(screen: Bool) -> Int {
+    let orca = Orca(arguments: plugin)
+    orca.policy = { _ in }
+    orca.noteSetUp = {}
+    orca.setUpBefore = { false }
+    let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: true)
+    let shows = orca.showsWindow(screenAllowed: screen, micAsked: false)
+    window.up = shows
+    orca.attach(window, WKWebView(), showing: shows)
+    orca.setupDone()
+    return window.putAway
+}
+out["lacking"] = [lacking(screen: false), lacking(screen: true)]
 out["putaway word"] = Orca(arguments: plugin).words(in: Data("@deban putaway\\n".utf8)).map { $0.rawValue }
 
 // The plugin opens Deban hidden, and that takes hold after what launching asked for.
@@ -315,6 +350,15 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual(self.results["release"]["later"], [True, False, True, True])
         mark = self.work / "Library/Application Support/Deban-Desktop/setup-done"
         self.assertTrue(mark.is_file())          # in the test's own home
+
+    def test_first_use_comes_again_after_the_data_has_been_cleared(self):
+        out = self.results["release"]
+        self.assertEqual(out["needed word"], ["setup-needed"])
+        # on screen, the mark still there, first use in hand
+        self.assertEqual(out["needed"], {"data cleared since": [True, False, True], "never finished": [True, False, True]})
+
+    def test_a_window_that_came_for_a_missing_permission_stays(self):
+        self.assertEqual(self.results["release"]["lacking"], [0, 1])
 
     def test_the_service_is_told_the_person_opened_it(self):
         out = self.results["release"]

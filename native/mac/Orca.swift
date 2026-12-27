@@ -32,6 +32,7 @@ final class Orca: NSObject {
     enum Word: String {
         case show, hide, keep, recording, idle
         case putaway  // nothing is wanted in the window Deban brought up by itself
+        case setupNeeded = "setup-needed"  // the service has no first use on record
         case gone, quit  // leave: on its own, or because the plugin's panel asked
         case setupDone = "setup-done"  // the first-use guide is behind the person
         case theirs  // the person began a meeting of their own in the window
@@ -105,8 +106,10 @@ final class Orca: NSObject {
     /// unless a permission has still to be given in it. Whoever has been through first
     /// use and left the microphone for later is asked when it is wanted, not at launch.
     func showsWindow(screenAllowed: Bool, micAsked: Bool) -> Bool {
-        !background || forceShow || !screenAllowed || (!micAsked && !setUpBefore())
+        lacking = !screenAllowed
+        return !background || forceShow || !screenAllowed || (!micAsked && !setUpBefore())
     }
+    private var lacking = false            // a permission the window came for is still to be given
 
     /// First use has been finished here: a mark beside the lock of this build.
     private static var setUpMark: URL? {
@@ -114,6 +117,7 @@ final class Orca: NSObject {
             .appendingPathComponent(supportFolder, isDirectory: true).appendingPathComponent("setup-done")
     }
     var setUpBefore: () -> Bool = { Orca.setUpMark.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    var forgetSetUp: () -> Void = { Orca.setUpMark.map { try? FileManager.default.removeItem(at: $0) } }
     var noteSetUp: () -> Void = {
         guard let mark = Orca.setUpMark else { return }
         try? FileManager.default.createDirectory(at: mark.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -168,6 +172,15 @@ final class Orca: NSObject {
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
         case .putaway: putAwayIfLeft()
+        case .setupNeeded:
+            // Marked finished here, but the data has gone since: first use again.
+            guard background, setUpBefore() else { return }
+            forgetSetUp()
+            if !settingUp, !byPerson, let window, !window.isVisible || hidden() {
+                comeForSetUp()
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
         case .setupDone: setupDone()
         case .theirs: adopt()
         case .recording: indicate(true)
@@ -238,17 +251,20 @@ final class Orca: NSObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cameToFront),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
-        if background && showing {
-            settingUp = true  // Deban's own window: it does not make Deban the person's
-            policy(.regular)
-            unhide()
-            for seconds in Self.looks {
-                RunLoop.main.add(Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.stayUp() },
-                                 forMode: .common)
-            }
-        }
+        if background && showing { comeForSetUp() }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openForPlugin), name: Self.asked,
                                                             object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    /// First use, or a permission: Deban's own window, which does not make it the person's.
+    private func comeForSetUp() {
+        settingUp = true
+        policy(.regular)
+        unhide()
+        for seconds in Self.looks {
+            RunLoop.main.add(Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.stayUp() },
+                             forMode: .common)
+        }
     }
 
     /// The window Deban puts up at launch is really on the screen, not hidden with the app.
@@ -338,7 +354,7 @@ final class Orca: NSObject {
     /// unless a question is still on it or the person has opened Deban meanwhile.
     func setupDone() {
         noteSetUp()
-        guard background, settingUp, !byPerson, !asking else { return }
+        guard background, settingUp, !byPerson, !asking, !lacking else { return }
         settingUp = false
         putAway()
     }

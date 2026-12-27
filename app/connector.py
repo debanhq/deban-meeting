@@ -209,6 +209,8 @@ class Connector:
     def start_if_wanted(self, background: bool):
         if background:
             self.lifecycle.start()  # also when the port cannot be had: then it leaves
+            if not config.get("desktop_onboarded"):
+                self._tell("setup-needed")  # the app may still think first use is behind the person
         if background or store.connected():
             return self.open()
         return False

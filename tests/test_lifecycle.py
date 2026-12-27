@@ -372,6 +372,20 @@ print(json.dumps([[w for w in told if w in ("show", "hide", "putaway")], status[
         self.assertEqual(out, [["show"], True, "-", ["computer"], "no_computer_sound"])
 
 
+class FirstUseWordTests(LeaveCase):
+    def test_the_app_is_told_when_there_is_no_first_use_on_record(self):
+        out = self.run_life("""
+it.close()
+def said():
+    told.clear(); it.start_if_wanted(background=True); words = told[:]; it.close(); return words
+config.update({"desktop_onboarded": False}); cleared = said()
+config.update({"desktop_onboarded": True}); finished = said()
+config.update({"desktop_onboarded": False}); told.clear(); it.start_if_wanted(background=False)
+print(json.dumps([cleared, finished, told]))
+""")
+        self.assertEqual(out, [["setup-needed"], [], []])
+
+
 class UnattendedTests(LeaveCase):
     def test_three_hours_recorded_and_an_hour_untouched_are_both_needed(self):
         out = self.run_life("""
