@@ -6,10 +6,10 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md) | 日本語
 
-[公式サイト](https://deban.app/ja/meeting/) · [デスクトップ版の最新版](https://github.com/debanian/Deban/releases/latest) · [変更履歴](CHANGELOG.md)
+[公式サイト](https://deban.app/ja/meeting/) · [デスクトップ版の最新版](https://github.com/debanhq/deban-meeting/releases/latest) · [変更履歴](CHANGELOG.md)
 
-- **[Mac 版をダウンロード](https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon、macOS 15 以降
-- **[Windows 版（ベータ）をダウンロード](https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。コード署名はありません。[表示される警告と対処](#windows-デスクトップ版)
+- **[Mac 版をダウンロード](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg)**：Apple Silicon、macOS 15 以降
+- **[Windows 版（ベータ）をダウンロード](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe)**：x64。コード署名はありません。[表示される警告と対処](#windows-デスクトップ版)
 
 会社が管理するパソコンには、インストールできないことがあります。先に情報システム部門にご確認ください。始める前に、2 GB 以上の空き容量を確保しておくことをおすすめします。会社のネットワークでは、音声認識モデルのダウンロード元（huggingface.co）に接続できないことがあります。
 
@@ -52,7 +52,7 @@ AI サービスを接続しなくても、日本語・中国語・英語の発�
 
 ### macOS デスクトップ版
 
-[Deban をダウンロード（Apple Silicon、macOS 15 以降）](https://github.com/debanian/Deban/releases/latest)。配布している DMG は Apple Developer ID で署名され、Apple の公証を受けています。DMG を開き、Deban を「アプリケーション」にドラッグします。ローカルバックエンドは同梱され、ターミナルや Python、Node.js のインストールは不要です。macOS の案内が表示されたら、「画面収録とシステムオーディオ録音」で Deban を許可してください。ご自身の発言も含める場合は、マイクも許可してください。初回起動時に音声モデルがダウンロードされます。 ウィンドウを閉じても Deban は起動したままです。Dock のアイコンをクリックすると再表示でき、Command–Q で終了できます。
+[Deban をダウンロード（Apple Silicon、macOS 15 以降）](https://github.com/debanhq/deban-meeting/releases/latest)。配布している DMG は Apple Developer ID で署名され、Apple の公証を受けています。DMG を開き、Deban を「アプリケーション」にドラッグします。ローカルバックエンドは同梱され、ターミナルや Python、Node.js のインストールは不要です。macOS の案内が表示されたら、「画面収録とシステムオーディオ録音」で Deban を許可してください。ご自身の発言も含める場合は、マイクも許可してください。初回起動時に音声モデルがダウンロードされます。 ウィンドウを閉じても Deban は起動したままです。Dock のアイコンをクリックすると再表示でき、Command–Q で終了できます。
 
 「画面収録とシステムオーディオ録音」の許可は、パソコンで再生される音声を取り込むためだけに使います。画面の映像は、保存も送信もしません。
 
@@ -62,7 +62,7 @@ AI サービスを接続しなくても、日本語・中国語・英語の発�
 
 ### Windows デスクトップ版
 
-[Deban Windows x64 インストーラーをダウンロード](https://github.com/debanian/Deban/releases/latest)。インストーラーを実行して Deban を起動します。ローカルバックエンドは同梱されています。現在のユーザー向けにインストールされ、管理者権限は不要です。WebView2 ランタイムがない場合は、インストーラーが Microsoft からダウンロードします。必要に応じてマイクを許可してください。初回起動時に音声モデルをダウンロードします。
+[Deban Windows x64 インストーラーをダウンロード](https://github.com/debanhq/deban-meeting/releases/latest)。インストーラーを実行して Deban を起動します。ローカルバックエンドは同梱されています。現在のユーザー向けにインストールされ、管理者権限は不要です。WebView2 ランタイムがない場合は、インストーラーが Microsoft からダウンロードします。必要に応じてマイクを許可してください。初回起動時に音声モデルをダウンロードします。
 
 **インストーラーにはコード署名がありません。** そのため Windows は発行元を確認できず、次のような表示が出ます。
 

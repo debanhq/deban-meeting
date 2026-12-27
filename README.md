@@ -6,10 +6,10 @@
 
 English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
 
-[Website](https://deban.app/meeting/) · [Latest desktop release](https://github.com/debanian/Deban/releases/latest) · [Changelog](CHANGELOG.md)
+[Website](https://deban.app/meeting/) · [Latest desktop release](https://github.com/debanhq/deban-meeting/releases/latest) · [Changelog](CHANGELOG.md)
 
-- **[Download for Mac](https://github.com/debanian/Deban/releases/latest/download/Deban-macos-arm64.dmg)**: Apple Silicon, macOS 15 or later
-- **[Download for Windows (beta)](https://github.com/debanian/Deban/releases/latest/download/Deban-windows-x64-setup.exe)**: x64. Not code-signed; [see what Windows will show](#windows-desktop-app).
+- **[Download for Mac](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-macos-arm64.dmg)**: Apple Silicon, macOS 15 or later
+- **[Download for Windows (beta)](https://github.com/debanhq/deban-meeting/releases/latest/download/Deban-windows-x64-setup.exe)**: x64. Not code-signed; [see what Windows will show](#windows-desktop-app).
 
 A computer managed by your company may not let you install Deban Meeting, so ask your IT department first. We suggest keeping at least 2 GB of space free before you start. Some company networks block huggingface.co, where the speech model is downloaded from.
 
@@ -52,7 +52,7 @@ The first launch downloads the speech model, so it needs an internet connection;
 
 ### macOS desktop app
 
-[Download Deban for Apple Silicon (macOS 15+)](https://github.com/debanian/Deban/releases/latest). The released DMG is signed with an Apple Developer ID and notarized by Apple. Open it and drag Deban to Applications. The app includes its local backend; no terminal, Python or Node.js installation is needed. When macOS asks, allow Deban under **Screen & System Audio Recording**; allow the microphone too if you want your own speech included. The first launch downloads the speech model. Closing the window keeps Deban running. Click the Dock icon to reopen it, or press Command–Q to quit.
+[Download Deban for Apple Silicon (macOS 15+)](https://github.com/debanhq/deban-meeting/releases/latest). The released DMG is signed with an Apple Developer ID and notarized by Apple. Open it and drag Deban to Applications. The app includes its local backend; no terminal, Python or Node.js installation is needed. When macOS asks, allow Deban under **Screen & System Audio Recording**; allow the microphone too if you want your own speech included. The first launch downloads the speech model. Closing the window keeps Deban running. Click the Dock icon to reopen it, or press Command–Q to quit.
 
 Deban uses the “Screen & System Audio Recording” permission only to get the sound your computer plays. It doesn't save or send images of your screen.
 
@@ -62,7 +62,7 @@ If you allow it from the first-run setup or with that button, Deban reopens itse
 
 ### Windows desktop app
 
-[Download Deban for Windows x64](https://github.com/debanian/Deban/releases/latest). Run the installer and launch Deban; the local backend is included. It installs for your user account and does not need administrator rights. If the WebView2 Runtime is missing, the installer downloads it from Microsoft. Allow microphone access when prompted; the first launch downloads the speech model.
+[Download Deban for Windows x64](https://github.com/debanhq/deban-meeting/releases/latest). Run the installer and launch Deban; the local backend is included. It installs for your user account and does not need administrator rights. If the WebView2 Runtime is missing, the installer downloads it from Microsoft. Allow microphone access when prompted; the first launch downloads the speech model.
 
 **The installer is not code-signed**, so Windows cannot tell who published it. Expect the following:
 
