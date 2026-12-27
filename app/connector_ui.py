@@ -12,6 +12,14 @@ def _done(ok: bool):
     return {"ok": True}
 
 
+def begun_in_window():
+    """The person began a meeting in Deban's own window, also in one Deban had put
+    up for the plugin: it is theirs from here on, not left and not quit."""
+    if connector.lifecycle.for_plugin:
+        connector.lifecycle.person_opened()
+        connector._tell("theirs")
+
+
 def add_routes(app):
     """Added one by one, not as a router, so that each appears in app.routes, where
     the test that every address refuses a request without the token looks."""

@@ -214,6 +214,7 @@ class Connector:
         computer could say so. With a connection the port belongs open, so it is tried
         again (something else may have held it); without one, only the plugin's
         one-time file opens it."""
+        self.lifecycle.failure_shown = False  # asked for again: a start-up that failed is shown again
         if store.connected() or pair_file_waiting():
             self.open()
 
@@ -263,6 +264,8 @@ class Connector:
         word = "show" if wanted else "hide"
         if not wanted:
             from .pipeline import pipeline
+            if pipeline.boot_error:
+                return  # the window says why Deban could not start: nothing answered puts it away
             if pipeline.meeting_id not in (None, self.plugin_meeting):
                 word = "keep"  # the person's own meeting is running: the window stays with them
         self._tell(word)

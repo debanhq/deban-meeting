@@ -33,6 +33,7 @@ final class Orca: NSObject {
         case show, hide, keep, recording, idle
         case gone, quit  // leave: on its own, or because the plugin's panel asked
         case setupDone = "setup-done"  // the first-use guide is behind the person
+        case theirs  // the person began a meeting of their own in the window
         case askEnglish = "ask-en", askChinese = "ask-zh", askTraditional = "ask-zh-Hant", askJapanese = "ask-ja"
     }
 
@@ -134,6 +135,7 @@ final class Orca: NSObject {
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
         case .setupDone: setupDone()
+        case .theirs: adopt()
         case .recording: indicate(true)
         case .idle: indicate(false)
         case .gone: if background && !byPerson && !ordinary && !hasWindow() { leave() }
@@ -252,6 +254,15 @@ final class Orca: NSObject {
         guard background, settingUp, !byPerson, !asking else { return }
         settingUp = false
         putAway()
+    }
+
+    /// The person is using the window Deban put up: an ordinary app from here on.
+    func adopt() {
+        guard background else { return }
+        byPerson = true
+        ordinary = true
+        broughtForward = false
+        policy(.regular)
     }
 
     /// The person opened Deban, from the Finder, Launchpad or the Dock. While a meeting

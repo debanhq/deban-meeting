@@ -278,6 +278,13 @@ class StartIn(BaseModel):
 
 
 @app.post("/api/meeting/start")
+def meeting_start_in_window(s: StartIn):
+    result = meeting_start(s)
+    if result.get("meeting_id"):
+        connector_ui.begun_in_window()
+    return result
+
+
 def meeting_start(s: StartIn):
     # The only way to start capture, so the confirmation is enforced here too.
     if not s.consent and consent.recording_notice_needed():

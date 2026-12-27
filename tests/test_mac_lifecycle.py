@@ -97,6 +97,10 @@ windows["peeked while recording, then closed"] = windowed(showing: false) { orca
     close(orca, window)
     orca.indicate(false)
 }
+windows["their own meeting begun in the window, then closed"] = windowed(showing: true) { orca, window in
+    orca.indicate(true); orca.obey(.theirs); orca.obey(.setupDone); orca.obey(.hide); close(orca, window); orca.indicate(false)
+}
+out["theirs"] = Orca(arguments: plugin).words(in: Data("@deban theirs\\n".utf8)).map { $0.rawValue }
 windows["opened from the Finder, then closed"] = windowed(showing: false) { orca, window in
     orca.opened(); window.up = true
     close(orca, window)
@@ -162,7 +166,11 @@ class MacLifecycleTests(unittest.TestCase):
             "a question answered": True, "a question closed": True,
             "peeked while recording, then closed": True,
             "opened from the Finder, then closed": False,
+            "their own meeting begun in the window, then closed": False,
         })
+        theirs = windows["their own meeting begun in the window, then closed"]
+        self.assertEqual((theirs["putAway"], theirs["policies"][-1], theirs["told"]), (1, "in", []))
+        self.assertEqual(self.results["release"]["theirs"], ["theirs"])
         self.assertEqual(windows["first use, finished"]["putAway"], 1)
         self.assertEqual(windows["first use, finished"]["policies"][-1], "out")
         self.assertEqual(windows["first use, a card still up"]["putAway"], 0)

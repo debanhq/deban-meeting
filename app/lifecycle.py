@@ -11,7 +11,8 @@ plugin cannot start up, its window comes: only there does it say why.) Then:
 - and after hours of that with nobody at the computer, the person is asked
   whether the meeting is still on. With no answer, and the computer untouched all
   that while, it ends, normally: everything recorded until then is kept. While
-  somebody is using the computer the question stays and so does the meeting.
+  somebody is using the computer the question stays and so does the meeting, and
+  every half hour the window and the notification put it again.
 
 Time that counts here is time the computer was awake (time.monotonic), so sleep
 is neither silence from the plugin nor hours of recording.
@@ -52,6 +53,7 @@ class Lifecycle:
     idle_after = 3600           # with the computer untouched this long
     answer_within = 600         # and untouched this long after the question, it ends
     ask_again_after = 2 * 3600
+    remind_after = 1800         # a question still unanswered is put in front of them again
 
     def __init__(self, connector):
         self.connector = connector
@@ -67,7 +69,7 @@ class Lifecycle:
         self.meeting = None      # the running one, with what follows about it
         self.recorded = 0.0
         self.away = None         # {"id", "seen"} while the window says the plugin has gone
-        self.question = None     # {"id", "since"} while the person is asked
+        self.question = None     # {"id", "since", "put"} while the person is asked
         self.snoozed_until = 0.0
         self._ticked = None
         self._lock = threading.RLock()
@@ -150,13 +152,20 @@ class Lifecycle:
                 self.connector._changed()
             elif now - self.question["since"] >= self.answer_within and self.idle() >= self.answer_within:
                 self._end_unattended(pipeline, mid)
+            elif now - self.question["put"] >= self.remind_after:
+                self._put_question(now)  # somebody is there and has not seen it, or has closed it
         elif (state == "recording" and self.recorded >= self.long_after and now >= self.snoozed_until
               and self.idle() >= self.idle_after):
             self.question = {"id": secrets.token_hex(8), "since": now}
             log.info("meeting %s: asking whether it is still on", mid)
             self.connector._changed()
-            self.connector._attention(True)
-            self.connector._tell("ask-" + localization.language())  # and a notification
+            self._put_question(now)
+
+    def _put_question(self, now):
+        """The window in front, and a notification beside it."""
+        self.question["put"] = now
+        self.connector._attention(True)
+        self.connector._tell("ask-" + localization.language())
 
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None

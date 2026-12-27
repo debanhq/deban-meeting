@@ -47,6 +47,11 @@ def own_meeting():
     assert window.post("/api/meeting/start", json={"consent": True}).json()["meeting_id"]
     told.clear()
 
+def meeting_of_no_plugin():
+    # Running, and not the plugin's; not begun through the window, which would make Deban the person's.
+    assert server.meeting_start(server.StartIn(consent=True))["meeting_id"]
+    told.clear()
+
 def seen():
     s = state()
     return s.get("away"), s.get("still")
@@ -131,7 +136,7 @@ def held(name, begin, end):
     told.clear(); life.said_leave = None
     begin(); later(400); results[name] = [leaving()[:]]
     end(); later(40); results[name].append(bool(leaving()))
-held("own meeting", own_meeting, lambda: (window.post("/api/meeting/end"), time.sleep(.3), pipeline.archiving_ids.clear()))
+held("own meeting", meeting_of_no_plugin, lambda: (window.post("/api/meeting/end"), time.sleep(.3), pipeline.archiving_ids.clear()))
 held("finishing", lambda: pipeline.archiving_ids.add(99), pipeline.archiving_ids.clear)
 held("judging", lambda: it.watching.add("x"), it.watching.clear)
 held("model", lambda: pipeline._model_lock.acquire(), lambda: pipeline._model_lock.release())
@@ -323,7 +328,7 @@ T.idle = 599; later(30); nearly = pipeline.state
 T.idle = 600; later(2); left = [pipeline.state, seen(), state()["notice"]]
 print(json.dumps([in_use, nearly, left]))
 """)
-        self.assertEqual(out, [[True, "recording", 2], "recording", ["idle", [None, None], "unattended_ended"]])
+        self.assertEqual(out, [[True, "recording", 4], "recording", ["idle", [None, None], "unattended_ended"]])  # put twice more
 
     def test_an_untouched_computer_does_not_end_it_before_the_question_is_ten_minutes_old(self):
         out = self.run_life("""
@@ -467,7 +472,7 @@ print(json.dumps([answer, withdrawn, state()["start"], leaving()]))
 """)
         self.assertEqual(out, [200, "cancelled", None, ["quit"]])
 
-    def test_a_new_start_or_a_meeting_of_the_persons_takes_it_back(self):
+    def test_a_new_start_or_a_meeting_not_the_plugins_takes_it_back(self):
         out = self.run_life("""
 life.for_plugin = True
 who = pair(); told.clear()
@@ -476,7 +481,7 @@ ask_start(who); wanted = life.quit_wanted
 window.post("/api/connector/start/%s/cancel" % state()["start"]["id"])
 it.quiet_until = 0
 ask(who, "POST", "/v1/quit", {})
-own_meeting(); later(20, heard=True)
+meeting_of_no_plugin(); later(20, heard=True)
 window.post("/api/meeting/end"); time.sleep(.5); later(20, heard=True)
 it.request = {"id": "0" * 32, "connection": who[0], "status": "starting", "expires": time.time() + 60}
 being_made = ask(who, "POST", "/v1/quit", {})

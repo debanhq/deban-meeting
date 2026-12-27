@@ -7,7 +7,7 @@ Set with blind-test.json in this build's data folder (~/.local/share/deban-blind
     {"computer_audio": "/path/others.wav", "microphone_audio": "/path/me.wav",
      "loop": false,
      "denied": ["computer", "microphone"],
-     "seconds": {"gone": 20, "quit": 30, "long": 120, "idle": 0, "answer": 60, "again": 120}}
+     "seconds": {"gone": 20, "quit": 30, "long": 120, "idle": 0, "answer": 60, "again": 120, "remind": 90}}
 
 Every part may be left out. The sound files are 16 kHz, mono, 16-bit WAV (for
 example `say -o me.wav --data-format=LEI16@16000 "..."`). Sound and "denied" are
@@ -28,7 +28,7 @@ from app.audio.base import SAMPLE_RATE, AudioSource
 SETTINGS = "blind-test.json"
 BLOCK = SAMPLE_RATE // 10
 WAITS = {"gone": "gone_after", "quit": "quit_after", "long": "long_after", "idle": "idle_after",
-         "answer": "answer_within", "again": "ask_again_after"}
+         "answer": "answer_within", "again": "ask_again_after", "remind": "remind_after"}
 
 
 def settings() -> dict:

@@ -278,7 +278,7 @@ print(json.dumps(out))
             data = home / ".local" / "share" / "deban-blind"
             data.mkdir(parents=True)
             (data / "blind-test.json").write_text(json.dumps({"seconds": {
-                "gone": 1, "quit": 2, "long": 3, "idle": 0, "answer": 4, "again": 5}}))
+                "gone": 1, "quit": 2, "long": 3, "idle": 0, "answer": 4, "again": 5, "remind": 6}}))
             code = """
 import json, blind
 from app.lifecycle import Lifecycle
@@ -289,7 +289,7 @@ print(json.dumps([[getattr(Lifecycle, n) for n in blind.WAITS.values()], type(de
             env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": "", "PYTHONDONTWRITEBYTECODE": "1"}  # identity.py is edited below
             run = subprocess.run([sys.executable, "-c", code], cwd=approot, env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
-            self.assertEqual(json.loads(run.stdout.strip().splitlines()[-1]), [[1, 2, 3, 0, 4, 5], "FedSound"])
+            self.assertEqual(json.loads(run.stdout.strip().splitlines()[-1]), [[1, 2, 3, 0, 4, 5, 6], "FedSound"])
             # And main.py, the entry the app starts, gets to the ordinary one.
             port, door = free_port(), free_port()
             identity = approot / "app" / "identity.py"
