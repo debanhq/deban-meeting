@@ -48,6 +48,28 @@ print(json.dumps([while_full, kept.is_alive(), pipeline.only_in_memory(), rows])
 """)
         self.assertEqual(out, [[True, True], False, False, 1])
 
+    def test_a_recording_still_held_when_the_time_is_up_is_let_go_and_only_its_length_noted(self):
+        out = self.run_app(GAP + r"""
+import io, logging
+said = io.StringIO()
+logging.getLogger().addHandler(logging.StreamHandler(said))
+partial_audio.low_on_space = lambda: True
+mid = begin(); hear(mid, 8.0); say(mid, "一つ目")
+left[0] = NONE; look()
+refuse_writes(); end()
+pipeline.app_vanished()
+pipeline.shutdown()
+pipeline.KEEP_FOR_SEC = 1.0
+pipeline.keep_until_written()                               # returns, though nothing changed
+lost = [line for line in said.getvalue().splitlines() if "with the time up" in line]
+print(json.dumps([pipeline.only_in_memory(), lost, "一つ目" in said.getvalue()]))
+""")
+        held, lost, words = out
+        self.assertTrue(held)
+        self.assertEqual(len(lost), 1, lost)
+        self.assertRegex(lost[0], r"recording of [1-9]\d* s, 0 lines of text")
+        self.assertFalse(words)
+
     def test_with_nothing_only_in_memory_it_does_not_stay(self):
         out = self.run_app(GAP + r"""
 mid = begin(); hear(mid, 3.0); say(mid, "一つ目"); end()

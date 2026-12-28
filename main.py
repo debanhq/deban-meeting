@@ -142,7 +142,7 @@ def main():
 
         def vanished():
             for pipeline in running:
-                pipeline.unattended = True
+                pipeline.app_vanished()
 
         shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said,
                                 sound_said, fault_seen)

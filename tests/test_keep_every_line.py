@@ -258,6 +258,45 @@ print(json.dumps([asked, quitting.is_alive()]))
 """)
         self.assertEqual(out, [True, False])
 
+    def test_after_an_app_vanished_the_wait_has_an_end_whatever_progress_is_like(self):
+        out = self.run_app(LINES + """
+import io, logging
+said = io.StringIO()
+logging.getLogger().addHandler(logging.StreamHandler(said))
+pipeline.STALL_SEC = 999
+pipeline.KEEP_FOR_SEC = 0.5
+pipeline.KEEP_SECONDS = 999
+mid = start()
+Refusing(execute=10**9)
+say(1)
+until(lambda: status()["unsaved"] == 1)
+began = time.monotonic()
+pipeline.app_vanished()
+pipeline.shutdown()
+pipeline.keep_until_written()
+lost = [line for line in said.getvalue().splitlines() if "with the time up" in line]
+print(json.dumps([time.monotonic() - began < 5, saved(mid), ["1 lines of text" in line for line in lost],
+                  "発言番号" in said.getvalue()]))
+""")
+        self.assertEqual(out, [True, [], [True], False])
+
+    def test_when_that_time_is_up_the_text_is_tried_once_more(self):
+        out = self.run_app(LINES + """
+mid = start()
+refusing = Refusing(execute=10**9)
+say(1)
+until(lambda: status()["unsaved"] == 1)
+pipeline.SAVE_AGAIN_SEC = 999           # the writer's own turn does not come again
+time.sleep(0.5)
+db._conn = refusing.real                # room for the text, just as the time runs out
+before = saved(mid)
+pipeline.KEEP_FOR_SEC = 0
+pipeline.app_vanished()
+pipeline.keep_until_written()
+print(json.dumps([before, saved(mid), status()["unsaved"]]))
+""")
+        self.assertEqual(out, [[], [1], 0])
+
 
 # A stand-in for the AI that keeps what it was sent.
 ASKED = """
@@ -599,6 +638,7 @@ pipeline.prepare_models = ready
 pipeline.asr.transcribe = lambda audio, language=None: ("検証用の発言です", "ja")
 pipeline.SAVE_AGAIN_SEC = 0.2
 pipeline.STALL_SEC = 1.0
+pipeline.KEEP_FOR_SEC = 8.0
 import main
 main.main()
 """
@@ -656,6 +696,17 @@ class RefusedServiceTests(unittest.TestCase):
         process = self.meeting()
         process.stdin.close()
         self.assertEqual(process.wait(30), 0)
+        self.assertEqual(self.lines(), 0)
+        said = (self.data / "app.log").read_text(encoding="utf-8")
+        self.assertIn("with the time up; not written: recording of 0 s, 1 lines of text", said)
+
+    def test_room_made_within_that_time_leaves_everything_written(self):
+        process = self.meeting()
+        process.stdin.close()
+        self.still_running(process)  # past giving up for lack of progress: it stays for the line
+        (self.data / "refuse").unlink()
+        self.assertEqual(process.wait(30), 0)
+        self.assertEqual(self.lines(), 1)
 
     @unittest.skipIf(sys.platform == "win32", "signals as a terminal sends them")
     def test_from_a_terminal_the_first_ctrl_c_waits_and_the_second_quits(self):

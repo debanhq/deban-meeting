@@ -234,10 +234,12 @@ class Pipeline:
         self._counted_as_waiting = False
         self._left_lock = threading.Lock()
         self.unsaved = collections.deque()  # lines the database would not take, oldest first
+        self._unsaved_lock = threading.RLock()  # one thread at a time writes those down
         self._unsaved_numbers = itertools.count(1)
         self._save_again_at = 0.0
         self.hurried = threading.Event()  # quit now, without what is not yet written
         self.unattended = False  # the app vanished, so there is nobody to ask
+        self.vanished_at = None  # when that was
         self.on_waiting = None  # told once how much quitting is waiting for
         self.translate_q = queue.Queue()
         self.engine_q = queue.Queue()
@@ -1105,6 +1107,22 @@ class Pipeline:
     # When the app vanished without saying anything, so that nobody chose to wait
     # and nobody can be asked: how long without anything getting written.
     STALL_SEC = 600.0
+    # And how long at most, from when it vanished, this process stays for anything
+    # not written. With the app there, the person decides how long.
+    KEEP_FOR_SEC = 30 * 60.0
+
+    def app_vanished(self):
+        """The app is gone without a word."""
+        if self.vanished_at is None:
+            self.vanished_at = time.monotonic()
+        self.unattended = True
+
+    def _time_left(self):
+        """Of the time this process stays with nobody to ask; counted from the first
+        look where the vanishing itself was not noted."""
+        if self.vanished_at is None:
+            self.vanished_at = time.monotonic()
+        return self.vanished_at + self.KEEP_FOR_SEC - time.monotonic()
 
     def hurry(self):
         """Quit now: what is not written yet is given up. The person was told."""
@@ -1124,7 +1142,7 @@ class Pipeline:
             if now_left != left:
                 left, since = now_left, time.monotonic()
                 self._pub_state()
-            elif self.unattended and time.monotonic() - since > self.STALL_SEC:
+            elif self.unattended and (time.monotonic() - since > self.STALL_SEC or self._time_left() <= 0):
                 log.warning("quitting with %d stretches of speech not written", now_left)
                 return
             time.sleep(0.2)  # not a wait on the event: a signal handler sets it
@@ -1436,21 +1454,44 @@ class Pipeline:
         unprotected = self.state != "idle" and self.cur_record and self.recorder.unprotected
         return bool(held or unprotected or self.unsaved)
 
-    # A process that stays for what is only in memory looks this often.
-    KEEP_SECONDS = 5.0
+    # A process that stays for what is only in memory tries to write it this often.
+    KEEP_SECONDS = 30.0
 
     def keep_until_written(self):
         """After a quit nobody asked for (the app is gone without a word): while a
         recording or lines are only in memory this process stays, and writes them
-        once it can. The person's "now" ends the wait, and so does ending this
-        process, as a shutdown of the computer does."""
-        said = False
+        once it can, for KEEP_FOR_SEC at most: it holds that memory and the data,
+        which a disk that stays full must not keep for good. The person's "now"
+        ends the wait, and so does ending this process, as a shutdown does."""
+        next_try = None
         while not self.hurried.is_set() and self.only_in_memory():
-            if not said:
-                said = True
-                log.warning("not quitting: something is only in memory, and is written once there is room")
-            time.sleep(self.KEEP_SECONDS)
-            self._write_held()
+            left = self._time_left()
+            if left <= 0:
+                self._give_up_on_memory()
+                return
+            if next_try is None:
+                log.warning("not quitting: something is only in memory, and is written once there is room, "
+                            "for %.0f more minutes at most", left / 60)
+                next_try = time.monotonic() + self.KEEP_SECONDS
+            elif time.monotonic() >= next_try:
+                self._write_held()
+                next_try = time.monotonic() + self.KEEP_SECONDS
+            time.sleep(min(0.2, left))  # lines are written by their own thread meanwhile
+
+    def _give_up_on_memory(self):
+        """The time is up. The text, being small, is tried once more on its own, with
+        whatever room was held for the database. What still is not written is lost,
+        and the log says what kind of thing and how much of it, nothing of what."""
+        disk_room.give_back()
+        self._save_again()
+        sound = sum(max(map(len, part["snap"])) for mid, part in list(self.halted.items())
+                    if part["snap"] is not None and mid not in self.held_deleted) / SAMPLE_RATE
+        lines = [line["row"]["ts"] for line in list(self.unsaved)]
+        if sound or lines:
+            log.warning("quitting with the time up; not written: recording of %.0f s, %d lines of text over %.0f s",
+                        sound, len(lines), max(lines) - min(lines) if lines else 0)
+        else:
+            log.info("quitting with the time up; everything was written at the last try")
 
     def text_kept(self, mid):
         """Whether "the text is still there" can be said: every line was seen to be
@@ -2564,13 +2605,14 @@ class Pipeline:
 
     def _save_unsaved(self):
         saved = 0
-        while self.unsaved:
-            line = self.unsaved[0]
-            if not self._insert_line(line):
-                break
-            self.unsaved.popleft()
-            saved += 1
-            self._line_saved(line)
+        with self._unsaved_lock:
+            while self.unsaved:
+                line = self.unsaved[0]
+                if not self._insert_line(line):
+                    break
+                self.unsaved.popleft()
+                saved += 1
+                self._line_saved(line)
         self._save_again_at = time.monotonic() + self.SAVE_AGAIN_SEC
         if saved:
             self._pub_state()
