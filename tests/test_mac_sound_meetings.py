@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+from swift_check import HELPER_LEAVES, run_check
 from test_mac_system_audio import CHECK as AUDIO_CHECK
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -33,6 +34,7 @@ final class Memory: UserDefaults {
 final class Meeting {
     private let lock = NSLock()
     private var found: [String] = []
+    private var measured: [String] = []
     private var over = false
     private let ended = DispatchSemaphore(value: 0)
 
@@ -51,7 +53,8 @@ final class Meeting {
                     let length = Int(buffer[5]) | Int(buffer[6]) << 8 | Int(buffer[7]) << 16 | Int(buffer[8]) << 24
                     if buffer.count < 9 + length { break }
                     if buffer[0] == UInt8(ascii: "N") {
-                        lock.lock(); found.append(String(decoding: buffer[9..<9 + length], as: UTF8.self)); lock.unlock()
+                        let word = String(decoding: buffer[9..<9 + length], as: UTF8.self)
+                        lock.lock(); if word.hasPrefix("check:") { measured.append(word) } else { found.append(word) }; lock.unlock()
                     }
                     buffer.removeFirst(9 + length)
                 }
@@ -62,6 +65,7 @@ final class Meeting {
     }
 
     var words: [String] { lock.lock(); defer { lock.unlock() }; return found }
+    var checks: [String] { lock.lock(); defer { lock.unlock() }; return measured }
     func end() { lock.lock(); over = true; lock.unlock(); ended.wait() }
 }
 
@@ -79,6 +83,7 @@ func app(_ name: String, _ computer: Computer) -> (NativeAudioCapture, String) {
     timing.tick = 0.02; timing.retryMax = 0.15; timing.firstData = 0.3; timing.deaf = 0.4
     timing.giveUp = 3; timing.stuckAfter = 0.5
     timing.settle = 0.05; timing.settleMax = 0.3; timing.grace = 0.1
+    timing.tail = 0.1; timing.verifyZeros = 0.6; timing.rebuildSpacing = 0.8; timing.handover = 0.5
     capture.soundTiming = timing
     capture.soundHardware = { computer }
     capture.microphoneStatus = { .authorized }
@@ -267,6 +272,28 @@ out["pressed"] = [before - base, tries - before > 0, meeting.words]
 capture.stop()
 meeting.end()
 
+// A capture that receives nothing: the app passes on what is said and what was measured,
+// and builds nothing again while the meeting is paused (the service leaves a mark by the pipe).
+do {
+    NativeAudioCapture.settings = Memory()
+    NativeAudioCapture.settings.set(true, forKey: NativeAudioCapture.askedKey)
+    let computer = Computer()
+    computer.deafRuns = 1
+    computer.systemLevel = 0
+    let (capture, path) = app("deaf", computer)
+    precondition(FileManager.default.createFile(atPath: path + ".paused", contents: nil))
+    capture.start()
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.5)
+    computer.lock.lock(); let during = computer.both; computer.lock.unlock()
+    try! FileManager.default.removeItem(atPath: path + ".paused")
+    Thread.sleep(forTimeInterval: 2.0)
+    computer.lock.lock(); let after = computer.both; computer.lock.unlock()
+    out["deaf"] = ["during": during, "after": after, "words": meeting.words, "checks": meeting.checks]
+    meeting.end()
+    capture.stop()
+}
+
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
 """
 
@@ -278,7 +305,7 @@ class MacSoundMeetingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             work = pathlib.Path(temporary)
             computer = COMPUTER.replace("import Foundation\n", "import AVFoundation\nimport Darwin\nimport Foundation\n", 1)
-            (work / "main.swift").write_text(computer + HARNESS, encoding="utf-8")
+            (work / "main.swift").write_text(HELPER_LEAVES + computer + HARNESS, encoding="utf-8")
             build = subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos15.0" if __import__("platform").machine() == "arm64"
                                     else "x86_64-apple-macos15.0",
                                     *(str(ROOT / "native/mac" / name) for name in
@@ -288,9 +315,16 @@ class MacSoundMeetingsTests(unittest.TestCase):
             assert build.returncode == 0, build.stderr[-3000:]
             pipes = work / "pipes"
             pipes.mkdir()
-            run = subprocess.run([str(work / "check"), str(pipes)], capture_output=True, text=True, timeout=300)
-            assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
-            cls.out = json.loads(run.stdout.strip().splitlines()[-1])
+            code, output, errors = run_check(work / "check", pipes, timeout=300)
+            assert code == 0, output[-2000:] + errors[-2000:]
+            cls.out = json.loads(output.strip().splitlines()[-1])
+
+    def test_a_capture_that_receives_nothing_is_built_again_once_the_pause_is_over(self):
+        deaf = self.out["deaf"]
+        self.assertEqual((deaf["during"], deaf["after"]), (1, 2))
+        self.assertEqual(deaf["words"], ["computer-reconnecting", "computer-ok"])
+        self.assertTrue(any(line.startswith("check: check=tone probe=heard") for line in deaf["checks"]), deaf["checks"])
+        self.assertTrue(any(line.startswith("check: rebuild n=1") for line in deaf["checks"]), deaf["checks"])
 
     def test_without_the_persons_press_nothing_leads_to_screen_recording(self):
         cases = self.out["cases"]

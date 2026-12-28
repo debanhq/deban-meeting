@@ -142,15 +142,22 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let mic = microphoneStatus()
         if mic != .authorized { say(.microphoneMissing) }
         if !meetingStillThere() { return true }  // nothing is captured for a meeting that has gone
+        // The service leaves this mark beside the pipe while the meeting is paused.
+        let pauseMark = fifo.path + ".paused"
         let capture = TapCapture(hardware: soundHardware(), timing: soundTiming,
                                  unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
                                  answered: { Self.settings.set(true, forKey: Self.askedKey) },
-                                 heard: { Self.settings.set(true, forKey: Self.heardKey) })
+                                 heard: { Self.settings.set(true, forKey: Self.heardKey) },
+                                 paused: { FileManager.default.fileExists(atPath: pauseMark) })
         capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
             send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
         }, say: { [self] word in
             if word == .computerDenied { Self.settings.set(false, forKey: Self.heardKey) }
             say(word)
+        }, note: { [self] line in
+            // What was measured, for the service's log: numbers and reasons, nothing of the sound.
+            debanLog("Deban system audio: \(line)")
+            send(tag: Self.wordTag, rate: 0, payload: Data("check: \(line)".utf8))
         })
         waitForSessionEnd(id, mic: mic)
         capture.stop()

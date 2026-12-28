@@ -146,21 +146,43 @@ final class SystemAudioHardware: AudioHardware {
                        wakes: { [weak self] in self?.wakes ?? -1 }) { [weak self] in self?.changed?() }
     }
 
-    /// Any program but this one with an output running. None of this asks for anything.
-    func othersPlaying() -> Bool {
+    /// Any program but this one and its probe's helper with an output running. None of
+    /// this asks for anything. An output running may still be playing silence.
+    func othersPlaying() -> Bool { !playing().isEmpty }
+
+    private func playing() -> [AudioObjectID] {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var address = Self.address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
         var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return false }
-        let own = getpid()
-        return objects.contains { object in
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &objects) == noErr else { return [] }
+        let own = getpid(), helpers = ProbeTone.helpers
+        return objects.filter { object in
             var pid = pid_t(0)
             var running: UInt32 = 0
-            return Self.read(object, kAudioProcessPropertyPID, &pid) == noErr && pid != own
+            return Self.read(object, kAudioProcessPropertyPID, &pid) == noErr && pid != own && !helpers.contains(pid)
                 && Self.read(object, kAudioProcessPropertyIsRunningOutput, &running) == noErr && running != 0
         }
+    }
+
+    /// A second tap, of the programs that are playing and of nothing else, not muting
+    /// them: how loud they are, against the tap of the whole computer. Only the loudest
+    /// value is kept, and the tap goes at once.
+    func otherLevel() -> Float? {
+        let objects = playing()
+        guard !objects.isEmpty else { return nil }
+        let lock = NSLock()
+        var loudest: Float = 0, got = false
+        guard let run = try? Run(tap: CATapDescription(monoMixdownOfProcesses: objects), input: nil, microphone: [], deliver: { block in
+            lock.lock(); defer { lock.unlock() }
+            for sample in block.system { loudest = max(loudest, abs(sample)) }
+            if !block.system.isEmpty { got = true }
+        }, wakes: { 0 }, changed: nil) else { return nil }
+        Thread.sleep(forTimeInterval: 0.6)
+        run.close()
+        lock.lock(); defer { lock.unlock() }
+        return got ? loudest : nil
     }
 
     /// The way the trial showed to tell "not allowed" from "nothing is playing": a
@@ -170,13 +192,35 @@ final class SystemAudioHardware: AudioHardware {
     /// unless the muting tap stands.
     func probe() -> ProbeResult { probe(frequency: ProbeTone.frequency) }
 
+    /// What is started as the helper: this app again. A check puts a stand-in here.
+    static var helperProgram: () -> URL? = { Bundle.main.executableURL }
+    private static let helperTurn = DispatchSemaphore(value: 1)  // one helper at a time, whoever asks
+    private static let helperLimit = 8.0                         // and none lives longer than this
+    private(set) var probePeak: Float = 0
+
+    /// Gone before this returns: asked to end, and if that does not do it, made to.
+    private static func end(_ helper: Process) {
+        if helper.isRunning { helper.terminate() }
+        let until = Date().addingTimeInterval(1)
+        while helper.isRunning && Date() < until { Thread.sleep(forTimeInterval: 0.01) }
+        if helper.isRunning { kill(helper.processIdentifier, SIGKILL) }
+        helper.waitUntilExit()
+    }
+
     /// The product listens at 15 Hz only. The first real test also tries the pitch of
     /// the trial, muted as ever, once the permission is known to be there.
     func probe(frequency: Double) -> ProbeResult {
-        guard let program = Bundle.main.executableURL else { return .unavailable }
+        // A helper only plays and never starts another, however it came to be here.
+        guard !ProbeTone.isHelper(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment),
+              let program = Self.helperProgram() else { return .unavailable }
+        guard Self.helperTurn.wait(timeout: .now() + Self.helperLimit + 2) == .success else { return .unavailable }
+        defer { Self.helperTurn.signal() }
+        probePeak = 0
         let helper = Process(), words = Pipe(), answers = Pipe()
         helper.executableURL = program
         helper.arguments = [ProbeTone.flag, String(Int(frequency))]
+        helper.environment = ProcessInfo.processInfo.environment.merging([ProbeTone.mark: "1"]) { $1 }
+        _ = fcntl(words.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)  // it may be gone already
         helper.standardInput = words
         helper.standardOutput = answers
         let ready = DispatchSemaphore(value: 0)
@@ -187,10 +231,16 @@ final class SystemAudioHardware: AudioHardware {
             if String(data: data, encoding: .utf8)?.contains("ready") == true { playing = true; ready.signal() }
         }
         do { try helper.run() } catch { return .unavailable }
+        let pid = helper.processIdentifier
+        ProbeTone.helpers.insert(pid)
+        let limit = DispatchWorkItem { if helper.isRunning { kill(pid, SIGKILL) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.helperLimit, execute: limit)
         defer {
             try? words.fileHandleForWriting.close()
             answers.fileHandleForReading.readabilityHandler = nil
-            if helper.isRunning { helper.terminate() }
+            Self.end(helper)
+            limit.cancel()
+            ProbeTone.helpers.remove(pid)
         }
         guard ready.wait(timeout: .now() + 3) == .success, playing else { return .unavailable }
         let object = Self.processObject(helper.processIdentifier)
@@ -218,7 +268,21 @@ final class SystemAudioHardware: AudioHardware {
         try? words.fileHandleForWriting.write(contentsOf: Data("off\n".utf8))
         Thread.sleep(forTimeInterval: 0.1)
         if during.isEmpty { return .unavailable }
+        probePeak = during.reduce(0) { max($0, abs($1)) }
         return ProbeTone.heard(before: before, during: during, rate: rate, frequency: frequency) ? .heard : .silent
+    }
+
+    /// What kind each input stream says it is: a microphone's, or something else.
+    static func terminals(_ device: AudioObjectID) -> [UInt32] {
+        var address = address(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var streams = [AudioStreamID](repeating: 0, count: Int(size) / MemoryLayout<AudioStreamID>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &streams) == noErr else { return [] }
+        return streams.map { stream in
+            var kind: UInt32 = 0
+            return read(stream, kAudioStreamPropertyTerminalType, &kind) == noErr ? kind : 0
+        }
     }
 
     static func channels(_ device: AudioObjectID) -> [Int] {
@@ -244,6 +308,14 @@ final class SystemAudioHardware: AudioHardware {
         func listen() { lock.lock(); listening = true; kept = []; lock.unlock() }
 
         var index: Int? { lock.lock(); defer { lock.unlock() }; return tap }
+
+        /// The other one is the computer's sound: only where there are just the two.
+        func swap() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard let now = tap, streams == 2 else { return false }
+            tap = 1 - now
+            return true
+        }
 
         func split(_ list: UnsafeMutableAudioBufferListPointer) -> (microphone: [Float], system: [Float]) {
             lock.lock(); defer { lock.unlock() }
@@ -312,6 +384,7 @@ final class SystemAudioHardware: AudioHardware {
         }
 
         func stillAsBuilt() -> Bool { unchanged(built, standing()) }
+        func swapStreams() -> Bool { order.swap() }
         func listen() { order.listen() }
         func strengths() -> [Double] { order.strengths(rate: rate) }
         func use(_ tapIndex: Int, by: String) {
@@ -369,13 +442,17 @@ final class SystemAudioHardware: AudioHardware {
                     if SystemAudioHardware.read(tap, kAudioTapPropertyFormat, &format) == noErr {
                         tapForm = [format.mSampleRate, Double(format.mChannelsPerFrame)]
                     }
+                    let terminals = SystemAudioHardware.terminals(device)
+                    facts["terminals"] = terminals.map { Int($0) }
+                    facts["microphoneStreams"] = streams
                     facts["streams"] = layout
                     facts["tapChannels"] = Int(format.mChannelsPerFrame)
                     facts["tapRate"] = format.mSampleRate
                     if input == nil {
                         order.set(max(0, layout.count - 1), of: max(1, layout.count))  // there is only the tap
                         facts["identifiedBy"] = "only-stream"
-                    } else if let found = tapStream(device: layout, tap: Int(format.mChannelsPerFrame), microphone: streams) {
+                    } else if let found = identifyTap(device: layout, terminals: terminals, tap: Int(format.mChannelsPerFrame),
+                                                      microphone: streams) {
                         order.set(found, of: layout.count)
                         facts["tapStream"] = found
                         facts["identifiedBy"] = "channels"
@@ -458,6 +535,19 @@ final class SystemAudioHardware: AudioHardware {
 /// It only plays: it never touches an input.
 enum ProbeTone {
     static let flag = "--probe-tone"
+    /// The helpers this app has running: they are not programs that are playing.
+    static var helpers: Set<pid_t> {
+        get { guarding.lock(); defer { guarding.unlock() }; return running }
+        set { guarding.lock(); running = newValue; guarding.unlock() }
+    }
+    private static let guarding = NSLock()
+    private static var running = Set<pid_t>()
+    static let mark = "DEBAN_PROBE_HELPER"  // in a helper's environment
+
+    /// Whether this process is a helper: it never starts another.
+    static func isHelper(arguments: [String], environment: [String: String]) -> Bool {
+        arguments.contains(flag) || environment[mark] != nil
+    }
     static let frequency = 15.0  // below what anyone hears
     static let level: Float = 0.01
 
@@ -480,6 +570,9 @@ enum ProbeTone {
     }
 
     static func run() -> Never {
+        // Ends by itself whatever happens to it or to the one that started it: set first,
+        // so that nothing that hangs further down gets in the way.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(0) }
         // 1870 Hz only when asked by name, by the first real test; its listener mutes it.
         let pitch = CommandLine.arguments.last == "1870" ? 1870.0 : frequency
         setvbuf(stdout, nil, _IONBF, 0)
@@ -503,8 +596,6 @@ enum ProbeTone {
         engine.attach(source)
         engine.connect(source, to: engine.mainMixerNode, format: format)
         do { try engine.start() } catch { exit(1) }
-        // Ends by itself whatever happens to the one that started it.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(0) }
         print("ready")
         while let line = readLine() {
             if line == "on" { wanted = level } else if line == "off" { wanted = 0 }

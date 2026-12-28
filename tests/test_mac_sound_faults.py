@@ -1,0 +1,288 @@
+"""A capture that opens without an error and receives nothing: found out with the
+probe's tone or by listening to the programs that are playing, built again, and
+said where that does not help. native/mac/SystemAudio.swift runs with the made-up
+computer of test_mac_system_audio; no device is opened, nothing is asked and
+nothing is heard."""
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from swift_check import HELPER_LEAVES, run_check
+from test_mac_system_audio import CHECK as AUDIO_CHECK
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPUTER = AUDIO_CHECK[:AUDIO_CHECK.index("var out: [String: Any] = [:]")]
+
+SCENARIOS = r"""
+var out: [String: Any] = [:]
+
+func set(_ t: Trial, _ change: (Computer) -> Void) { t.computer.lock.lock(); change(t.computer); t.computer.lock.unlock() }
+func pause(_ t: Trial, _ on: Bool) { t.lock.lock(); t.paused = on; t.lock.unlock() }
+func untilProbe(_ t: Trial, after count: Int) {
+    let until = Date().addingTimeInterval(5)
+    while Date() < until {
+        t.computer.lock.lock(); let n = t.computer.probes; t.computer.lock.unlock()
+        if n > count { return }
+        Thread.sleep(forTimeInterval: 0.01)
+    }
+}
+
+// Nobody speaks: the only sound is the probe's tone, which the capture receives.
+var t = Trial { $0.systemLevel = 0 }
+out["onlyTheTone"] = [t.after(2.5), t.end()]
+
+// Broken once: the tone does not arrive, built again, fine from then on.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 1 }
+var first = t.after(1.3)
+set(t) { $0.playingElsewhere = true; $0.voiceLevel = 0.2 }
+out["brokenOnce"] = [first, t.after(0.6), t.end()]
+
+// Broken for good: built again twice, not more, and said.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 99 }
+first = t.after(1.0)
+let second = t.after(3.0)
+out["brokenForGood"] = [first, second, t.after(2.0), t.end()]
+
+// Healthy, and the first word comes long after the start.
+t = Trial { $0.systemLevel = 0 }
+_ = t.after(1.5)
+set(t) { $0.playingElsewhere = true; $0.voiceLevel = 0.2 }
+out["speaksLate"] = [t.after(1.5), t.end()]
+
+// The tone arrives and another program's sound does not.
+t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 1; $0.otherPeak = 0.2 }
+_ = t.after(1.0)
+set(t) { $0.playingElsewhere = true; $0.voiceLevel = 0.2 }
+out["othersNotReceived"] = [t.after(2.5), t.end()]
+
+t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 99; $0.otherPeak = 0.2; $0.playingElsewhere = true; $0.voiceLevel = 0.2 }
+first = t.after(4.5)
+out["othersNeverReceived"] = [first, t.end()]
+
+// A muted video: it is "playing", and listening to it alone finds nothing.
+func quietly(_ timing: inout TapCapture.Timing) { timing.silent = 1.0 }
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.otherPeak = 0; $0.playingElsewhere = true }
+out["mutedVideo"] = [t.after(3.0), t.end()]
+// The same where it cannot be listened to alone: only "may not be recorded", nothing built again.
+t = Trial(tune: quietly) { $0.systemLevel = 0; $0.playingElsewhere = true }
+out["cannotListen"] = [t.after(3.0), t.end()]
+
+// Nothing is built again while the meeting is paused.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 1 }
+pause(t, true)
+first = t.after(2.0)
+pause(t, false)
+out["paused"] = [first, t.after(1.5), t.end()]
+
+// Just allowed: what was opened while macOS asked is not kept.
+let question = DispatchSemaphore(value: 0)
+t = Trial(unanswered: true) { $0.answer = question }
+first = t.after(0.6)
+question.signal()
+out["justAllowed"] = [first, t.after(1.0), t.end()]
+t = Trial(unanswered: true)
+out["allowedAtOnce"] = [t.after(1.0), t.end()]
+t = Trial()
+out["allowedBefore"] = [t.after(1.0), t.end()]
+
+// Refused, then allowed in System Settings while the meeting runs.
+t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent; $0.deafRuns = 1 }
+first = t.after(1.0)
+set(t) { $0.probeAnswer = .heard }
+out["allowedLater"] = [first, t.after(2.0), t.end()]
+
+// Built again twice while the person is speaking: the microphone goes on.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 2; $0.openTakes = 0.3 }
+out["speakingThroughIt"] = [t.after(4.0), t.end()]
+t = Trial { $0.systemLevel = 0; $0.openTakes = 0.3 }             // the same, with nothing wrong
+out["speakingAllWell"] = [t.after(4.0), t.end()]
+// A second tap cannot be had while the first stands.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 1; $0.noCoexist = true; $0.openTakes = 0.2 }
+out["oneAtATime"] = [t.after(2.5), t.end()]
+
+// The probe's helper is not a program that is playing.
+t = Trial(tune: { $0.silent = 0.5; $0.verifyZeros = 0.1 }) { $0.systemLevel = 0; $0.helperCounts = true; $0.probeTakes = 0.4; $0.otherPeak = 0.2 }
+out["helperNotCounted"] = [t.after(2.0), t.end()]
+
+// Another program speaks while the probe listens: passed on, only the tone is taken out.
+t = Trial { $0.systemLevel = 0; $0.probeTakes = 1.5 }
+untilProbe(t, after: 0)
+set(t) { $0.voiceLevel = 0.2 }
+out["speechDuringProbe"] = [t.after(0.5), t.end()]
+
+// The streams taken one for the other: the tone shows where it is, and they are turned round.
+t = Trial { $0.systemLevel = 0; $0.microphoneLevel = 0.3; $0.swappedRuns = 1; $0.probeTakes = 0.4 }
+first = t.after(2.0)
+let turned = t.after(0.1)
+out["swapped"] = [first, turned, t.after(1.0), t.end()]
+
+// Which stream is the computer's sound, for each shape of microphone and each order.
+var shapes: [[String: Any]] = []
+for mic in [[1], [2], [3], [1, 2], [1, 1], [2, 2]] {
+    let tap = tapChannels(besides: mic)
+    let kinds = mic.map { _ in kAudioStreamTerminalTypeMicrophone }
+    shapes.append(["mic": mic, "tap": tap, "last": identifyTap(device: mic + [tap], terminals: kinds + [0], tap: tap, microphone: mic) ?? -1,
+                   "first": identifyTap(device: [tap] + mic, terminals: [0] + kinds, tap: tap, microphone: mic) ?? -1])
+}
+out["shapes"] = shapes
+let micr = kAudioStreamTerminalTypeMicrophone
+out["byKind"] = [
+    identifyTap(device: [1, 1], terminals: [micr, 0], tap: 1, microphone: [1]) ?? -1,
+    identifyTap(device: [1, 1], terminals: [0, micr], tap: 1, microphone: [1]) ?? -1,
+    identifyTap(device: [1, 1], terminals: [micr, micr], tap: 1, microphone: [1]) ?? -1,
+    identifyTap(device: [1, 1], terminals: [], tap: 1, microphone: [1]) ?? -1,
+    // The counts say one thing and the streams' own kinds another: not decided by either.
+    identifyTap(device: [1, 2], terminals: [0, micr], tap: 2, microphone: [1]) ?? -1,
+    // The rest of the list is not the microphone's: not to be told from the counts.
+    identifyTap(device: [2, 2], terminals: [], tap: 2, microphone: [1]) ?? -1]
+
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class MacSoundFaultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            (work / "main.swift").write_text(HELPER_LEAVES + "import CoreAudio\n" + COMPUTER + SCENARIOS, encoding="utf-8")
+            tone = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
+            (work / "tone.swift").write_text("import AVFoundation\nimport Foundation\n" + tone[tone.index("/// The small helper that makes"):],
+                                             encoding="utf-8")
+            build = subprocess.run(["swiftc", "-O", str(ROOT / "native/mac/SystemAudio.swift"), str(work / "tone.swift"),
+                                    str(work / "main.swift"), "-o", str(work / "check")],
+                                   capture_output=True, text=True, timeout=600)
+            assert build.returncode == 0, build.stderr[-3000:]
+            code, output, errors = run_check(work / "check", timeout=300)
+            assert code == 0, output[-2000:] + errors[-2000:]
+            cls.out = json.loads(output.strip().splitlines()[-1])
+
+    def notes(self, state, start):
+        return [line for line in state["notes"] if line.startswith(start)]
+
+    def test_the_probes_tone_is_not_the_computers_sound(self):
+        during, last = self.out["onlyTheTone"]
+        self.assertGreaterEqual(during["probes"], 1)
+        self.assertEqual(during["audible"], 0)          # not on the record, not to recognition
+        self.assertGreater(during["system"], 20_000)    # and the time line is whole
+        self.assertEqual(during["words"], [])
+
+    def test_a_meeting_in_which_nobody_speaks_is_not_taken_for_a_broken_one(self):
+        during, last = self.out["onlyTheTone"]
+        self.assertEqual((during["both"], during["words"], during["looks"]), (1, [], 0))
+        self.assertIn("broken=0", self.notes(during, "check=tone")[0])
+
+    def test_speech_while_the_probe_listens_is_passed_on(self):
+        during, last = self.out["speechDuringProbe"]
+        self.assertGreater(during["voiced"], 5)
+        self.assertEqual(during["words"], [])
+
+    def test_a_capture_that_does_not_receive_the_tone_is_built_again_at_once(self):
+        fixed, spoken, last = self.out["brokenOnce"]
+        self.assertEqual(fixed["both"], 2)
+        self.assertEqual(fixed["words"], ["computer-reconnecting", "computer-ok"])
+        self.assertGreater(spoken["voiced"], 5)
+        self.assertEqual((spoken["both"], last["open"]), (2, 0))
+        self.assertIn("probe=heard", self.notes(fixed, "check=tone")[0])
+        self.assertIn("broken=1", self.notes(fixed, "check=tone")[0])
+        self.assertTrue(self.notes(fixed, "rebuild n=1"))
+        self.assertTrue(self.notes(fixed, "after_rebuild=ok"))
+
+    def test_built_again_twice_and_no_more_and_then_said(self):
+        early, late, later, last = self.out["brokenForGood"]
+        self.assertEqual((early["words"], early["both"]), (["computer-reconnecting"], 2))  # the second waits its turn
+        self.assertEqual(late["words"], ["computer-reconnecting", "computer-still-silent"])
+        self.assertEqual((late["both"], later["both"]), (3, 3))
+        self.assertEqual(later["words"], late["words"])
+        self.assertLess(later["micGap"], 0.15)
+        self.assertEqual(last["open"], 0)
+        self.assertTrue(self.notes(later, "after_rebuild=still"))
+
+    def test_somebody_who_first_speaks_long_after_the_start_is_heard_with_nothing_built_again(self):
+        state, _ = self.out["speaksLate"]
+        self.assertGreater(state["voiced"], 5)
+        self.assertEqual((state["both"], state["words"]), (1, []))
+
+    def test_the_tone_arrives_and_another_programs_sound_does_not(self):
+        state, _ = self.out["othersNotReceived"]
+        self.assertGreaterEqual(state["looks"], 1)
+        self.assertEqual(state["both"], 2)
+        self.assertEqual(state["words"], ["computer-reconnecting", "computer-ok"])
+        self.assertGreater(state["voiced"], 5)
+        self.assertIn("broken=1", self.notes(state, "check=others")[0])
+
+    def test_another_programs_sound_never_received(self):
+        state, _ = self.out["othersNeverReceived"]
+        self.assertEqual(state["words"], ["computer-reconnecting", "computer-still-silent"], state["notes"])
+        self.assertEqual(state["both"], 3)
+        self.assertGreaterEqual(state["gaps"], 1)       # sound was there and is not on the record
+
+    def test_a_muted_video_is_not_a_fault(self):
+        state, _ = self.out["mutedVideo"]
+        self.assertGreaterEqual(state["looks"], 2)
+        self.assertEqual((state["words"], state["both"], state["gaps"]), ([], 1, 0))
+
+    def test_where_it_cannot_be_listened_to_alone_it_stays_a_maybe(self):
+        state, _ = self.out["cannotListen"]
+        self.assertEqual((state["words"], state["both"]), (["computer-silent"], 1))
+
+    def test_nothing_is_built_again_during_a_pause(self):
+        paused, resumed, _ = self.out["paused"]
+        self.assertEqual(paused["both"], 1)
+        self.assertEqual(resumed["both"], 2)
+
+    def test_what_was_opened_while_macos_asked_is_not_kept(self):
+        asked, after, _ = self.out["justAllowed"]
+        self.assertEqual(asked["words"], ["computer-waiting"])
+        self.assertEqual((after["both"], after["open"]), (2, 1))
+        self.assertLess(after["micGap"], 0.15)
+        self.assertTrue(self.notes(after, "rebuild reason=granted"))
+        self.assertEqual(self.out["allowedAtOnce"][0]["both"], 2)
+        self.assertEqual(self.out["allowedBefore"][0]["both"], 1)
+
+    def test_allowed_in_system_settings_during_a_meeting_the_capture_is_built_again(self):
+        refused, allowed, _ = self.out["allowedLater"]
+        self.assertEqual(refused["words"], ["computer-denied"])
+        self.assertEqual(refused["both"], 1)
+        self.assertEqual(allowed["words"][-1], "computer-ok")
+        self.assertEqual(allowed["both"], 2)
+
+    def test_the_microphone_goes_on_while_it_is_built_again(self):
+        state, _ = self.out["speakingThroughIt"]
+        self.assertEqual(state["both"], 3)
+        self.assertLess(state["micGap"], 0.15)
+        well = self.out["speakingAllWell"][0]["microphone"]
+        self.assertGreater(state["microphone"], 0.95 * well)     # nothing left out, against as long with nothing wrong
+
+    def test_where_two_cannot_stand_at_once_the_old_one_goes_first(self):
+        state, _ = self.out["oneAtATime"]
+        self.assertEqual(state["open"], 1)
+        self.assertEqual(state["words"], ["computer-reconnecting", "computer-ok"])
+        self.assertLess(state["micGap"], 0.25)
+
+    def test_the_probes_own_helper_is_not_somebody_playing(self):
+        state, _ = self.out["helperNotCounted"]
+        self.assertEqual((state["looks"], state["words"], state["both"]), (0, [], 1))
+
+    def test_streams_taken_one_for_the_other_are_turned_round(self):
+        first, turned, later, _ = self.out["swapped"]
+        self.assertTrue(self.notes(first, "streams swapped"))
+        self.assertEqual(later["voiced"], turned["voiced"])      # the microphone no longer arrives as the computer
+        self.assertEqual(first["both"], 1)                       # turned, not built again
+
+    def test_the_computers_stream_is_known_for_every_shape_and_order(self):
+        for shape in self.out["shapes"]:
+            with self.subTest(mic=shape["mic"]):
+                self.assertEqual((shape["last"], shape["first"]), (len(shape["mic"]), 0))
+
+    def test_streams_alike_are_told_apart_by_their_own_kind_or_left_to_the_tone(self):
+        self.assertEqual(self.out["byKind"], [1, 0, -1, -1, -1, -1])
+
+
+if __name__ == "__main__":
+    unittest.main()
