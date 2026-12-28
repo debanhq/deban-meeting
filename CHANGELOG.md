@@ -2,9 +2,19 @@
 
 ## 1.0.5 (draft)
 
-- **macOS, updating from 1.0.4: the first meeting asks once more for permission to record sound.** The computer’s sound is now recorded through the system’s audio recording permission instead of screen recording, and macOS treats it as a new one.
-- When the speech model cannot be prepared, the window now tells you the cause if it is known. If the download is incomplete or a file is damaged, **Retry** downloads only what is missing or damaged. If the files are fine but the model will not load, the window says that downloading again will not help and suggests closing apps that use a lot of memory. Before, it told you to check your connection in every case. A damaged speaker recognition model is now downloaded again too.
+**Before you update:** end any meeting in progress, open History and wait until the “processing” label next to that meeting disappears. Then quit the old version.
+
+- **macOS, updating from 1.0.4: the first meeting asks once more for permission to record sound.** By default, the computer’s sound is now recorded through the “System Audio Recording Only” permission instead of screen recording, and macOS treats it as a new one.
+- **Audio self-check (Mac).** When recording starts, Deban Meeting checks whether the computer’s sound is really arriving. If it isn’t, Deban Meeting tries to reconnect by itself, up to twice. If that doesn’t work, the window tells you. It can’t guarantee that reconnecting works every time, so if you see a message, please follow it and check your setup.
+- **When it isn’t clear who spoke, the line says “Speaker unsure”.** Until the computer’s sound is confirmed to be arriving, what the microphone picks up is no longer recorded as “Me”, and it isn’t treated as something you agreed to do.
+- **Menu bar icon and notification (Mac).** In normal use, there is an icon in the menu bar while recording, and each time a recording starts, a quiet notification goes to Notification Center.
+- **The menu bar shows when a meeting is paused (Mac).** The icon changes shape, the menu says “Paused” and you can resume from there. Nothing said during a pause is recorded, and the meeting record shows when it was paused.
 - **When the disk is nearly full, the text of a meeting comes before its recording.** With less than 500 MB free on the disk that holds your data, recording stops for the rest of that meeting, and the window says when it stopped. Captions and the transcript are still saved. A meeting started with less than that is not recorded; your recording setting stays as it is. If captions can no longer be written, **Copy all text** lets you paste the whole transcript somewhere else, and the captions still waiting are saved once you free up space, as long as Deban Meeting is still running. A recording that has not been written yet can still be lost if Deban Meeting quits before there is room for it.
+- When the speech model cannot be prepared, the window now tells you the cause if it is known. If the download is incomplete or a file is damaged, **Retry** downloads only what is missing or damaged. If the files are fine but the model will not load, the window says that downloading again will not help and suggests closing apps that use a lot of memory. Before, it told you to check your connection in every case. A damaged speaker recognition model is now downloaded again too.
+- **Stronger checks on local files.** We recommend that everyone update.
+- **The log now also records sound levels.** During a meeting, it records the volume of the microphone and of the computer’s sound every 5 seconds. These entries are only numbers and reason codes, with no audio and no text from the meeting, and they are kept only on your computer.
+
+**Please note:** Deban Meeting can’t protect you from malicious programs running under your own account on this computer. They may be able to start a recording through Deban Meeting. See the README for the full explanation.
 
 ## 1.0.4
 
