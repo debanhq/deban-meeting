@@ -71,6 +71,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_mac_*.py' -v
       - name: Build macOS app
         run: ./scripts/build-macos.sh
+      - name: Check that nothing of the internal builds is in it
+        run: python3 -I scripts/check_bench_free.py dist/Deban.app
       - name: Archive macOS app
         run: ditto -c -k --sequesterRsrc --keepParent dist/Deban.app dist/Deban-macos.zip
       - uses: actions/upload-artifact@v4

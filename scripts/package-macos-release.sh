@@ -2,6 +2,10 @@
 # Package an existing desktop build for direct distribution, then notarize it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The internal builds' switches are for our own runs alone: never compiled into this one.
+case " $* ${SWIFTFLAGS:-} ${OTHER_SWIFT_FLAGS:-} ${DEBAN_SWIFT_FLAGS:-} " in
+  *INTERNAL_BENCH*) echo 'INTERNAL_BENCH makes an internal build: it is never built or packaged this way.' >&2; exit 1 ;;
+esac
 SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP="dist/Deban 测试2.app"
 NAME="$(basename "$SOURCE" .app)"
 # The certificate is named or nothing happens: none is ever picked from the keychain.
@@ -14,6 +18,7 @@ ENTS="$ROOT/native/mac/entitlements.plist"
 [ -d "$SOURCE" ] || { echo "Build $SOURCE first with scripts/build-macos.sh" >&2; exit 1; }
 [ "$NAME" = Deban-Blind ] && { echo 'A blind-test build is never packaged for release.' >&2; exit 1; }
 python3 -I "$ROOT/scripts/check_blind_free.py" "$SOURCE"
+python3 -I "$ROOT/scripts/check_bench_free.py" "$SOURCE"
 [ -n "$SIGN_ID" ] && security find-identity -v -p codesigning | grep -Fq "\"$SIGN_ID\"" || { echo 'Set DEBAN_MAC_SIGN_ID to an available Developer ID signing identity' >&2; exit 1; }
 # Fail before copying/signing if Apple cannot access this account.
 xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null
@@ -37,6 +42,8 @@ while IFS= read -r -d '' file_path; do
 done < <(find "$BACKEND" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0)
 codesign --force --timestamp --options runtime --entitlements "$ENTS" --sign "$SIGN_ID" "$APP"
 codesign --verify --deep --strict --verbose=1 "$APP"
+# And what is to be given out, as it now is.
+python3 -I "$ROOT/scripts/check_bench_free.py" "$APP"
 # A trial copy's installer is named, and looks, so that it is not taken for the released one's.
 BACKGROUND="$ROOT/native/mac/dmg-background.png"
 case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Contents/Info.plist")" in

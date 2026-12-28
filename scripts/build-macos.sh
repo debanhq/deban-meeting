@@ -2,6 +2,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# The internal builds' switches are for our own runs alone: never compiled into this one.
+case " $* ${SWIFTFLAGS:-} ${OTHER_SWIFT_FLAGS:-} ${DEBAN_SWIFT_FLAGS:-} " in
+  *INTERNAL_BENCH*) echo 'INTERNAL_BENCH makes an internal build: it is never built or packaged this way.' >&2; exit 1 ;;
+esac
 command -v uv >/dev/null
 command -v npm >/dev/null
 command -v swiftc >/dev/null
@@ -69,6 +73,7 @@ else
 fi
 codesign --verify --deep --strict "$APP"
 [ "$FLAVOR" = blind ] || "$PY" -I scripts/check_blind_free.py "$APP"
+"$PY" -I scripts/check_bench_free.py "$APP"
 OUT="$ROOT/dist/$("$PY" -I scripts/flavor.py name "$FLAVOR")"
 rm -rf "$OUT"
 mv "$APP" "$OUT"

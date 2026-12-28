@@ -68,6 +68,12 @@ func randomSecret() -> String {
     return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
 }
 
+#if INTERNAL_BENCH
+// Looked for in everything given to anyone (scripts/check_bench_free.py): where it is found,
+// nothing is packaged.
+private let internalBenchMark = "DEBAN INTERNAL_BENCH BUILD, never to be given to anyone"
+#endif
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private var window: NSWindow!
     private var webview: WKWebView!
@@ -94,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var poweringOff = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+#if INTERNAL_BENCH
+        debanLog(internalBenchMark)
+#endif
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.questionPending = { [recordingMark] in recordingMark.question() }

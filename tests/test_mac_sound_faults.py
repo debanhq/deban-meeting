@@ -384,7 +384,7 @@ class MacSoundFaultTests(unittest.TestCase):
 
     def test_what_is_given_to_people_holds_nothing_of_the_internal_switches(self):
         self.assertNotIn(b"DebanBench", self.binary)
-        self.assertNotIn("INTERNAL_BENCH", (ROOT / "scripts/build-macos.sh").read_text(encoding="utf-8"))
+        self.assertNotIn("-D INTERNAL_BENCH", (ROOT / "scripts/build-macos.sh").read_text(encoding="utf-8"))  # it only refuses it
 
     def test_the_computers_stream_is_known_for_every_shape_and_order(self):
         for shape in self.out["shapes"]:
