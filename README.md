@@ -54,6 +54,8 @@ The first launch downloads the speech model, so it needs an internet connection;
 
 ## Download and install
 
+**What a meeting records:** the sound your computer plays, other apps’ included, and your microphone if you allow it. No picture of your screen is recorded.
+
 ### macOS desktop app
 
 [Download Deban for Apple Silicon (macOS 15+)](https://github.com/debanhq/deban-meeting/releases/latest). The released DMG is signed with an Apple Developer ID and notarized by Apple. Open it and drag Deban to Applications. The app includes its local backend; no terminal, Python or Node.js installation is needed. Allow the microphone if you want your own speech included. The first time a meeting records, macOS asks whether Deban may record the computer’s sound; allow it. The first launch downloads the speech model. Closing the window keeps Deban running. Click the Dock icon to reopen it, or press Command–Q to quit.

@@ -104,7 +104,7 @@ meTag: '本人', micOn: '麦克风采集中', micOff: '麦克风未开启（设�
     prio2: '关键资料（AI 优先采信）', prio1: '一般资料', prio0: '仅参考',
 
 
-    searchMeetingsPh: '搜索会议标题…', filterDate: '日期', filterParticipant: '参会者', prevMeeting: '上一场会议', prevPick: '选择上一场会议', prevSuggest: (t, d) => `是这场的续会吗？上一场：${t}（${d}）`, yes: '是', prevBriefHint: '已带入上一场的参会者和资料；上次的要点·决定·TODO·笔记会作为本场背景提供给 AI，对方提到上次的事时才能提醒你。',
+    searchMeetingsPh: '搜索会议标题…', filterDate: '日期', filterParticipant: '参会者', prevMeeting: '上一场会议', prevPick: '选择上一场会议', prevSuggest: (t, d) => `是这场的续会吗？上一场：${t}（${d}）`, yes: '是', prevBriefHint: '上一场的内容会交给 AI。',
     create: '创建', add: '添加',
     ctxHelpT1: '这是什么', ctxHelp1: '本场会议要用到的文件——AI 生成建议回答时会自动查阅这些资料，开会时还会从中提取术语帮助识别。',
     ctxHelpT2: '怎么添加', ctxHelp2: '上传新文件，或从资料库导入以前用过的。每场会议单独选择，不会自动带入（指定了上一场会议的除外）。',
@@ -197,7 +197,7 @@ meTag: '自分', micOn: 'マイク取得中', micOff: 'マイク未使用（設�
     prio2: '最重要資料（AI が優先参照）', prio1: '通常資料', prio0: '参考のみ',
 
 
-    searchMeetingsPh: '会議タイトルを検索…', filterDate: '日付', filterParticipant: '参加者', prevMeeting: '前回の会議', prevPick: '前回の会議を選択', prevSuggest: (t, d) => `続きですか？ 前回：${t}（${d}）`, yes: 'はい', prevBriefHint: '前回の参加者と資料を引き継ぎました。前回の要点・決定・TODO・メモは背景情報として AI に渡され、前回の件が話題に出たときに通知できます。',
+    searchMeetingsPh: '会議タイトルを検索…', filterDate: '日付', filterParticipant: '参加者', prevMeeting: '前回の会議', prevPick: '前回の会議を選択', prevSuggest: (t, d) => `続きですか？ 前回：${t}（${d}）`, yes: 'はい', prevBriefHint: '前回の内容は AI に渡されます。',
     create: '作成', add: '追加',
     ctxHelpT1: 'これは何？', ctxHelp1: 'この会議で使う資料です。AI が回答案を作るとき自動で参照し、会議開始時に用語も抽出して認識を助けます。',
     ctxHelpT2: '追加方法', ctxHelp2: '新しいファイルをアップロード、またはライブラリから導入。毎回この会議のために選びます（前回の会議を指定した場合は引き継ぎ）。',
@@ -290,7 +290,7 @@ meTag: 'you', micOn: 'Mic capturing', micOff: 'Mic off (Settings → General)',
     prio2: 'Critical (AI trusts first)', prio1: 'Normal', prio0: 'Reference only',
 
 
-    searchMeetingsPh: 'Search meeting titles…', filterDate: 'Date', filterParticipant: 'Participants', prevMeeting: 'Previous meeting', prevPick: 'Pick previous meeting', prevSuggest: (t, d) => `Continuation of ${t} (${d})?`, yes: 'Yes', prevBriefHint: "Participants & docs carried over; last meeting's summary, decisions, TODOs and memo are fed to the AI so it can alert you when last time's items come up.",
+    searchMeetingsPh: 'Search meeting titles…', filterDate: 'Date', filterParticipant: 'Participants', prevMeeting: 'Previous meeting', prevPick: 'Pick previous meeting', prevSuggest: (t, d) => `Continuation of ${t} (${d})?`, yes: 'Yes', prevBriefHint: 'What’s carried over is sent to the AI.',
     create: 'Create', add: 'Add',
     ctxHelpT1: 'What is this', ctxHelp1: 'Documents for this meeting — the AI consults them when drafting answers and extracts terms at start to aid recognition.',
     ctxHelpT2: 'How to add', ctxHelp2: 'Upload a new file or import from the library. Picked per meeting (carried over when a previous meeting is set).',
@@ -414,30 +414,30 @@ Object.assign(I18N.zh, {
   desktopAudioLost: '系统音频采集已停止，会议正在保存。请检查系统权限和音频设备。',
   desktopWelcome: '欢迎使用 {app}', desktopPermissionIntro: '请设置会议所需的系统权限。会议中会采集系统声音，包括其他应用播放的声音。',
   desktopScreen: '系统音频',
-  desktopMic: '麦克风（可选）', desktopMicHint: '允许麦克风以记录自己的发言。',
-  desktopAllow: '设置权限', desktopGranted: '已允许', desktopContinue: '继续',
-  desktopOpenSettings: '打开系统设置',
-  obSub: '完成权限、个人称呼和语音模型的设置，之后可随时调整。', obWaiting: '等待系统对话框…', obOptional: '可选', obRemove: '移除', obSkip: '跳过', obLater: '稍后设置，先进入', obStart: '开始使用', onboardNamesDesc: '填写同事会怎样叫你，可添加姓名、昵称或常见同音写法。', obModel: '准备语音模型', obModelDesc: '语音识别和话者识别在本设备运行，首次使用需要下载模型。', obModelDl: '正在下载…', obModelWait: '正在准备…', obModelErr: '模型准备失败，请重试。',
+  desktopMic: '麦克风',
+  desktopGranted: '已允许', desktopContinue: '继续',
+  obMicDenied: '没有允许使用麦克风。', obSize: (n) => `约 ${n} MB`,
+  obWaiting: '等待系统对话框…', obOptional: '可选', obStart: '开始使用', obModel: '语音模型', obModelWait: '正在准备…', obModelErr: '模型准备失败，请重试。',
   desktopPermissionError: '无法检查权限，请在系统设置中查看。', desktopPermissionLater: '也可以稍后在系统设置中更改。',
 })
 Object.assign(I18N.ja, {
   desktopAudioLost: 'システム音声の取得が停止したため、会議を保存しています。システム権限と音声デバイスを確認してください。',
   desktopWelcome: '{app} へようこそ', desktopPermissionIntro: '会議に必要なシステム権限を設定してください。会議中は他のアプリを含むシステム音声を取得します。',
   desktopScreen: 'システム音声',
-  desktopMic: 'マイク（任意）', desktopMicHint: '自分の発言を記録する場合はマイクを許可してください。',
-  desktopAllow: '権限を設定', desktopGranted: '許可済み', desktopContinue: '続ける',
-  desktopOpenSettings: 'システム設定を開く',
-  obSub: '権限・呼び名・音声モデルを設定します。あとから変更できます。', obWaiting: 'システムのダイアログを待っています…', obOptional: '任意', obRemove: '削除', obSkip: 'スキップ', obLater: 'あとで設定して始める', obStart: '始める', onboardNamesDesc: '同僚から呼ばれる名前・ニックネーム・よくある同音表記を追加できます。', obModel: '音声モデルの準備', obModelDesc: '音声認識と話者認識はこの端末上で動きます。初回だけモデルをダウンロードします。', obModelDl: 'ダウンロード中…', obModelWait: '準備中…', obModelErr: 'モデルの準備に失敗しました。再試行してください。',
+  desktopMic: 'マイク',
+  desktopGranted: '許可済み', desktopContinue: '続ける',
+  obMicDenied: 'マイクが許可されていません。', obSize: (n) => `約 ${n} MB`,
+  obWaiting: 'システムのダイアログを待っています…', obOptional: '任意', obStart: '始める', obModel: '音声モデル', obModelWait: '準備中…', obModelErr: 'モデルの準備に失敗しました。再試行してください。',
   desktopPermissionError: '権限を確認できません。システム設定を確認してください。', desktopPermissionLater: '後からシステム設定で変更できます。',
 })
 Object.assign(I18N.en, {
   desktopAudioLost: 'System audio capture stopped. The meeting is being saved. Check system permissions and audio devices.',
   desktopWelcome: 'Welcome to {app}', desktopPermissionIntro: 'Set up the permissions needed for meetings. System audio, including audio from other apps, is captured during a meeting.',
   desktopScreen: 'System audio',
-  desktopMic: 'Microphone (optional)', desktopMicHint: 'Allow microphone access to record your own speech.',
-  desktopAllow: 'Set permission', desktopGranted: 'Allowed', desktopContinue: 'Continue',
-  desktopOpenSettings: 'Open System Settings',
-  obSub: 'Set permissions, the names people use for you, and the speech model. You can change them later.', obWaiting: 'Waiting for the system dialog…', obOptional: 'optional', obRemove: 'Remove', obSkip: 'Skip', obLater: 'Set up later, enter now', obStart: 'Start', onboardNamesDesc: 'Add the names, nicknames or common homophones colleagues use for you.', obModel: 'Prepare speech models', obModelDesc: 'Speech and speaker recognition run on this device. Models are downloaded on first use.', obModelDl: 'Downloading…', obModelWait: 'Preparing…', obModelErr: 'Model preparation failed. Please retry.',
+  desktopMic: 'Microphone',
+  desktopGranted: 'Allowed', desktopContinue: 'Continue',
+  obMicDenied: 'Microphone access is off.', obSize: (n) => `about ${n} MB`,
+  obWaiting: 'Waiting for the system dialog…', obOptional: 'optional', obStart: 'Start', obModel: 'Speech model', obModelWait: 'Preparing…', obModelErr: 'Model preparation failed. Please retry.',
   desktopPermissionError: 'Could not check permissions. Check your system settings.', desktopPermissionLater: 'You can change these permissions later in system settings.',
 })
 
@@ -470,28 +470,30 @@ export function onLangChange(fn) {
 // The language of the plugin's panel, in the copy of Deban the plugin downloaded: shown
 // instead of the person's, and never written down as theirs. Empty everywhere else.
 let panel = ''
-let known = false  // whether the service has said which holds
 export function getUiLang() { return panel || lang }
 export function getPanelLang() { return panel }
-function syncServerLang(l) {
-  try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_lang: l }) }).catch(() => {}) } catch {}
+function tellService(patch) {
+  try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }).catch(() => {}) } catch {}
 }
-export function setPanelLang(l) {
-  const next = I18N[l] ? l : ''
-  const was = panel
-  if (known && next === was) return
-  known = true
-  panel = next
-  if (panel === 'zh-Hant') ensureTraditionalConverter()
-  // Told to the service only where it is the person's own that holds.
-  if (!panel) syncServerLang(lang)
-  if (next !== was) listeners.forEach((fn) => fn(getUiLang()))
+// What the service says on its state. `saved` comes with the first word of a connection only:
+// the language the person chose, "" where they never did. The service's copy is what lasts:
+// the desktop app takes a new port at every start, and what a page keeps goes with the port.
+export function setPanelLang(l, saved) {
+  const before = getUiLang()
+  panel = I18N[l] ? l : ''
+  if (I18N[saved]) lang = saved
+  // Nothing chosen: the service is told what this window speaks, for its own words,
+  // and not as a choice.
+  else if (saved === '') tellService({ window_lang: lang })
+  if (getUiLang() === 'zh-Hant') ensureTraditionalConverter()
+  if (getUiLang() !== before) listeners.forEach((fn) => fn(getUiLang()))
 }
+// The person's own choice, and the only thing written down as one.
 export function setUiLang(l) {
   lang = I18N[l] ? l : 'zh'
   try { localStorage.setItem('mc_ui', lang) } catch {}
   if (lang === 'zh-Hant') ensureTraditionalConverter()
-  syncServerLang(lang)
+  tellService({ ui_lang: lang })
   listeners.forEach((fn) => fn(getUiLang()))
 }
 export function T(key, ...args) {

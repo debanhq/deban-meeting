@@ -5,9 +5,14 @@ import assert from 'node:assert/strict'
 
 const stored = new Map([['mc_ui', 'ja']])
 const written = []   // every ui_lang sent to the service
+const spoken = []    // every window_lang: what the window speaks, which is nobody's choice
 globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)) }
 globalThis.fetch = async (url, opts) => {
-  if (url === '/api/settings') written.push(JSON.parse(opts.body).ui_lang)
+  if (url === '/api/settings') {
+    const body = JSON.parse(opts.body)
+    if ('ui_lang' in body) written.push(body.ui_lang)
+    if ('window_lang' in body) spoken.push(body.window_lang)
+  }
   return { status: 200 }
 }
 const fresh = (n) => import(`../ui/src/i18n.js?${n}`)
@@ -30,20 +35,39 @@ test('the panel\'s language is shown and not written down', async () => {
   i18n.setPanelLang('')                  // no longer the plugin's copy's to say
   await settle()
   assert.equal(i18n.getUiLang(), 'ja')
-  assert.deepEqual(written, ['ja'])
+  assert.deepEqual(written, [])
 })
 
-test('without a panel the person\'s language is told to the service once', async () => {
+test('the choice the service keeps is shown, and nothing is written over it', async () => {
+  // The desktop app's port changes at every start, so the page has kept nothing.
   written.length = 0
+  spoken.length = 0
+  stored.delete('mc_ui')
   const i18n = await fresh(2)
-  i18n.setPanelLang('')
+  const told = []
+  i18n.onLangChange((l) => told.push(l))
+  i18n.setPanelLang('', 'ja')            // the first word of a connection
+  i18n.setPanelLang('')                  // and the words after it
   i18n.setPanelLang(undefined)
   await settle()
   assert.equal(i18n.getUiLang(), 'ja')
-  assert.deepEqual(written, ['ja'])
-  i18n.setUiLang('en')
+  assert.deepEqual(told, ['ja'])
+  assert.deepEqual(written, [])
+  assert.deepEqual(spoken, [])
+  i18n.setUiLang('en')                   // chosen by the person
   await settle()
-  assert.deepEqual(written, ['ja', 'en'])
+  assert.deepEqual(written, ['en'])
+  stored.set('mc_ui', 'ja')
+})
+
+test('where nothing was chosen, the service is told what the window speaks, not as a choice', async () => {
+  written.length = 0
+  spoken.length = 0
+  const i18n = await fresh(6)
+  i18n.setPanelLang('', '')
+  await settle()
+  assert.deepEqual(written, [])
+  assert.deepEqual(spoken, ['ja'])
 })
 
 test('the setting that would do nothing is shut and says why', async () => {

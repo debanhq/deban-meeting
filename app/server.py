@@ -266,7 +266,7 @@ def models_prepare():
 
 @app.get("/api/status")
 def status():
-    return {"app": APP_NAME, "version": APP_VERSION, "ui_lang": config.panel_language() or config.get("ui_lang"),
+    return {"app": APP_NAME, "version": APP_VERSION, "ui_lang": config.panel_language() or config.window_language(),
             **pipeline.snapshot()}
 
 
@@ -276,7 +276,7 @@ async def shell_status():
     From memory only, and not queued behind requests that wait for the database:
     a database that is failing is when the answer matters."""
     return {"state": pipeline.state, "archiving": sorted(pipeline.archiving_ids.copy()),
-            "ui_lang": config.panel_language() or config.get("ui_lang"), "unfinished": pipeline.unfinished(),
+            "ui_lang": config.panel_language() or config.window_language(), "unfinished": pipeline.unfinished(),
             "held": pipeline.recordings_waiting(), "only_in_memory": pipeline.only_in_memory()}
 
 
@@ -1496,9 +1496,9 @@ def settings_get():
 def settings_post(patch: dict):
     with pipeline.lock:
         if pipeline.state != "idle":
-            patch = {key: value for key, value in patch.items() if key == "ui_lang"}
+            patch = {key: value for key, value in patch.items() if key in ("ui_lang", "window_lang")}
         cfg = dict(config.update(patch))
-    if "ui_lang" in patch:
+    if "ui_lang" in patch or "window_lang" in patch:
         pipeline.tell_shell()  # the menu bar changes its language with the window
     bus.publish({"type": "settings", **{k: cfg[k] for k in
                  ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
@@ -1547,7 +1547,8 @@ def events():
         snap = pipeline.snapshot()
         mid = snap["meeting_id"]
         snapshot = {**snap, "mode": snap["state"], "type": "state", "id": -1,
-                    "topics": meetings.live_topics(mid)}
+                    "topics": meetings.live_topics(mid),
+                    "ui_lang": config.get("ui_lang")}  # the person's choice, "" for none: the window keeps none
         yield f"data: {json.dumps(snapshot, ensure_ascii=False)}\n\n"
         cfg = config.load()
         yield f"data: {json.dumps({'type': 'settings', 'src_lang': cfg['src_lang'], 'out_lang': cfg['out_lang'], 'max_spk': cfg['max_spk'], 'record_audio': cfg['record_audio'], 'id': -1}, ensure_ascii=False)}\n\n"

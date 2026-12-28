@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             window.title = Orca.appName
+            window.contentMinSize = NSSize(width: 600, height: 500)  // narrow enough to stand beside a meeting app
             window.contentView = webview
             window.delegate = self
             window.center()

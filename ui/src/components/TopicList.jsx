@@ -2,7 +2,7 @@ import { T } from '../i18n.js'
 import { pickText } from './contentLang.jsx'
 
 export default function TopicList({ topics, onJump, lang = 'out' }) {
-  if (!topics.length) return <div className="empty">{T('topicHint')}</div>
+  if (!topics.length) return null
   return topics.map((t, i) => (
     <div className="topic" key={i}>
       <div className="range">{t.range}</div>

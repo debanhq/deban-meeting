@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { isImeKey } from '../keyboard.js'
 import { T, getUiLang } from '../i18n.js'
 import { connectorText } from '../connectorStrings.js'
 import { modelFailedKey } from '../liveStatus.js'
 import { api, post } from '../api.js'
+import { IcDownload, IcMic, IcVolume } from './Icons.jsx'
 
+// The first run: an icon, a name and a switch for each thing needed. What is recorded is
+// written in the README; words appear here only when something was refused or failed.
 export default function DesktopOnboarding({ onDone }) {
   const [perm, setPerm] = useState(null)
   const [models, setModels] = useState(null)
-  const [names, setNames] = useState([])
-  const [nameInput, setNameInput] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState(false)
   const [screenRequested, setScreenRequested] = useState(false)
@@ -20,7 +20,6 @@ export default function DesktopOnboarding({ onDone }) {
   const bridge = window.webkit?.messageHandlers?.debanPermissions
 
   useEffect(() => {
-    api('/settings').then(cfg => { if (cfg) setNames(cfg.my_names || []) })
     const refresh = async () => {
       try {
         const value = bridge ? await bridge.postMessage('status') : await api('/desktop/permissions', { quiet: true })
@@ -44,17 +43,6 @@ export default function DesktopOnboarding({ onDone }) {
     } catch { setError(true) }
     finally { permissionReturnedAt.current = Date.now(); permissionActive.current = false; setBusy('') }
   }
-  const saveNames = async next => {
-    const previous = names
-    setNames(next)
-    try { if (!await post('/settings', { my_names: next })) { setNames(previous); setError(true) } }
-    catch { setNames(previous); setError(true) }
-  }
-  const addName = () => {
-    const value = nameInput.trim()
-    if (value && !names.includes(value)) saveNames([...names, value])
-    setNameInput('')
-  }
   const armFinish = e => {
     if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return
     finishArmedAt.current = Date.now()
@@ -70,63 +58,69 @@ export default function DesktopOnboarding({ onDone }) {
   const screenOk = !!perm?.screen
   const computerRelevant = perm && perm.computer !== undefined  // the Mac app, taking system audio alone
   const computerOk = perm?.computer === true
-  const before = screenRelevant || computerRelevant ? 1 : 0
   const micOk = !!perm?.mic
+  const micRefused = !micOk && !!(perm?.micDenied || micSettingsOpened)
   const readyValues = Object.values(models?.ready || {})
   // Files that will not load are all there too: "ready" alone would tick the step and hide why.
   const modelOk = !!models?.pipeline_ready && readyValues.length > 0 && readyValues.every(Boolean)
-  const allOk = (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && names.length > 0 && modelOk
-  const pct = models?.total ? Math.min(100, Math.round(models.done / models.total * 100)) : 0
-  const mb = n => `${Math.round((n || 0) / 1e6)} MB`
+  const allOk = !!perm && (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && modelOk
+  const pct = models?.total ? Math.min(100, Math.round(models.done / models.total * 100)) : null
+  const mb = n => Math.round((n || 0) / 1e6)
+  const modelFailed = models?.asr_error ? T(modelFailedKey(models.asr_error_reason)) : models?.error ? T('obModelErr') : ''
+  const openSettings = action => <button disabled={!!busy} onClick={action}>{T('desktopOpenSettings')}</button>
   return <div className="onboard"><div className="ob-card">
-    <div className="ob-head"><div className="mark"><img src="/icon-mark.png" alt="Deban" /></div><div>
-      <div className="ob-title">{T('desktopWelcome')}</div><div className="ob-sub">{T('obSub')}</div>
-    </div></div>
-    {screenRelevant && <Step n={1} ok={screenOk} title={T('desktopScreen')} desc={T('desktopScreenHint')}>
-      <button className="primary" disabled={!!busy} onClick={() => request(bridge && screenRequested ? 'screenSettings' : 'screen')}>
-        {busy ? T('obWaiting') : bridge && screenRequested ? T('desktopOpenSettings') : T('desktopAllow')}
-      </button>
-      {screenRequested && <div className="ob-hint" role="status">{T('desktopScreenRequested')}</div>}
-    </Step>}
-    {computerRelevant && <Step n={1} ok={computerOk} title={T('desktopComputer')} desc={T('desktopComputerHint')}>
-      {perm.computer === false
-        ? <>
-            <button className="primary" disabled={!!busy} onClick={() => request('screenSettings')}>{T('desktopOpenSettings')}</button>
-            {' '}<button disabled={!!busy} onClick={() => request('computer')}>{busy === 'computer' ? T('obWaiting') : T('desktopTryAgain')}</button>
-            <div className="ob-hint" role="status">{T('desktopComputerDenied')}</div>
-          </>
-        : <button className="primary" disabled={!!busy} onClick={() => request('computer')}>{busy === 'computer' ? T('obWaiting') : T('desktopAllow')}</button>}
-    </Step>}
-    <Step n={before + 1} ok={micOk} optional title={T('desktopMic')} desc={T('desktopMicHint')}>
-      <button disabled={!!busy} onClick={() => request(bridge && perm?.micDenied ? 'micSettings' : 'mic')}>
-        {busy ? T('obWaiting') : (bridge && perm?.micDenied) || micSettingsOpened ? T('desktopOpenSettings') : T('desktopAllow')}
-      </button>
-      {micSettingsOpened && <div className="ob-hint" role="status">{T('desktopWindowsMicSettings')}</div>}
-    </Step>
-    <Step n={before + 2} title={T('myNames')} desc={T('onboardNamesDesc')}>
-      <div className="ob-name-list chip-select">{names.map(name => <span className="chip on" key={name}>{name}
-        <button className="chip-x" aria-label={`${T('obRemove')} ${name}`} onClick={() => saveNames(names.filter(n => n !== name))}>✕</button>
-      </span>)}</div>
-      <div className="ob-row"><input value={nameInput} placeholder={T('myNamesPh')} maxLength={20}
-        onChange={e => setNameInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !isImeKey(e)) { e.preventDefault(); addName() } }} />
-        <button onClick={addName} disabled={!nameInput.trim()}>{T('add')}</button></div>
-    </Step>
-    <Step n={before + 3} ok={modelOk} title={T('obModel')} desc={T('obModelDesc')}>
-      <div className="ob-model"><div className="ob-bar"><div className="ob-bar-in" style={{ width: `${pct}%` }} /></div>
-        <div className="hint">{models?.waiting ? connectorText(getUiLang(), 'conModelWait') : models?.asr_error ? T(modelFailedKey(models.asr_error_reason)) : models?.error ? T('obModelErr') : models?.total ? `${T('obModelDl')} ${mb(models.done)} / ${mb(models.total)}` : T('obModelWait')}</div>
-        {models?.waiting && <button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>}
-        {(models?.error || models?.asr_error) && <button onClick={() => post('/models/prepare', {})}>{T('fatalRetry')}</button>}
-      </div>
-    </Step>
+    <div className="ob-head"><div className="mark"><img src="/icon-mark.png" alt="Deban" /></div>
+      <div className="ob-title">{T('desktopWelcome')}</div>
+    </div>
+    {screenRelevant && <Row icon={IcVolume} name={T('desktopScreen')} ok={screenOk}
+        action={<Switch name={T('desktopScreen')} busy={busy === 'screen'} disabled={!!busy} onClick={() => request('screen')} />}>
+      {screenRequested && !busy && <div className="ob-refused" role="status"><span>{T('desktopScreenRequested')}</span>
+        {openSettings(() => request(bridge ? 'screenSettings' : 'screen'))}</div>}
+    </Row>}
+    {computerRelevant && <Row icon={IcVolume} name={T('desktopComputer')} ok={computerOk}
+        action={<Switch name={T('desktopComputer')} busy={busy === 'computer'} disabled={!!busy} onClick={() => request('computer')} />}>
+      {perm.computer === false && <div className="ob-refused" role="status"><span>{T('desktopComputerDenied')}</span>
+        {openSettings(() => request('screenSettings'))}</div>}
+    </Row>}
+    <Row icon={IcMic} name={T('desktopMic')} tag={T('obOptional')} ok={micOk}
+        action={<Switch name={T('desktopMic')} busy={busy === 'mic'} disabled={!!busy || !perm}
+          onClick={() => request(bridge && perm?.micDenied ? 'micSettings' : 'mic')} />}>
+      {micRefused && <div className="ob-refused" role="status"><span>{T(bridge ? 'obMicDenied' : 'desktopWindowsMicSettings')}</span>
+        {openSettings(() => request(bridge ? 'micSettings' : 'mic'))}</div>}
+    </Row>
+    <Row icon={IcDownload} name={T('obModel')} ok={modelOk}
+        tag={!modelOk && models?.size ? T('obSize', mb(models.size)) : ''}
+        action={!models?.waiting && !modelFailed && <div className={'ob-bar' + (pct === null ? ' idle' : '')} role="progressbar"
+          aria-label={T('obModel')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}
+          title={pct === null ? T('obModelWait') : `${mb(models.done)} / ${mb(models.total)} MB`}>
+          <div className="ob-bar-in" style={pct === null ? undefined : { width: `${pct}%` }} />
+        </div>}>
+      {models?.waiting && <div className="ob-refused" role="status"><span>{connectorText(getUiLang(), 'conModelWait')}</span>
+        <button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button></div>}
+      {!models?.waiting && modelFailed && <div className="ob-refused" role="alert"><span>{modelFailed}</span>
+        <button onClick={() => post('/models/prepare', {})}>{T('fatalRetry')}</button></div>}
+    </Row>
     {error && <p role="alert">{T('desktopPermissionError')}</p>}
-    <div className="ob-foot"><button className="ghost" onPointerDown={armFinish} onKeyDown={armFinish} onClick={finish}>{T('obSkip')}</button>
-      <button className={allOk ? 'primary' : ''} onPointerDown={armFinish} onKeyDown={armFinish} onClick={finish}>{allOk ? T('obStart') : T('obLater')}</button></div>
+    <div className="ob-foot">
+      <button className={allOk ? 'primary' : 'ghost'} onPointerDown={armFinish} onKeyDown={armFinish} onClick={finish}>{allOk ? T('obStart') : T('obLater')}</button>
+    </div>
   </div></div>
 }
 
-function Step({ n, ok, optional, title, desc, children }) {
-  return <div className={'ob-step' + (ok ? ' ok' : '')}><div className="ob-n">{ok ? '✓' : n}</div><div className="ob-body">
-    <div className="ob-t">{title}{optional && <span className="ob-opt">{T('obOptional')}</span>}</div>
-    <div className="ob-d">{desc}</div>{!ok && children && <div className="ob-act">{children}</div>}
-  </div></div>
+function Switch({ name, busy, disabled, onClick }) {
+  return <button type="button" role="switch" aria-checked="false" aria-label={name} aria-busy={busy}
+    title={busy ? T('obWaiting') : name} className="ob-switch" disabled={disabled} onClick={onClick}><span /></button>
+}
+
+function Row({ icon: Icon, name, tag, ok, action, children }) {
+  return <div className={'ob-step' + (ok ? ' ok' : '')}>
+    <span className="ob-ic" aria-hidden="true"><Icon size={18} /></span>
+    <div className="ob-body">
+      <div className="ob-line">
+        <div className="ob-t">{name}{tag && <span className="ob-opt">{tag}</span>}</div>
+        {ok ? <span className="ob-check" role="img" aria-label={T('desktopGranted')} title={T('desktopGranted')}>✓</span> : action}
+      </div>
+      {!ok && children}
+    </div>
+  </div>
 }

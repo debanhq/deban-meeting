@@ -8,6 +8,7 @@ import { authFetch, events, onRefused } from './auth.js'
 import { prepareCapture } from './capture.js'
 import { confirmBeforeStart, aiNotice } from './consent.js'
 import { answerSoundQuestions, macBridge, openScreenRecordingSettings } from './macShell.js'
+import { useNarrow } from './narrow.js'
 import { copyFetched } from './copyText.js'
 import Live from './views/Live.jsx'
 import History from './views/History.jsx'
@@ -285,7 +286,7 @@ export default function App() {
           break
         case 'state':
           // The first word of each connection (id -1) says whose language holds.
-          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '')
+          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '', ev.ui_lang)
           if ('mode' in ev) setMode(ev.mode)
           if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
           if ('pauses' in ev) setPauses(ev.pauses || [])
@@ -604,7 +605,16 @@ export default function App() {
   const [histListHidden, setHistListHidden] = useState(() => { try { return localStorage.getItem('mc.histListHidden') === '1' } catch { return false } })
 
   const toggleHistList = () => setHistListHidden((h) => { try { localStorage.setItem('mc.histListHidden', h ? '0' : '1') } catch {} return !h })
-  const toggleNav = () => setNavHidden((h) => { try { localStorage.setItem('mc.navHidden', h ? '0' : '1') } catch {} return !h })
+  // In a narrow window both sides start put away and one at a time is opened, without
+  // touching what was chosen for a wide one.
+  const narrow = useNarrow()
+  const [openSide, setOpenSide] = useState('')  // '', 'nav' or 'topics'
+  useEffect(() => setOpenSide(''), [narrow])
+  const navShut = narrow ? openSide !== 'nav' : navHidden
+  const toggleNav = () => {
+    if (narrow) setOpenSide((side) => side === 'nav' ? '' : 'nav')
+    else setNavHidden((h) => { try { localStorage.setItem('mc.navHidden', h ? '0' : '1') } catch {} return !h })
+  }
 
   if (bootError?.code === 'backup_failed') return <BackupFailedScreen error={bootError} />
   if (copying != null) return <CopyingScreen since={copying} />
@@ -629,7 +639,7 @@ export default function App() {
   }} />
   const said = soundHint(soundNotice, macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser')
   return (
-    <div className={'shell' + (navHidden ? ' nav-collapsed' : '')}>
+    <div className={'shell' + (navShut ? ' nav-collapsed' : '')}>
       <aside className="sidenav">
         <div className="logo">
           <div className="mark"><img src="/icon-mark.png" alt="Deban" /></div>
@@ -640,7 +650,7 @@ export default function App() {
         </div>
         <nav>
           {NAV.map(([v, Ic]) => (
-            <button key={v} className={'navlink' + (view === v ? ' on' : '')} onClick={() => setView(v)} title={navHidden ? T(v) : undefined}>
+            <button key={v} className={'navlink' + (view === v ? ' on' : '')} onClick={() => setView(v)} title={navShut ? T(v) : undefined} aria-label={T(v)}>
               <Ic size={17} /><span className="lbl">{T(v)}</span>
               {v === 'live' && ivs.length > 0 && mode !== 'idle' ? <span className="badge">{ivs.length}</span> : null}
             </button>
@@ -650,7 +660,7 @@ export default function App() {
           <button className="navlink" onClick={() => { setSettingsTab(null); setSettingsOpen(true) }} aria-label={T('settings')} title={T('settings')}>
             <IcSettings size={17} /><span className="lbl">{T('settings')}</span>
           </button>
-          <button className="nav-toggle" onClick={toggleNav} title={navHidden ? T('showNav') : T('hideNav')} aria-label={navHidden ? T('showNav') : T('hideNav')}>
+          <button className="nav-toggle" onClick={toggleNav} title={navShut ? T('showNav') : T('hideNav')} aria-label={navShut ? T('showNav') : T('hideNav')}>
             <IcPanelL size={17} />
           </button>
         </div>
@@ -748,7 +758,8 @@ export default function App() {
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}
           {view === 'live' && (
-            <Live aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
+            <Live narrow={narrow} topicsOpen={openSide === 'topics'} openTopics={(open) => setOpenSide(open ? 'topics' : '')}
+                  aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} pauses={pauses} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   micSaid={!!sound.microphone || soundNotice === 'lid_closed'}

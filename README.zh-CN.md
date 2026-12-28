@@ -54,6 +54,8 @@ Deban 目前由 AI 团队运营和维护。
 
 ## 下载和安装
 
+**开会时录什么：** 电脑里播放的声音（其他应用的声音也会录进去），以及你允许后的麦克风。不录屏幕画面。
+
 ### macOS 桌面版
 
 [下载 Deban（Apple Silicon，macOS 15 或更高版本）](https://github.com/debanhq/deban-meeting/releases/latest)。发布的 DMG 使用 Apple Developer ID 签名，并通过了 Apple 公证。打开 DMG，将 Deban 拖入“应用程序”。应用已包含本地后端，无需终端，也不需要安装 Python 或 Node.js。要把自己的发言也记下来的话，请允许麦克风；第一次开会录音时，系统会问能不能让 Deban 录电脑的声音，请点允许；首次启动会下载语音模型。 关闭窗口后 Deban 会继续运行。点击 Dock 图标可重新打开窗口，按 Command–Q 可退出。

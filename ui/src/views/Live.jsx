@@ -30,7 +30,7 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff }) {
+export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff }) {
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -69,13 +69,16 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, to
     try { localStorage.setItem('mc_cols', JSON.stringify(next)) } catch {}
     return next
   })
+  // A narrow window puts the topics away whatever was chosen for a wide one.
+  const hideTp = narrow ? !topicsOpen : layout.hideTp
+  const showTopics = (open) => narrow ? openTopics(open) : saveLayout({ hideTp: !open })
   const startDrag = (leftKey, rightKey) => (e) => {
     e.preventDefault()
     const startX = e.clientX
     const wL0 = layout[leftKey], wR0 = layout[rightKey]
     const total = wL0 + wR0
     const box = bodyRef.current ? bodyRef.current.getBoundingClientRect().width : 1200
-    const pxPerW = box / (layout.wTr * !layout.hideTr + layout.wTp * !layout.hideTp + (docView ? layout.wDoc : 0) || 1)
+    const pxPerW = box / (layout.wTr * !layout.hideTr + layout.wTp * !hideTp + (docView ? layout.wDoc : 0) || 1)
     const move = (ev) => {
       const dW = (ev.clientX - startX) / pxPerW
       const wL = Math.min(total - 0.6, Math.max(0.6, wL0 + dW))
@@ -190,7 +193,7 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, to
   }
 
   return (
-    <div className="live">
+    <div className={'live' + (narrow ? ' narrow' : '')}>
       {mode !== 'idle' && micText && <div className="live-notice warn" role="alert" data-notice="mic">
         <strong>{T('micNotRecorded')}</strong> {T(micText)}
       </div>}
@@ -224,11 +227,11 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, to
                     aria-label={T('askMeeting')} aria-expanded={askOpen} onClick={() => setAskOpen((open) => !open)}>
               <IcMsg size={16} />
             </button>
-            <button className="end-btn" onClick={ctl.end}><IcStop size={11} /> {T('endBtn')}</button>
-            {layout.hideTp && (
-              <span className="col-act" title={T('topics')} onClick={() => saveLayout({ hideTp: false })}>
+            <button className="end-btn" onClick={ctl.end} title={T('endBtn')} aria-label={T('endBtn')}><IcStop size={11} /><span className="end-word">{T('endBtn')}</span></button>
+            {hideTp && (
+              <button type="button" className="col-act" title={T('topics')} aria-label={T('topics')} onClick={() => showTopics(true)}>
                 <IcPanelR size={14} />
-              </span>
+              </button>
             )}
             {rosterOpen && (
               <>
@@ -260,26 +263,25 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, to
                      onClick={() => post('/meeting/roster_lock', { on: !rosterLocked })}>
                   <span className="lk">{rosterLocked ? '🔒' : '🔓'}</span>
                   <span>{T('rosterLock')}</span>
-                  <span className="hint">{rosterLocked ? T('rosterLockOn') : T('rosterLockOff')}</span>
                 </div>
               </div>
               </>
             )}
           </div>
-          <Transcript utterances={utts} pauses={pauses} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
+          <Transcript utterances={utts} pauses={pauses} empty={null} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
           <SpeakerSheet open={!!sheet} spk={sheet?.spk} name={sheet?.name} named={!!sheet?.named}
                         meetingId={meetingId} mode="live" suggest={sheet ? suggests[sheet.spk] : null}
                         count={sheet ? utts.filter((u) => u.spk === sheet.spk).length : 0}
                         onClose={() => setSheet(null)} onRenamed={onRenamed}
                         onChanged={() => api(`/meeting/${meetingId}/roster`).then((r) => r && setRoster(r))} />
         </div>
-        {!layout.hideTp && <div className="col-resizer" onMouseDown={startDrag('wTr', 'wTp')} />}
-        {!layout.hideTp && (
+        {!hideTp && <div className="col-resizer" onMouseDown={startDrag('wTr', 'wTp')} />}
+        {!hideTp && (
           <div className="col tp-col" ref={tpColRef} style={{ flex: `${layout.wTp} 1 0%` }}>
           <div className="col-title with-acts">{T('topics')}
-            <span className="col-act" title={T('collapse')} onClick={() => saveLayout({ hideTp: true })}>
+            <button type="button" className="col-act" title={T('collapse')} aria-label={T('collapse')} onClick={() => showTopics(false)}>
               <IcPanelR size={14} />
-            </span>
+            </button>
           </div>
           <div className="scroll" ref={rightRef}>
             {attached.length > 0 && (
@@ -313,7 +315,7 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, to
           <MeetingMemo meetingId={meetingId} compact height={layout.hMemo} onResize={startMemoDrag} />
           </div>
         )}
-        {docView && !layout.hideTp && <div className="col-resizer" onMouseDown={startDrag('wTp', 'wDoc')} />}
+        {docView && !hideTp && <div className="col-resizer" onMouseDown={startDrag('wTp', 'wDoc')} />}
         {docView && (
           <div className="col doc-col" style={{ flex: `${layout.wDoc} 1 0%` }}>
             <div className="col-title doc-head">

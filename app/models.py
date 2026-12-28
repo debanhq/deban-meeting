@@ -116,6 +116,7 @@ def needs_download_now():
 
 def status():
     out = dict(_status)
+    out["size"] = sum(SIZES.values())  # of the recognition model: what a first run downloads
     # Only what is needed now: the speaker model is wanted only after the user
     # has agreed to speaker recognition, and first-run setup waits for this list.
     from . import consent

@@ -14,6 +14,7 @@ export const IcPlay = (p) => <I {...p} d={<path d="M7 4.5v15l13-7.5z" fill="curr
 export const IcPause = (p) => <I {...p} d={<><rect x="6" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.2" fill="currentColor" stroke="none"/></>} />
 export const IcStop = (p) => <I {...p} d={<rect x="5.5" y="5.5" width="13" height="13" rx="2.5" fill="currentColor" stroke="none"/>} />
 export const IcWave = (p) => <I {...p} d={<path d="M3 12h1.5M6.5 8v8M10 4.5v15M13.5 7v10M17 9.5v5M20.5 12H22" strokeWidth="2.2"/>} />
+export const IcVolume = (p) => <I {...p} d={<><path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></>} />
 export const IcMic = (p) => <I {...p} d={<><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></>} />
 export const IcLanguage = (p) => <I {...p} d={<><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9S14.5 18.5 12 21M12 3C9.5 5.5 8.2 8.5 8.2 12S9.5 18.5 12 21"/></>} />
 export const IcTranslate = (p) => <I {...p} d={<><path d="M4 7h11M11 4l4 3-4 3M20 17H9M13 14l-4 3 4 3"/></>} />

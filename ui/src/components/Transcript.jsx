@@ -21,7 +21,7 @@ export default function Transcript({ utterances, pauses, onSeek, onEdit, onReass
     }
   }, [utterances, pauses])
 
-  if (!utterances.length && !pauses?.length) return <div className="scroll" ref={ref}><div className="empty">{empty || T('waiting')}</div></div>
+  if (!utterances.length && !pauses?.length) return <div className="scroll" ref={ref}>{empty !== null && <div className="empty">{empty || T('waiting')}</div>}</div>
   return (
     <div className="scroll" ref={ref}>
       {withPauses(utterances, pauses).map(({ line: u, pause }) => {

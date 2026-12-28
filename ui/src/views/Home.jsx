@@ -33,7 +33,6 @@ export default function Home({ mode, ctl, goHistory, llmOn, llmError, llmLocal, 
           ))}
         </div>
       </div>
-      <div className="tagline">{T('tagline')}</div>
     </div>
   )
 }
