@@ -47,6 +47,8 @@ rm "$APPROOT"/*.py
 find "$APPROOT/app" -type d -name __pycache__ -prune -exec rm -rf {} +
 # The program an agent starts to look up meetings: Settings points agents at this file.
 [ -f "$APPROOT/app/agent_mcp.pyc" ]
+# OpenCC's tables for Chinese captions, with their licence.
+[ -s "$APPROOT/app/simplified.txt" ] && [ -s "$APPROOT/app/simplified.LICENSE.txt" ]
 [ -f "$APPROOT/main.pyc" ] && ! find "$APPROOT/app" -name '*.py' -print -quit | grep -q .
 cp src-tauri/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp native/mac/Info.plist "$APP/Contents/Info.plist"

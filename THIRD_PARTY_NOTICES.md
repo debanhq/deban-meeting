@@ -11,3 +11,5 @@ Deban installs third-party software through its Python and JavaScript package ma
 | [kuromoji.js](https://github.com/patdx/kuromoji.js) (Japanese reading check) | Apache-2.0 |
 | mecab-ipadic-2.7.0-20070801 dictionary ([notice](ui/public/dictionary-NOTICE.txt)) | NAIST / ICOT terms |
 | [PyTorch](https://github.com/pytorch/pytorch) and [TorchAudio](https://github.com/pytorch/audio) | BSD-3-Clause |
+| [OpenCC](https://github.com/BYVoid/OpenCC) `TSPhrases` and `TSCharacters` dictionaries, from [opencc-data](https://github.com/nk2028/opencc-data) 1.4.2 ([licence](app/simplified.LICENSE.txt)) | Apache-2.0 |
+| [opencc-js](https://github.com/nk2028/opencc-js) 1.4.2 (Traditional Chinese display) | MIT; its dictionaries Apache-2.0 |
