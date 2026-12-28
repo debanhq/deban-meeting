@@ -73,6 +73,26 @@ test('a single reply whose attitude is not the neutral one is still shown', () =
   assert.match(html, /MAINREPLY/)
 })
 
+test('a request shows the fixed sentence first and offers accepting', () => {
+  const held = { neutral: { guide: '', src: 'FIXEDLINE', fixed: true }, ...others }
+  const html = render(alert(held))
+  assert.equal(buttons(html), 3)
+  assert.match(html, /FIXEDLINE/)
+  assert.match(html, /aria-checked="true"[^>]*><span class="mk">△/)
+})
+
+test('with no sentence in the meeting language only the other attitudes are offered', () => {
+  const blank = { neutral: { guide: '', src: '', fixed: true, blank: true }, ...others }
+  for (const iv of [alert(blank), alert(JSON.stringify(blank), { id: 2, iv_id: undefined })]) {
+    const html = render(iv)
+    assert.equal(buttons(html), 2)
+    assert.doesNotMatch(html, /△/)
+    assert.match(html, /aria-checked="true"[^>]*><span class="mk">○/)
+    assert.match(html, /YES/)
+    assert.doesNotMatch(html, waiting)
+  }
+})
+
 test('an alert stored before this was recorded keeps its attitudes', () => {
   const stored = alert(JSON.stringify({ neutral: main, ...others }), { created_at: now() - 86400 })
   assert.equal(buttons(render(stored)), 3)

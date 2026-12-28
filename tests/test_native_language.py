@@ -79,7 +79,7 @@ from app.llm import _connection
 SRC = "確認して、すぐご連絡します。"
 ORIGINAL = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "A", "question": "金曜日のリリースは大丈夫ですか",
             "context_points": [], "stance": "neutral", "situation": "question", "reply_guide": "確認してから答える",
-            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}, "reply_kind": "request"}
+            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}, "reply_kind": "opinion"}
 ZH = {"金曜日のリリースは大丈夫ですか": "对方问周五发布行不行。", SRC: "我确认一下，马上回复您。",
       "確認が必要です。": "需要确认。"}
 answer = {"content": {**ORIGINAL, "ask_native": "金曜日のリリースを確認しています。", "reply_meaning": SRC}}
