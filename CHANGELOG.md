@@ -59,6 +59,7 @@ This release also contains everything that was prepared as 1.0.4, which was not 
 - In meetings held in Japanese or Chinese, the documents you select for the meeting are mostly not used for suggested replies. This also affects 1.0.3. Until it is fixed, put what matters within the first 400 characters of the document, and before the meeting click the stars next to it until they show ★★★ (critical).
 - macOS app: clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
 - Mac and Windows apps: an interface language that differs from your system’s does not last. After you quit and open the app again, it is back in the system’s language; choose yours again in Settings.
+- Windows: a new install may start with Japanese as the meeting language, even on a system that is not Japanese. Before your first recording, set “Source” on the start screen to the language of the meeting. This will be fixed in 1.0.6.
 - macOS app, only if you chose by hand to record the computer’s sound through screen recording: don’t change the microphone permission during a meeting. The meeting ends early if you do, and you have to start a new one. What was recorded up to then is saved.
 
 ## 1.0.3
