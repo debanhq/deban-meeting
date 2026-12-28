@@ -61,8 +61,12 @@ export function StanceReply({ iv, lang }) {
   const [stance, setStance] = useState(dflt)
   useEffect(() => { setStance(iv.stance || 'neutral') }, [iv.iv_id || iv.id])
   const replies = parseJ(iv.replies, {})
+  // One reply and no other to come, as for a question of fact: there is no attitude to choose.
+  // Replies stored before this was recorded keep the choice.
+  const only = !!replies[dflt]?.only
+  const shown = only ? dflt : stance
   const base = { guide: iv.reply_guide, guide_src: iv.reply_guide_src, src: iv.reply_src || iv.suggested_answer, out: iv.reply_out || iv.answer_explain }
-  const stored = replies[stance] || (stance === dflt ? base : null)
+  const stored = replies[shown] || (shown === dflt ? base : null)
   const failed = stored ? !!stored.failed : stanceGivenUp(iv.created_at)
   const r = stored && !stored.failed ? stored : null
   const guide = r ? (lang === 'src' ? (r.guide_src || r.guide) : r.guide) : ''
@@ -70,7 +74,7 @@ export function StanceReply({ iv, lang }) {
   const meaning = r && example === r.src ? r.meaning : ''
   return (
     <>
-      <div className="rs-acts">
+      {only ? null : <div className="rs-acts">
         <span className="rs-tune">
           <span className="lb">{T('stanceLbl')}</span>
           <span className="segctl" role="radiogroup" aria-label={T('stanceLbl')}>
@@ -82,7 +86,7 @@ export function StanceReply({ iv, lang }) {
             ))}
           </span>
         </span>
-      </div>
+      </div>}
       <div className="reply">
         {r ? (
           <>
