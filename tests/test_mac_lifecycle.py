@@ -430,6 +430,33 @@ func lacking(screen: Bool) -> Int {
 out["lacking"] = [lacking(screen: false), lacking(screen: true)]
 out["putaway word"] = Orca(arguments: plugin).words(in: Data("@deban putaway\\n".utf8)).map { $0.rawValue }
 
+// Come for the plugin, the window is small and on the side away from the pointer.
+let screen = NSRect(x: 0, y: 0, width: 1512, height: 944), narrow = NSRect(x: 1512, y: 40, width: 1100, height: 660)
+out["aside"] = [Orca.aside(screen, pointer: NSPoint(x: 1400, y: 500)), Orca.aside(screen, pointer: NSPoint(x: 100, y: 500)),
+                Orca.aside(narrow, pointer: NSPoint(x: 2500, y: 100))].map { [$0.minX, $0.minY, $0.width, $0.height] }
+func placing(_ arguments: [String], showing: Bool, _ steps: (Orca, Probe) -> Void) -> Int {
+    let orca = Orca(arguments: arguments)
+    var placed = 0
+    orca.policy = { _ in }
+    orca.leave = {}
+    orca.tell = { _ in }
+    orca.hidden = { false }
+    orca.unhide = {}
+    orca.placeAside = { _ in placed += 1 }
+    let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: true)
+    window.up = showing
+    orca.attach(window, NSView(), showing: showing)
+    steps(orca, window)
+    return placed
+}
+out["placed"] = [
+    "asked": placing(plugin, showing: false) { orca, _ in orca.obey(.show) },
+    "asked again while up": placing(plugin, showing: false) { orca, _ in orca.obey(.show); orca.obey(.show) },
+    "up at launch for the plugin": placing(plugin, showing: true) { orca, _ in orca.obey(.show) },
+    "the person's app": placing(["Deban"], showing: false) { orca, _ in orca.obey(.show) },
+    "made the person's": placing(plugin, showing: false) { orca, _ in orca.adopt(); orca.obey(.show) },
+]
 // The plugin opens Deban hidden, and that takes hold after what launching asked for.
 func hiddenAtLaunch(_ steps: (Orca, Probe) -> Void) -> [String: Any] {
     let orca = Orca(arguments: plugin)
@@ -558,6 +585,12 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.showMark = ", shell)       # the real one is given by the app alone
         self.assertIn("orca.serviceGone()", shell)
+
+    def test_the_window_that_comes_for_the_plugin_leaves_its_panel_to_be_read(self):
+        out = self.results["release"]
+        self.assertEqual(out["aside"], [[0, 112, 680, 720], [832, 112, 680, 720], [1512, 40, 550, 660]])
+        self.assertEqual(out["placed"], {"asked": 1, "asked again while up": 1, "up at launch for the plugin": 1,
+                                         "the person's app": 0, "made the person's": 0})
 
     def test_a_paused_meeting_looks_paused_in_the_menu_bar(self):
         out = self.results["release"]

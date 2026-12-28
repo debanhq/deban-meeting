@@ -481,7 +481,10 @@ final class Orca: NSObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(cameToFront),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
-        if background && showing { comeForSetUp() }
+        if background && showing {
+            placeAside(window)
+            comeForSetUp()
+        }
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(openForPlugin), name: Self.asked,
                                                             object: nil, suspensionBehavior: .deliverImmediately)
     }
@@ -522,10 +525,29 @@ final class Orca: NSObject {
         }
     }
 
+    /// Where the window goes when it comes for the plugin: small, and on the side away from
+    /// the pointer, which is at the panel the person has just clicked in. The panel shows
+    /// the four digits this window asks to be compared with.
+    static func aside(_ visible: NSRect, pointer: NSPoint) -> NSRect {
+        let width = min(680, (visible.width / 2).rounded(.down)), height = min(720, visible.height)
+        return NSRect(x: pointer.x >= visible.midX ? visible.minX : visible.maxX - width,
+                      y: (visible.midY - height / 2).rounded(.down), width: width, height: height)
+    }
+    lazy var placeAside: (NSWindow) -> Void = { [weak self] window in
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? window.screen ?? NSScreen.main
+        else { return }
+        if self?.ownPlace == nil { self?.ownPlace = window.frame }
+        window.setFrame(Orca.aside(screen.visibleFrame, pointer: pointer), display: true)
+    }
+    private var ownPlace: NSRect?  // where the window was before it was put aside
+
     private func ask(_ wanted: Bool) {
         guard let window else { return }
         asking = wanted
         if wanted {
+            // Not one the person has on the screen, or has made theirs.
+            if background && !byPerson && (!window.isVisible || hidden()) { placeAside(window) }
             again?.invalidate()  // something is wanted in it again
             again = nil
             askedAt = now()
@@ -605,6 +627,9 @@ final class Orca: NSObject {
         broughtForward = false
         guard background else { return }
         policy(.regular)
+        // Opened from the Dock or the app, it is the window it would have been.
+        if let ownPlace, let window, !window.isVisible { window.setFrame(ownPlace, display: false) }
+        ownPlace = nil
         if recording {
             tellPage("window.dispatchEvent(new Event('deban-show-meeting'))")
         } else {
