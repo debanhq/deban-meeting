@@ -1335,5 +1335,6 @@ button.meter.mic-toggle:not(.on) svg { text-decoration: line-through; }
 .agent-note { margin: 10px 0 0 28px; }
 .agent-copies { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 28px; }
 .agent-copy { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; font-size: 12px; font-weight: 700; color: var(--text2); }
+.agent-shell { align-self: center; font-size: 12px; font-weight: 600; color: var(--dim); }
 .agent-copy.done { color: var(--green); background: var(--green-soft); border-color: transparent; }
 .agent-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

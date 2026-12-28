@@ -93,22 +93,29 @@ def write_launcher():
 
 def commands():
     if sys.platform == "win32":
+        # For PowerShell: "--" quoted, or its way of starting an npm command drops it;
+        # Orca's one argument in single quotes, its double quotes escaped for the program.
+        dashes = '"--"'
         run = f'"{python()}" -I -S -B "{program()}" --data "{config.DATA_DIR}"'
-        orca = 'orca bot tools add "' + run.replace('"', '\\"') + f'" --name {NAME}'
+        one = "'" + run.replace("'", "''").replace('"', '\\"') + "'"
     else:
+        dashes = "--"
         run = shlex.quote(str(launcher()))
-        orca = f"orca bot tools add {shlex.quote(run)} --name {NAME}"
-    return {"claude": f"claude mcp add -s user {NAME} -- {run}",
-            "codex": f"codex mcp add {NAME} -- {run}",
-            "orca": orca}
+        one = shlex.quote(run)
+    return {"claude": f"claude mcp add -s user {NAME} {dashes} {run}",
+            "codex": f"codex mcp add {NAME} {dashes} {run}",
+            "orca": f"orca bot tools add {one} --name {NAME}"}
 
 
 def state():
     """What Settings shows. Whether it is on is read as the program reads it."""
     on = available() and agent_mcp.switched_on(config.DATA_DIR)
     trouble = problem() if on else ""
-    return {"available": available(), "on": on, "problem": trouble,
+    said = {"available": available(), "on": on, "problem": trouble,
             "commands": commands() if on and not trouble else {}}
+    if said["commands"] and sys.platform == "win32":
+        said["shell"] = "PowerShell"  # shown beside the buttons: what the commands are written for
+    return said
 
 
 def set_on(on):

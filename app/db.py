@@ -369,6 +369,11 @@ def _open():
     _conn.commit()
     if uv < SCHEMA_VERSION and had_tables:
         prune_upgrade_backups()  # only once the upgrade has succeeded
+    if (DATA_DIR / ERASED_IN_LOG).exists():
+        global _log_holds_erased, _needs_rebuild
+        _log_holds_erased = _needs_rebuild = True
+        to_be_emptied()
+        _keep_trying()
 
 
 # What a meeting nobody has named is called, in every language it has been written in.
@@ -534,26 +539,96 @@ def _rebuild_search(c):
 
 
 _log_holds_erased = False
+_needs_rebuild = False  # a run ended between erasing and rebuilding the search indexes
+_emptying = None        # the thread that tries again
+# An empty file, there while the log may still hold what was erased, so that a later
+# start knows too. The program agents look up meetings with stands aside while it is
+# new (agent_mcp.py). Nothing of what was erased is written in it.
+ERASED_IN_LOG = "erased-still-in-log"
+TRY_AGAIN_SECONDS = 1
+FIRST_WAIT_MS = 1000    # for a reader to finish, at the erasing
+AGAIN_WAIT_MS = 100     # and at each try after it: the database is held meanwhile
+
+
+def to_be_emptied():
+    """Called before anything is erased for good. Written anew for each erasing."""
+    try:
+        (DATA_DIR / ERASED_IN_LOG).touch()
+    except OSError:
+        log.warning("db: could not note that the log is to be emptied")
+
+
+def _empty_log(c, wait_ms):
+    """One try, under _lock. Never raises, so that what was erased is not said to have
+    failed, and never waits long, so that a meeting being recorded is not held up."""
+    global _log_holds_erased, _needs_rebuild
+    done = False
+    try:
+        if _needs_rebuild:
+            _rebuild_search(c)
+            _needs_rebuild = False
+        usual = c.execute("PRAGMA busy_timeout").fetchone()[0]
+        c.execute(f"PRAGMA busy_timeout={int(wait_ms)}")
+        try:
+            done = _checkpoint(c)
+        finally:
+            c.execute(f"PRAGMA busy_timeout={int(usual)}")
+    except sqlite3.Error as error:
+        log.warning("db: the log could not be emptied: %s", describe(error))
+    _log_holds_erased = not done
+    if done:
+        try:
+            (DATA_DIR / ERASED_IN_LOG).unlink(missing_ok=True)
+        except OSError:
+            pass  # emptied once more at the next start
+    else:
+        _keep_trying()
+    return done
+
+
+def _keep_trying():
+    global _emptying
+    if _emptying is None or not _emptying.is_alive():
+        log.info("db: write-ahead log still in use; trying again")
+        _emptying = threading.Thread(target=_try_again, daemon=True, name="empty-log")
+        _emptying.start()
+
+
+def _try_again():
+    tries = 0
+    while True:
+        tries += 1
+        time.sleep(TRY_AGAIN_SECONDS * (1 if tries <= 60 else 30))
+        with _lock:
+            if not _log_holds_erased:
+                return
+            if _conn is None or _tx_depth or _conn.in_transaction:
+                continue
+            if _empty_log(_conn, AGAIN_WAIT_MS):
+                return
 
 
 def scrub_deleted():
     """After something has been erased for good."""
-    global _log_holds_erased
+    global _needs_rebuild
     with _lock:
         c = conn()
         c.commit()
-        _rebuild_search(c)
-        _log_holds_erased = not _checkpoint(c)
-        if _log_holds_erased:
-            log.info("db: write-ahead log still in use; emptied at the next cleanup")
+        to_be_emptied()
+        try:
+            _rebuild_search(c)
+        except sqlite3.Error as error:  # it is erased: said so, and finished later
+            log.warning("db: the search indexes could not be rebuilt yet: %s", describe(error))
+            c.rollback()
+            _needs_rebuild = True
+        _empty_log(c, FIRST_WAIT_MS)
 
 
 def finish_scrub():
-    """Empty the log if a reader was in the way the last time."""
-    global _log_holds_erased
+    """Empty the log if a reader was in the way the last time, in this run or an earlier one."""
     with _lock:
-        if _log_holds_erased:
-            _log_holds_erased = not _checkpoint(conn())
+        if _log_holds_erased or (DATA_DIR / ERASED_IN_LOG).exists():
+            _empty_log(conn(), FIRST_WAIT_MS)
 
 
 def compact():
@@ -570,7 +645,8 @@ def compact():
         try:
             _rebuild_search(c)
             c.execute("VACUUM")
-            return _checkpoint(c)
+            to_be_emptied()
+            return _empty_log(c, FIRST_WAIT_MS)
         except sqlite3.Error as error:
             c.rollback()
             log.warning("db: could not compact: %s", describe(error))

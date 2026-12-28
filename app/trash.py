@@ -186,6 +186,7 @@ def _purge(trash_id: int, store=None, undeleted=None):
     r = db.query_one("SELECT * FROM trash WHERE id=?", (trash_id,))
     if not r:
         return False
+    db.to_be_emptied()  # first: a run that ends during the erasing is finished at the next start
     db.execute("DELETE FROM trash WHERE id=?", (trash_id,))
     used = _names_in_use()
     payload = json.loads(r["payload"])

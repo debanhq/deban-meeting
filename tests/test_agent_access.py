@@ -158,9 +158,31 @@ print(json.dumps({"failed": failed, "on": agent_access.state()["on"]}))
 ''')
         self.assertEqual(out, {"failed": True, "on": False})
 
+    def test_a_save_that_meets_a_reader_is_tried_again_and_said_where_it_cannot_be(self):
+        out = self.check('''
+real, left = pathlib.Path.replace, [3]
+def busy(self, target):
+    if str(target).endswith("config.json") and left[0]:
+        left[0] -= 1
+        raise PermissionError(13, "in use")
+    return real(self, target)
+pathlib.Path.replace = busy
+tried = agent_access.set_on(True)["on"]
+left[0] = 1000
+try:
+    agent_access.set_on(False)
+    failed = False
+except PermissionError:
+    failed = True
+pathlib.Path.replace = real
+print(json.dumps({"tried": tried, "failed": failed, "tries": 1000 - left[0], "on": agent_access.state()["on"]}))
+''')
+        self.assertEqual(out, {"tried": True, "failed": True, "tries": 10, "on": True})
+
     def test_windows_shows_no_switch_yet(self):
         out = self.check('''
 sys.platform = "win32"
+agent_access.SHOW_ON_WINDOWS = False
 hidden = agent_access.state()
 agent_access.SHOW_ON_WINDOWS = True
 shown = agent_access.set_on(True)
@@ -169,8 +191,17 @@ print(json.dumps({"hidden": hidden, "shown": shown, "file": agent_access.launche
         self.assertEqual(out["hidden"], {"available": False, "on": False, "problem": "", "commands": {}})
         self.assertTrue(out["shown"]["on"])
         self.assertFalse(out["file"])
-        self.assertIn('-I -S -B "', out["shown"]["commands"]["claude"])
-        self.assertIn('--data "', out["shown"]["commands"]["codex"])
+        commands = out["shown"]["commands"]
+        self.assertEqual(out["shown"]["shell"], "PowerShell")
+        self.assertTrue(commands["claude"].startswith('claude mcp add -s user deban "--" "'), commands["claude"])
+        self.assertTrue(commands["codex"].startswith('codex mcp add deban "--" "'), commands["codex"])
+        for command in commands.values():
+            self.assertIn("-I -S -B", command)
+            self.assertIn("--data", command)
+        # Orca's one argument: single quotes around, every double quote escaped.
+        orca = commands["orca"]
+        self.assertTrue(orca.startswith("orca bot tools add '\\\"") and orca.endswith("\\\"' --name deban"), orca)
+        self.assertNotIn('"', orca.replace('\\"', ""))
 
 
 class WhoMayTurnItTests(unittest.TestCase):
