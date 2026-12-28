@@ -1313,6 +1313,7 @@ button.meter.mic-toggle:not(.on) svg { text-decoration: line-through; }
   .iv-dock > .iv-card { flex: 1; }
 }
 @media (max-width: 559px) {
+  .col-title.live-bar { flex-wrap: wrap; }  /* pause and end stay in sight */
   .meetings { flex-direction: column; overflow-y: auto; }
   .m-left, .m-main { width: auto; flex: none; overflow: visible; }
   .m-left { border-right: 0; border-bottom: 1px solid var(--border); }
