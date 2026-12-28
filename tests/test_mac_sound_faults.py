@@ -129,6 +129,25 @@ first = t.after(2.5)
 set(t) { $0.playingElsewhere = true; $0.otherPeak = 0.2 }
 out["provenThenQuiet"] = [first, t.after(2.0), t.end()]
 
+// Nothing of the computer's sound arrives, and the desk shakes the microphone at the tone's pitch.
+t = Trial { $0.systemLevel = 0; $0.deafRuns = 99; $0.rumble = 0.008; $0.probeTakes = 0.4 }
+out["rumble"] = [t.after(5.0), t.end()]
+
+// Where an opening has to listen for the tone itself, that tone is in the capture still standing.
+t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 1; $0.otherPeak = 0.2; $0.playingElsewhere = true
+            $0.toneWhileOpening = true; $0.openTakes = 0.3 }
+out["toneBeside"] = [t.after(3.0), t.end()]
+t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 1; $0.otherPeak = 0.2; $0.playingElsewhere = true
+            $0.toneWhileOpening = true; $0.openTakes = 0.8 }     // longer than the old one is kept for it
+out["toneBesideSlow"] = [t.after(4.0), t.end()]
+
+// The question answered long after everything has stopped waiting quickly.
+let late = DispatchSemaphore(value: 0)
+t = Trial(unanswered: true) { $0.answer = late; $0.systemLevel = 0.1 }
+first = t.after(3.0)
+late.signal()
+out["answeredVeryLate"] = [first, t.after(1.5), t.end()]
+
 // Which stream is the computer's sound, for each shape of microphone and each order.
 var shapes: [[String: Any]] = []
 for mic in [[1], [2], [3], [1, 2], [1, 1], [2, 2]] {
@@ -153,20 +172,25 @@ print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .
 """
 
 
+def build(work, scenarios, *flags):
+    """The capture as it is, the made-up computer and `scenarios`, compiled into work/check."""
+    (work / "main.swift").write_text(HELPER_LEAVES + "import CoreAudio\n" + COMPUTER + scenarios, encoding="utf-8")
+    tone = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
+    (work / "tone.swift").write_text("import AVFoundation\nimport Foundation\n" + tone[tone.index("/// The small helper that makes"):],
+                                     encoding="utf-8")
+    done = subprocess.run(["swiftc", "-O", *flags, str(ROOT / "native/mac/SystemAudio.swift"), str(work / "tone.swift"),
+                           str(work / "main.swift"), "-o", str(work / "check")], capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stderr[-3000:]
+    return (work / "check").read_bytes()
+
+
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
 class MacSoundFaultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as temporary:
             work = pathlib.Path(temporary)
-            (work / "main.swift").write_text(HELPER_LEAVES + "import CoreAudio\n" + COMPUTER + SCENARIOS, encoding="utf-8")
-            tone = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
-            (work / "tone.swift").write_text("import AVFoundation\nimport Foundation\n" + tone[tone.index("/// The small helper that makes"):],
-                                             encoding="utf-8")
-            build = subprocess.run(["swiftc", "-O", str(ROOT / "native/mac/SystemAudio.swift"), str(work / "tone.swift"),
-                                    str(work / "main.swift"), "-o", str(work / "check")],
-                                   capture_output=True, text=True, timeout=600)
-            assert build.returncode == 0, build.stderr[-3000:]
+            cls.binary = build(work, SCENARIOS)
             code, output, errors = run_check(work / "check", timeout=300)
             assert code == 0, output[-2000:] + errors[-2000:]
             cls.out = json.loads(output.strip().splitlines()[-1])
@@ -231,10 +255,33 @@ class MacSoundFaultTests(unittest.TestCase):
         self.assertEqual(state["both"], 3)
         self.assertGreaterEqual(state["gaps"], 1)       # sound was there and is not on the record
 
-    def test_a_muted_video_is_not_a_fault(self):
+    def test_a_muted_video_is_not_a_fault_and_stays_the_maybe_it_was(self):
+        # Listened to alone they give nothing: nothing is built again or marked, and after the
+        # usual while it is still said that it may not be recorded.
         state, _ = self.out["mutedVideo"]
         self.assertGreaterEqual(state["looks"], 2)
-        self.assertEqual((state["words"], state["both"], state["gaps"]), ([], 1, 0))
+        self.assertEqual((state["words"], state["both"], state["gaps"]), (["computer-silent"], 1, 0))
+
+    def test_a_microphone_shaken_at_the_tones_pitch_is_not_taken_for_the_computers_stream(self):
+        state, _ = self.out["rumble"]
+        self.assertEqual(self.notes(state, "streams swapped"), [])
+        self.assertEqual(state["voiced"], 0)          # the person's own words never arrive as the other side's
+        self.assertEqual(state["words"], ["computer-reconnecting", "computer-still-silent"], state["notes"])
+
+    def test_the_tone_of_an_opening_beside_does_not_get_into_what_is_recorded(self):
+        for name in ("toneBeside", "toneBesideSlow"):
+            with self.subTest(name):
+                state, _ = self.out[name]
+                self.assertGreaterEqual(state["both"], 2)
+                self.assertEqual(state["audible"], 0, state["notes"])
+
+    def test_an_answer_given_very_late_is_still_taken_up(self):
+        waiting, after, _ = self.out["answeredVeryLate"]
+        self.assertEqual(waiting["words"], ["computer-waiting"])
+        self.assertGreater(waiting["microphone"], 30_000)            # recorded all the while
+        self.assertEqual(after["words"], ["computer-waiting", "computer-ok"], after["notes"])
+        self.assertTrue(self.notes(after, "rebuild reason=granted"))
+        self.assertGreater(after["voiced"], 5)
 
     def test_where_it_cannot_be_listened_to_alone_it_stays_a_maybe(self):
         state, _ = self.out["cannotListen"]
@@ -290,6 +337,14 @@ class MacSoundFaultTests(unittest.TestCase):
         self.assertEqual(playing["both"], 2)
         self.assertEqual(playing["words"][0], "computer-reconnecting")
 
+    def test_whether_other_programs_are_playing_is_passed_on_when_it_changes(self):
+        state, _ = self.out["speaksLate"]
+        self.assertEqual(self.notes(state, "others="), ["others=0", "others=1"])
+
+    def test_what_is_given_to_people_holds_nothing_of_the_internal_switches(self):
+        self.assertNotIn(b"DebanBench", self.binary)
+        self.assertNotIn("INTERNAL_BENCH", (ROOT / "scripts/build-macos.sh").read_text(encoding="utf-8"))
+
     def test_the_computers_stream_is_known_for_every_shape_and_order(self):
         for shape in self.out["shapes"]:
             with self.subTest(mic=shape["mic"]):
@@ -297,6 +352,54 @@ class MacSoundFaultTests(unittest.TestCase):
 
     def test_streams_alike_are_told_apart_by_their_own_kind_or_left_to_the_tone(self):
         self.assertEqual(self.out["byKind"], [1, 0, -1, -1, -1, -1])
+
+
+BENCH = r"""
+var out: [String: Any] = [:]
+var t = Trial { $0.systemLevel = 0 }
+out["quiet"] = [t.after(3.5), t.end()]
+let question = DispatchSemaphore(value: 0)
+t = Trial(unanswered: true) { $0.answer = question }
+_ = t.after(0.4)
+question.signal()
+out["granted"] = [t.after(1.0), t.end()]
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
+"""
+
+
+@unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
+class InternalSwitchTests(unittest.TestCase):
+    """The two switches of the internal builds: the first captures of a meeting give only
+    zeros, and nothing is built again. Given as launch arguments, so nothing is written."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary)
+            cls.binary = build(work, BENCH, "-D", "INTERNAL_BENCH")
+            cls.runs = {}
+            for name, args in (("none", []), ("once", ["-DebanBenchBreakTap", "1"]), ("twice", ["-DebanBenchBreakTap", "2"]),
+                               ("off", ["-DebanBenchBreakTap", "1", "-DebanBenchNoRebuild", "YES"])):
+                code, output, errors = run_check(work / "check", *args, timeout=120)
+                assert code == 0, output[-2000:] + errors[-2000:]
+                cls.runs[name] = {key: value[0] for key, value in json.loads(output.strip().splitlines()[-1]).items()}
+
+    def seen(self, name, scenario="quiet"):
+        state = self.runs[name][scenario]
+        return state["words"], state["both"]
+
+    def test_without_the_arguments_an_internal_build_behaves_as_any_other(self):
+        self.assertIn(b"DebanBenchBreakTap", self.binary)
+        self.assertEqual(self.seen("none"), ([], 1))
+        self.assertEqual(self.seen("none", "granted")[1], 2)
+
+    def test_the_first_captures_can_be_made_to_receive_nothing(self):
+        self.assertEqual(self.seen("once"), (["computer-reconnecting", "computer-ok"], 2))
+        self.assertEqual(self.seen("twice"), (["computer-reconnecting", "computer-ok"], 3))
+
+    def test_building_again_can_be_switched_off(self):
+        self.assertEqual(self.seen("off"), (["computer-reconnecting"], 1))
+        self.assertEqual(self.seen("off", "granted")[1], 1)
 
 
 if __name__ == "__main__":

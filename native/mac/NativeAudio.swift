@@ -22,6 +22,8 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
     static let askedKey = "DebanComputerSoundAsked"  // macOS has had its question about it answered
     private let microphoneNotice = MicrophoneNotice()
+    private var said = SoundSaid()     // what the running capture has told the service
+    private var carried = SoundSaid()  // the same, for the capture that takes its place in this meeting
     // What a check stands in for; the app leaves these as they are.
     var soundHardware: () -> AudioHardware = { SystemAudioHardware() }
     var soundTiming = TapCapture.Timing()
@@ -137,7 +139,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// The two-permission way, for one session. False: the person chose screen
     /// recording, and this session goes on that way. Nothing else leads there.
     private func recordThroughTap(_ id: Int) -> Bool {
-        lock.lock(); ready = true; lock.unlock()
+        lock.lock(); ready = true; said = carried; carried = SoundSaid(); lock.unlock()
         announce()
         let mic = microphoneStatus()
         if mic != .authorized { say(.microphoneMissing) }
@@ -149,7 +151,8 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                                  answered: { Self.settings.set(true, forKey: Self.askedKey) },
                                  heard: { Self.settings.set(true, forKey: Self.heardKey) },
                                  paused: { FileManager.default.fileExists(atPath: pauseMark) })
-        capture.start(microphone: mic == .authorized, send: { [self] tag, samples in
+        lock.lock(); let before = said; lock.unlock()
+        capture.start(microphone: mic == .authorized, said: before, send: { [self] tag, samples in
             send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
         }, say: { [self] word in
             if word == .computerDenied { Self.settings.set(false, forKey: Self.heardKey) }
@@ -162,6 +165,8 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         waitForSessionEnd(id, mic: mic)
         capture.stop()
         lock.lock()
+        // Ended only because the microphone's permission changed: the same meeting goes on.
+        if !stopping && id == session && endReason == .microphoneChanged { carried = said }
         let switching = !stopping && id == session && endReason == .screenChosen
         if switching {
             sessionEnded = false
@@ -183,6 +188,14 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
     private func say(_ word: SoundWord) {
         microphoneNotice.said(word)
+        lock.lock()
+        switch word {
+        case .microphoneMissing: said.microphoneMissing = true
+        case .microphoneOK: said.microphoneMissing = false
+        case .computerGap, .screenChosen: break  // for the record, and the way of recording: nothing put up
+        default: said.computer = word
+        }
+        lock.unlock()
         debanLog("Deban system audio: \(word.rawValue)")
         send(tag: Self.wordTag, rate: 0, payload: Data(word.rawValue.utf8))
     }

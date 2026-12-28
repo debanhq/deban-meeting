@@ -203,6 +203,9 @@ final class ToneCut {
     private var sections: [(b0: Double, b1: Double, b2: Double, a1: Double, a2: Double)] = []
     private var state = [Double](repeating: 0, count: 4)
 
+    /// What comes next is another capture's sound: nothing of the last one is carried into it.
+    func reset() { state = [0, 0, 0, 0] }
+
     func filter(_ samples: [Float], rate new: Double) -> [Float] {
         guard new > 0 else { return samples }
         if new != rate {
@@ -316,6 +319,25 @@ func computerSoundAllowed(_ hardware: AudioHardware) -> Bool? {
     }
 }
 
+/// Two switches of the internal builds that are run by hand, to see on a real Mac that a
+/// capture receiving nothing is found. Never compiled into what anybody is given.
+enum Bench {
+#if INTERNAL_BENCH
+    /// The first this many captures of a meeting give only zeros for the computer's sound.
+    static var breakTaps: Int { UserDefaults.standard.integer(forKey: "DebanBenchBreakTap") }
+    /// Nothing is built again for receiving nothing or for a permission just given.
+    static var noRebuild: Bool { UserDefaults.standard.bool(forKey: "DebanBenchNoRebuild") }
+#else
+    static let breakTaps = 0, noRebuild = false
+#endif
+}
+
+/// What a capture had told the service, for the one that takes its place in the same meeting.
+struct SoundSaid {
+    var computer: SoundWord?
+    var microphoneMissing = false
+}
+
 final class TapCapture {
     struct Timing {
         var waiting = 1.0        // no answer from the system for this long: the person is being asked
@@ -403,7 +425,11 @@ final class TapCapture {
     private var brokenBy: String?, brokenAt: Date?
     private var regranted = false, freshened = false
     private var lookedAt = Date.distantPast
-    private var theyAreQuiet = false      // listened to alone, the playing programs gave nothing
+    private var filtered = 0              // the run whose sound the tone filter holds
+    private var openingBeside = 0         // openings under way while another capture records: each may sound the tone
+    private var saidOthers: Bool?         // what was last noted about other programs playing
+    private var opened = 0                // captures of the computer's sound in this meeting (internal switches)
+    private var zeroed: Set<Int> = []     // the runs that are made to receive nothing (internal switches)
     private var heardWhileListening = 0   // of the computer's samples, so that no silence is judged from none
     private var confirmed: Set<String> = []  // device layouts whose two streams the tone has been looked for in
     private let paused: () -> Bool
@@ -422,9 +448,13 @@ final class TapCapture {
 
     /// Only the computer's sound, or less: recording the screen instead is never
     /// decided here. That is the person's press, and nothing else's.
-    func start(microphone: Bool, send: @escaping (UInt8, [Float]) -> Void, say: @escaping (SoundWord) -> Void,
-               note: @escaping (String) -> Void = { _ in }) {
+    func start(microphone: Bool, said: SoundSaid = SoundSaid(), send: @escaping (UInt8, [Float]) -> Void,
+               say: @escaping (SoundWord) -> Void, note: @escaping (String) -> Void = { _ in }) {
         self.note = note
+        // What the service still shows of this meeting is this capture's to take down.
+        told = said.computer
+        if told == .computerSilent { silentSince = Date() }
+        micMissing = said.microphoneMissing
         hardware.changed = { [weak self] in
             guard let self else { return }
             let now = Date()
@@ -473,6 +503,9 @@ final class TapCapture {
             takingOver = nil
         }
         guard token == accepted else { return }
+        var block = block
+        if zeroed.contains(token) { block = SoundBlock(microphone: block.microphone,
+                                                       system: [Float](repeating: 0, count: block.system.count), rate: block.rate) }
         arrived = Date()
         rate = block.rate
         mine.append(contentsOf: block.microphone)
@@ -481,6 +514,7 @@ final class TapCapture {
         // what else is there is passed on and counts, the tone does neither.
         var system = block.system, audible = false
         if !system.isEmpty {
+            if token != filtered { filtered = token; toneCut.reset() }
             let without = toneCut.filter(system, rate: block.rate)
             if probing || listening {
                 mainPeak = max(mainPeak, system.reduce(0) { max($0, abs($1)) })
@@ -490,7 +524,7 @@ final class TapCapture {
                 toneComputer.append(contentsOf: system)
                 toneMicrophone.append(contentsOf: block.microphone)
             }
-            if probing || probed.map({ arrived.timeIntervalSince($0) < timing.tail }) ?? false {
+            if probing || openingBeside > 0 || probed.map({ arrived.timeIntervalSince($0) < timing.tail }) ?? false {
                 audible = without.contains { abs($0) >= ToneCut.floor }
                 system = audible ? without : [Float](repeating: 0, count: system.count)
             } else {
@@ -662,7 +696,6 @@ final class TapCapture {
         }
         let dead = level > ToneCut.floor && here == 0 && !since && arrivedHere
         note(String(format: "check=others other_peak=%.4f main_peak=%.4f broken=%d rebuilds=%d", level, here, dead ? 1 : 0, rebuilt))
-        theyAreQuiet = level <= ToneCut.floor
         if dead {
             say(.computerGap)  // it was there to be had, and is not on the record
             broken("others", say)
@@ -673,8 +706,14 @@ final class TapCapture {
     /// the time line go on. Nil: the two cannot be had at once.
     private func buildBeside(_ microphone: Bool, _ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) -> AudioRun? {
         let token = newToken()
-        lock.lock(); takingOver = token; lock.unlock()
-        let opening = Opening { [self] in try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) } }
+        lock.lock(); takingOver = token; openingBeside += 1; lock.unlock()
+        breakIfAsked(token)
+        // Where the streams cannot be told apart, opening listens for the tone, which the
+        // capture still standing hears too: taken out until the opening is over.
+        let opening = Opening { [self] in
+            defer { lock.lock(); openingBeside -= 1; probed = Date(); lock.unlock() }
+            return try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) }
+        }
         let until = Date().addingTimeInterval(timing.handover)
         var result = opening.wait(timing.tick)
         while result == nil && Date() < until && !isStopped {
@@ -722,6 +761,13 @@ final class TapCapture {
         return opening
     }
 
+    /// Internal builds: whether this capture of the computer's sound is to receive nothing.
+    private func breakIfAsked(_ token: Int) {
+        lock.lock(); defer { lock.unlock() }
+        if opened < Bench.breakTaps { zeroed.insert(token) }
+        opened += 1
+    }
+
     private func computerHad() {
         if !known { known = true; heard() }
     }
@@ -766,7 +812,8 @@ final class TapCapture {
         if others && helperMayBe { return }
         playing = others ? (playing ?? now) : nil
         quietSince = others ? nil : (quietSince ?? now)
-        if !others { theyAreQuiet = false; lookedAt = .distantPast }
+        if !others { lookedAt = .distantPast }
+        if others != saidOthers { saidOthers = others; note("others=\(others ? 1 : 0)") }
     }
 
     private func lookForSilence(_ say: (SoundWord) -> Void) {
@@ -786,7 +833,7 @@ final class TapCapture {
             told = .computerOK
             say(.computerOK)
         }
-        guard silentSince == nil, told == nil || told == .computerOK, brokenAt == nil, !theyAreQuiet, let playing else { return }
+        guard silentSince == nil, told == nil || told == .computerOK, brokenAt == nil, let playing else { return }
         lock.lock(); let last = real ?? began; lock.unlock()
         if now.timeIntervalSince(playing) >= timing.silent && now.timeIntervalSince(last) >= timing.silent {
             silentSince = now
@@ -820,6 +867,7 @@ final class TapCapture {
             due = nil  // whatever was to be built again is being built now
             let token = newToken()
             let fresh = unanswered()  // macOS has yet to have its question answered
+            breakIfAsked(token)
             let bridging = carried != nil
             let opening = Opening { [self] in try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) } }
             let asked = Date()
@@ -849,7 +897,7 @@ final class TapCapture {
             }
             if isStopped { run.close(); spare?.abandon(); return }
             answered()
-            if fresh && !freshened {
+            if fresh && !freshened && !Bench.noRebuild {
                 // Just allowed: what was opened while macOS asked is not used, all of it is built anew.
                 freshened = true
                 note("rebuild reason=granted")
@@ -921,7 +969,10 @@ final class TapCapture {
                     let inMicrophone = toneStrength(there, rate: rate), inComputer = toneStrength(here, rate: rate)
                     // Muted and below hearing, no microphone picks it up. There and not in the
                     // computer's channel, twice: the two were taken for each other.
-                    if answer == .heard && inMicrophone >= 0.005 && inMicrophone <= 0.015 && inComputer < 0.001 && !turnedRound {
+                    // A channel of nothing but zeros is no microphone: then it is the capture that receives
+                    // nothing, and what shakes the microphone at this pitch is not the tone.
+                    if answer == .heard && inMicrophone >= 0.005 && inMicrophone <= 0.015 && inComputer < 0.001 && peak > 0
+                        && !turnedRound {
                         check = Date()
                         if suspected {
                             turnedRound = true
@@ -982,7 +1033,7 @@ final class TapCapture {
                     check = Date().addingTimeInterval(timing.again)
                     lock.lock(); arrived = Date(); lock.unlock()  // the probe's own time is not a stall
                 }
-                if let why = due, !paused(), why == "granted" || Date().timeIntervalSince(rebuiltAt) >= timing.rebuildSpacing {
+                if let why = due, !Bench.noRebuild, !paused(), why == "granted" || Date().timeIntervalSince(rebuiltAt) >= timing.rebuildSpacing {
                     due = nil
                     if why != "granted" {
                         rebuilt += 1

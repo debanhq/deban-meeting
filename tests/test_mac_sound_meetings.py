@@ -294,6 +294,50 @@ do {
     capture.stop()
 }
 
+// The microphone's question answered only after the meeting has begun without it.
+do {
+    NativeAudioCapture.settings = Memory()
+    NativeAudioCapture.settings.set(true, forKey: NativeAudioCapture.askedKey)
+    let computer = Computer()
+    let (capture, path) = app("microphone-late", computer)
+    let asking = NSLock()
+    var status = AVAuthorizationStatus.notDetermined
+    capture.microphoneStatus = { asking.lock(); defer { asking.unlock() }; return status }
+    capture.start()
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.0)
+    let before = meeting.words
+    asking.lock(); status = .authorized; asking.unlock()
+    Thread.sleep(forTimeInterval: 4.0)
+    computer.lock.lock(); let recording = computer.runs.contains { !$0.closed && $0.hasMicrophone }; computer.lock.unlock()
+    out["microphoneLate"] = ["before": before, "after": meeting.words, "recording": recording]
+    meeting.end()
+    capture.stop()
+}
+
+// Both questions still on the screen when the meeting begins: the microphone's answered
+// first, the computer's sound a good while later, as the two boxes come.
+do {
+    NativeAudioCapture.settings = Memory()
+    let computer = Computer(), question = DispatchSemaphore(value: 0)
+    computer.answer = question
+    let (capture, path) = app("both-late", computer)
+    let asking = NSLock()
+    var status = AVAuthorizationStatus.notDetermined
+    capture.microphoneStatus = { asking.lock(); defer { asking.unlock() }; return status }
+    capture.start()
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.5)
+    asking.lock(); status = .authorized; asking.unlock()
+    Thread.sleep(forTimeInterval: 4.0)
+    question.signal()
+    Thread.sleep(forTimeInterval: 2.0)
+    out["bothLate"] = meeting.words
+    meeting.end()
+    capture.stop()
+    NativeAudioCapture.settings = Memory()
+}
+
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
 """
 
@@ -325,6 +369,18 @@ class MacSoundMeetingsTests(unittest.TestCase):
         self.assertEqual(deaf["words"], ["computer-reconnecting", "computer-ok"])
         self.assertTrue(any(line.startswith("check: check=tone probe=heard") for line in deaf["checks"]), deaf["checks"])
         self.assertTrue(any(line.startswith("check: rebuild n=1") for line in deaf["checks"]), deaf["checks"])
+
+    def test_a_microphone_allowed_after_the_meeting_began_is_recorded_and_the_notice_goes(self):
+        late = self.out["microphoneLate"]
+        said = lambda words: [word for word in words if word != "computer-gap"]
+        self.assertEqual(said(late["before"]), ["mic-missing"])
+        self.assertTrue(late["recording"])
+        self.assertEqual(said(late["after"]), ["mic-missing", "mic-ok"])
+
+    def test_notices_put_up_before_the_late_answers_both_go(self):
+        words = [word for word in self.out["bothLate"] if word != "computer-gap"]  # that one is for the record only
+        self.assertEqual(sorted(words[:2]), ["computer-waiting", "mic-missing"], words)
+        self.assertEqual(sorted(words[2:]), ["computer-ok", "mic-ok"], words)
 
     def test_without_the_persons_press_nothing_leads_to_screen_recording(self):
         cases = self.out["cases"]

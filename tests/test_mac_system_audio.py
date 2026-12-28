@@ -70,6 +70,8 @@ final class Computer: AudioHardware {
     var otherPeak: Float?                      // what a tap of the playing programs alone hears; nil: not to be had
     var otherLooks = 0, probePeakNow: Float = 0
     var helperCounts = false                   // the probe's helper is taken for a program that is playing
+    var rumble: Float = 0                      // the desk shaking the microphone at the probe's own pitch
+    var toneWhileOpening = false               // an opening listens for the probe itself: it sounds in what stands already
     private var sounding = false
     var probePeak: Float { lock.lock(); defer { lock.unlock() }; return probePeakNow }
     func othersPlaying() -> Bool { lock.lock(); defer { lock.unlock() }; return playingElsewhere || (helperCounts && sounding) }
@@ -111,7 +113,10 @@ final class Computer: AudioHardware {
                 self.lock.unlock()
                 if quiet { continue }
                 for run in open {
-                    let mic = run.hasMicrophone ? [Float](repeating: self.microphoneLevel, count: 480) : []
+                    let shake = self.rumble, level = self.microphoneLevel
+                    let mic = !run.hasMicrophone ? [] : shake == 0 ? [Float](repeating: level, count: 480) : (0..<480).map { i in
+                        level + shake * Float(sin(2 * Double.pi * 15 * Double(run.frames + i) / 48_000))
+                    }
                     let computer = run.tapped && !self.noSystem ? self.computerBlock(run) : []
                     run.frames += 480
                     run.deliver?(run.swapped ? SoundBlock(microphone: computer, system: mic, rate: 48_000)
@@ -127,7 +132,9 @@ final class Computer: AudioHardware {
         lock.lock(); both += 1; let wait = answer, takes = openTakes, notice = changesAtOpen > 0
         if notice { changesAtOpen -= 1 }
         lock.unlock()
+        lock.lock(); let tones = toneWhileOpening && !runs.isEmpty; if tones { sounding = true }; lock.unlock()
         if takes > 0 { Thread.sleep(forTimeInterval: 0.01); if notice { changed?() }; Thread.sleep(forTimeInterval: takes) }
+        if tones { lock.lock(); sounding = false; lock.unlock() }
         if let wait { wait.wait(); wait.signal() }
         lock.lock(); defer { lock.unlock() }
         if !failures.isEmpty { throw failures.removeFirst() }
