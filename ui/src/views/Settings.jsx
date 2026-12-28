@@ -167,8 +167,6 @@ export default function Settings({ mode, llmOn, initialTab }) {
       </div>
 
       <ConnectedApps />
-      {/* Next to the connected apps: the place for letting an agent look up meetings. */}
-
       <AgentAccess />
 
       <div className="card set-card">
