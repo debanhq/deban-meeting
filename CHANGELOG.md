@@ -4,11 +4,24 @@
 
 This release also contains everything that was prepared as 1.0.4, which was not released on its own. It is written for people updating from 1.0.3 or earlier.
 
-**Before you update:** end any meeting in progress, open History and wait until the “processing” label next to that meeting disappears. Then quit the old version. If you set `MC_DATA_DIR` or `XDG_DATA_HOME` to keep your data somewhere else, export an archive under **Settings → Data & backup** first and import it after updating (see below). If you are coming from 1.0.2 or earlier, please also read the 1.0.3 notes below.
+**Before you update:** end any meeting in progress, open History and wait until the “processing” label next to that meeting disappears. Then quit the old version. If you set `MC_DATA_DIR` or `XDG_DATA_HOME` to keep your data somewhere else, see the point about them below. If you are coming from 1.0.2 or earlier, please also read the 1.0.3 notes below.
 
 - **macOS: the first meeting after updating asks once more for permission to record the computer’s sound.** By default it is now recorded through the “System Audio Recording Only” permission instead of screen recording, and macOS treats that as a new one. If you don’t see the question, open “Screen & System Audio Recording” in System Settings and check that the app is turned on under “System Audio Recording Only”.
 - **Stronger checks on local files.** We recommend that everyone update. See the [security advisory](https://github.com/debanhq/deban-meeting/security/advisories/GHSA-c8w7-cm47-hfc5) for details.
 - **The installed app no longer takes settings from the environment it is started from.** `MC_DATA_DIR`, `XDG_DATA_HOME` and `HTTPS_PROXY` set there now have no effect on the Mac and Windows apps. If you had moved your data with one of the first two, the updated app opens without it; your data is still where it was. Model downloads follow the system’s proxy settings. Running from source is unchanged.
+
+  On a Mac, put a link to your folder where the app looks (don’t move the folder), before or after updating:
+  1. Quit Deban Meeting.
+  2. Find your data folder, the one with `database.sqlite` in it (with `XDG_DATA_HOME`, the `deban` folder inside it), and copy it somewhere as a backup.
+  3. In Terminal, using your folder’s full path:
+     ```
+     mkdir -p ~/.local/share
+     [ -e ~/.local/share/deban ] && mv ~/.local/share/deban ~/.local/share/deban-before-link
+     ln -s "/full/path/to/your/folder" ~/.local/share/deban
+     ```
+  4. Open Deban Meeting, and allow it access to the folder if macOS asks. Keep the link.
+
+  If you already held meetings in 1.0.5, export them before step 1 (**Settings → Data & backup → Export everything**) and import that file after step 4. On Windows, export an archive there before updating and import it afterwards; if you have already updated, ask us in an [issue](https://github.com/debanhq/deban-meeting/issues).
 
 **Recording and captions**
 
@@ -45,6 +58,7 @@ This release also contains everything that was prepared as 1.0.4, which was not 
 
 - In meetings held in Japanese or Chinese, the documents you select for the meeting are mostly not used for suggested replies. This also affects 1.0.3. Until it is fixed, put what matters within the first 400 characters of the document, and before the meeting click the stars next to it until they show ★★★ (critical).
 - macOS app: clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
+- Mac and Windows apps: an interface language that differs from your system’s does not last. After you quit and open the app again, it is back in the system’s language; choose yours again in Settings.
 - macOS app, only if you chose by hand to record the computer’s sound through screen recording: don’t change the microphone permission during a meeting. The meeting ends early if you do, and you have to start a new one. What was recorded up to then is saved.
 
 ## 1.0.3
