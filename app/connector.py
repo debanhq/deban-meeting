@@ -130,7 +130,8 @@ FEATURES = ("consent",        # a meeting may be started with the person's agree
             "locale_zh_hant",  # that language may be Traditional Chinese
             "saved_audio",    # it may set whether sound files are kept, and have one shown
             "past_meetings",  # it may list what earlier connections started in the plugin's copy
-            "pauses")         # a meeting says when it was paused
+            "pauses",         # a meeting says when it was paused
+            "title_by")       # a meeting says who gave its title: "", "auto", "ai" or "user" (titles.py)
 SOUND = ("microphone", "computer")
 ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
 SOUND_GAP_SECONDS = 3   # between two of: asking macOS about sound, opening its settings
@@ -971,7 +972,8 @@ class Connector:
         if db.present("meetings", {"consent_copy": 1}):  # adding the column can fail: a full disk
             rows = db.query("SELECT * FROM meetings WHERE consent_copy=1 AND status!='live' "
                             "ORDER BY started_at DESC, id DESC LIMIT ?", (PAST_MEETINGS + 1,))
-        found = [{"id": row["uuid"], "title": row["title"], "started_at": row["started_at"],
+        found = [{"id": row["uuid"], "title": row["title"], "title_by": row.get("title_by") or "",
+                  "started_at": row["started_at"],
                   "duration": row["duration"], "state": self._state_of(row)[0],
                   "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (row["id"],))["c"]}
                  for row in rows[:PAST_MEETINGS] if self._past(connection_id, row)]
@@ -1147,6 +1149,7 @@ class Connector:
             # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.
             "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] in MAYBE_SILENT,
             "title": row["title"] or (pipeline.live_title() if running else ""),
+            "title_by": row.get("title_by") or "",
             "started_at": row["started_at"], "duration": row["duration"],
             "pauses": pipeline.pauses_of(mid, row),
             # As this meeting was started, whatever the setting is now; null for one of an earlier version.

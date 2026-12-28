@@ -218,7 +218,7 @@ print(json.dumps(out))
         self.assertEqual(out["old key"], 401)
         listed = out["list"]
         self.assertEqual((listed["available"], listed["more"], [m["id"] for m in listed["meetings"]]), (True, False, [mine]))
-        self.assertEqual(sorted(listed["meetings"][0]), ["duration", "id", "line_count", "started_at", "state", "title"])
+        self.assertEqual(sorted(listed["meetings"][0]), ["duration", "id", "line_count", "started_at", "state", "title", "title_by"])
         self.assertEqual((listed["meetings"][0]["state"], listed["meetings"][0]["line_count"]), ("final", 1))
         self.assertEqual(out["view"], [200, "final", True, ["kept words"], True])
         self.assertEqual(out["others"], [404, 404, 404])
@@ -252,11 +252,31 @@ print(json.dumps([then, view(second, uuid)[1]]))
 """)
         then, later = out
         self.assertEqual(later, then)
+        self.assertEqual(later["title_by"], "")  # a title put in by hand here; titles.py writes the others
         self.assertEqual((later["title"], later["duration"] is not None, later["started_at"] > 0), ("Planning", True, True))
         self.assertEqual([(l["speaker"], l["translation"]) for l in later["lines"]][0], ("Sato", "translated words"))
         self.assertEqual([a["type"] for a in later["alerts"]], ["RESPOND"])
         self.assertEqual([later[name][0]["text"] for name in ("summary", "todos", "decisions")],
                          ["summed up", "to do", "decided"])
+
+    def test_a_meeting_says_who_gave_its_title(self):
+        out = self.run_copy("""
+from_plugins_copy()
+me = pair()
+uuid = meeting(me)
+def said():
+    listed = copy(me)["meetings"][0]
+    seen = view(me, uuid)[1]
+    return [listed["title_by"], seen["title_by"], listed["title"] == seen["title"]]
+out = [said()]
+window.post(f"/api/meeting/{number(uuid)}/rename", json={"title": "Planning"})
+out.append(said())
+print(json.dumps([out, "title_by" in ask(me, "GET", "/v1/status")[1]["features"]]))
+""")
+        said, flagged = out
+        self.assertEqual(said[0][0], said[0][1])
+        self.assertIn(said[0][0], ("", "auto"))  # no AI: by the time alone, or with the first words
+        self.assertEqual((said[0][2], said[1], flagged), (True, ["user", "user", True], True))
 
     def test_an_installed_deban_shows_nothing_earlier_and_its_meetings_never_come_up(self):
         out = self.run_copy("""
