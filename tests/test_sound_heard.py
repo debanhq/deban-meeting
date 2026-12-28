@@ -28,6 +28,7 @@ out = {"all silent": [feed("sys", quiet), feed("mic", quiet)], "only the microph
 client.post("/api/meeting/pause")
 out["while paused"] = feed("sys", loud)
 client.post("/api/meeting/resume")
+feed("sys", loud); feed("sys", loud)              # 0.2 s after going on count as silence
 out["the other side"] = feed("sys", loud)
 out["told"] = 0
 while not events.empty():

@@ -646,6 +646,10 @@ final class TapCapture {
         note("confirmed=\(value ? 1 : 0)")
     }
 
+    /// How loud something was, for a line of the log: left out while the meeting is paused,
+    /// when nothing of the sound is to be written down.
+    private func loudness(_ numbers: String) -> String { paused() ? "" : numbers }
+
     /// Shown to receive nothing of what is there: said, and built again if any rebuild is left.
     private func broken(_ by: String, _ say: (SoundWord) -> Void) {
         confirm(false)
@@ -705,7 +709,7 @@ final class TapCapture {
         guard let answer = listenToOthers(send, say) else { return }
         lock.lock(); let here = mainPeak, since = real.map { $0 >= now } ?? false, arrivedHere = enoughArrived(); lock.unlock()
         guard let level = answer else {
-            note(String(format: "check=others other_peak=none main_peak=%.4f", here))
+            note("check=others" + loudness(String(format: " other_peak=none main_peak=%.4f", here)))
             // Whether there is anything to receive cannot be told, and nothing arrives: not
             // confirmed until something does. The tone arriving does not show that others do.
             if here == 0 && !since && arrivedHere { unheardOthers = true; unhadAt = Date(); confirm(false) }
@@ -713,7 +717,8 @@ final class TapCapture {
         }
         unheardOthers = false  // listened to after all: what follows goes by what was heard
         let dead = level > ToneCut.floor && here == 0 && !since && arrivedHere
-        note(String(format: "check=others other_peak=%.4f main_peak=%.4f broken=%d rebuilds=%d", level, here, dead ? 1 : 0, rebuilt))
+        note("check=others" + loudness(String(format: " other_peak=%.4f main_peak=%.4f", level, here))
+             + String(format: " broken=%d rebuilds=%d", dead ? 1 : 0, rebuilt))
         if dead {
             say(.computerGap)  // it was there to be had, and is not on the record
             broken("others", say)
@@ -1009,7 +1014,7 @@ final class TapCapture {
                         hold()
                         lock.lock(); arrived = Date(); lock.unlock()
                         if !suspected { suspected = true; check = Date(); continue }
-                        note(String(format: "streams look swapped microphone=%.4f computer=%.4f", inMicrophone, inComputer))
+                        note("streams look swapped" + loudness(String(format: " microphone=%.4f computer=%.4f", inMicrophone, inComputer)))
                         say(.computerGap)
                         doubted = true
                         if owed { owed = false; note("after_rebuild=still") }
@@ -1072,8 +1077,8 @@ final class TapCapture {
                     // programs that play still finds one that stops receiving.
                     let proven = realSound.map { $0 >= openedAt } ?? false
                     let nothing = answer == .heard && !toneCame && !computerHasSound() && arrivedHere && !proven
-                    note(String(format: "check=tone probe=%@ probe_peak=%.4f main_peak=%.4f broken=%d rebuilds=%d",
-                                String(describing: answer), hardware.probePeak, peak, nothing && !allowedNow ? 1 : 0, rebuilt))
+                    note("check=tone probe=\(answer)" + loudness(String(format: " probe_peak=%.4f main_peak=%.4f", hardware.probePeak, peak))
+                         + String(format: " broken=%d rebuilds=%d", nothing && !allowedNow ? 1 : 0, rebuilt))
                     if allowedNow {
                         due = "granted"
                     } else if nothing {

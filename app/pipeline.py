@@ -191,6 +191,8 @@ class Pipeline:
         self.last_utt_time = None
         self.ended_ctx = {}
         self._pause_started = None
+        self._after_pause_left = {}  # per channel, samples still to be taken as silence
+        self._pauses = []  # (when gone on, how long it was) of the meeting's pauses
         self.cur_auto_end = True
         self.roster_locked = False
         self.last_activity = None
@@ -690,6 +692,7 @@ class Pipeline:
                 self._drop_unstarted()
                 raise
             self.meeting_started = db.now()
+            self._pauses = []
             self.live_since = db.now()
             voiced = {s["id"] for s in self.speakers.list_named() if s["has_voice"]}
             self.roster = {p for p in participants if p in voiced}
@@ -1055,6 +1058,7 @@ class Pipeline:
             self._pause_started = time.time()
             self.sound.pause()
             self._pause_mark(True)
+            levels_log.info("meeting %s paused", self.meeting_id)
         self._pub_state()
 
     def resume(self, by_app=False):
@@ -1064,6 +1068,7 @@ class Pipeline:
             gap = time.time() - (self._pause_started or time.time())
             if self.meeting_started:
                 self.meeting_started += gap
+                self._pauses.append((time.time(), gap))
             if self.live_since:
                 self.live_since += gap
             self._pause_started = None
@@ -1072,6 +1077,8 @@ class Pipeline:
             self.state = "recording"
             self.sound.resume()
             self._pause_mark(False)
+            self._after_pause_left = dict.fromkeys(("sys", "mic"), self.AFTER_PAUSE_SAMPLES)
+            levels_log.info("meeting %s resumed", self.meeting_id)
             if self.cur_record:
                 self._native_record_offset = max(self._native_record_samples.values())
                 self._native_record_anchor = time.monotonic()
@@ -1092,6 +1099,7 @@ class Pipeline:
                 levels_log.info(line)
             self.sound.pause()
             self._pause_mark(False)
+            self._after_pause_left = {}
             transcription_done = threading.Event()
             self.transcribe_q.put((None, None, None, transcription_done))
             snap = self.recorder.stop_snapshot()
@@ -1101,6 +1109,7 @@ class Pipeline:
             self.meeting_id = None
             buf, self.topic_buffer = self.topic_buffer, []
             ctx = {"copy_partial": self.cur_record and self.recorder.unprotected,
+                   "pauses": list(self._pauses),
                    "live_since": self.live_since, "started": self.meeting_started,
                    "brief": self.cur_brief, "last_topic": self.last_topic,
                    "roster": set(self.roster), "cap": self.cur_max_spk,
@@ -2523,6 +2532,21 @@ class Pipeline:
             bus.publish({"type": "notice", "text": "auto_ended"}, store=False)
             self.end_meeting(expected_mid=mid)
 
+    # A block the capture was still gathering when the person pressed to go on holds sound
+    # from the pause. Every capture here hands over blocks of 0.2 s at most.
+    AFTER_PAUSE_SAMPLES = SAMPLE_RATE // 5
+
+    def _not_from_the_pause(self, channel, samples):
+        """Silence in place of the first moments after a pause, so the two channels and
+        the recording keep their length."""
+        left = self._after_pause_left.get(channel, 0)
+        if not left or not len(samples):
+            return samples
+        self._after_pause_left[channel] = max(0, left - len(samples))
+        samples = samples.copy()
+        samples[:left] = 0
+        return samples
+
     def receive_audio(self, mid, samples):
         with self.lock:
             if mid != self.meeting_id:
@@ -2530,7 +2554,7 @@ class Pipeline:
             self.capture_seen = time.monotonic()
             if self.state == "recording":
                 for index, channel in enumerate(("sys", "mic")):
-                    audio = samples[:, index].copy()
+                    audio = self._not_from_the_pause(channel, samples[:, index].copy())
                     if channel == "mic" and not self.cur_mic:
                         audio.fill(0)
                     if self.cur_record:
@@ -2553,6 +2577,7 @@ class Pipeline:
             if channel == "mic":
                 self.mic_seen = self.capture_seen
             if self.state == "recording":
+                samples = self._not_from_the_pause(channel, samples)
                 if channel == "sys":
                     self._hear(samples)
                 if channel == "sys" or self.cur_mic:
@@ -2848,6 +2873,9 @@ class Pipeline:
                 base = (db.query_one("SELECT started_at FROM meetings WHERE id=?", (mid,)) or {}).get("started_at")
             except Exception:
                 log.exception("start of meeting %s not known", mid)
+        elif pauses := (self._pauses if live else ectx.get("pauses")):
+            # The start moves on with every pause: not for a line from before one.
+            base -= sum(gap for gone_on, gap in pauses if ts < gone_on)
         offset = max(0.0, ts - (base or ts))
         self._keep_line({"row": {"meeting_id": mid, "speaker_id": 0 if unsure else spk, "start_time": offset,
                                  "end_time": offset + dur, "ts": ts, "lang": det or "", "text": text,

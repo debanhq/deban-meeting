@@ -252,6 +252,14 @@ var out: [String: Any] = [:]
 var t = Trial()
 out["allowed"] = [t.after(1.0), t.end()]
 
+// A quiet computer is checked with the tone and noted; paused, the loudness is left out.
+let quietComputer: (Computer) -> Void = { $0.systemLevel = 0; $0.probeAnswer = .heard }
+t = Trial(quietComputer)
+out["checked"] = [t.after(1.4), t.end()]
+t = Trial(quietComputer)
+t.lock.lock(); t.paused = true; t.lock.unlock()
+out["pausedChecks"] = [t.after(1.4), t.end()]
+
 t = Trial { $0.systemLevel = 0; $0.probeAnswer = .silent }
 out["denied"] = [t.after(1.0), t.end()]
 
@@ -666,6 +674,12 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertGreater(first["system"], 10_000)
         self.assertLess(abs(first["system"] - first["microphone"]), 400)
         self.assertEqual(last["open"], 0)
+
+    def test_while_paused_the_checks_note_no_loudness(self):
+        checked, paused = self.out["checked"][0]["notes"], self.out["pausedChecks"][0]["notes"]
+        self.assertTrue([line for line in checked if "_peak=" in line], checked)
+        self.assertTrue([line for line in paused if line.startswith("check=tone")], paused)
+        self.assertEqual([line for line in paused if "peak" in line], [])
 
     def test_not_allowed_only_the_microphone_is_recorded_and_it_is_said_never_the_screen(self):
         first, last = self.out["denied"]
