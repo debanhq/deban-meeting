@@ -109,6 +109,17 @@ def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
     return mac(key, "deban1-response", nonce, str(status), hashlib.sha256(body).hexdigest())
 
 
+def own_copy() -> bool:
+    """Whether this is the copy the plugin downloaded: the service runs from inside the
+    app the plugin keeps beside its pairing files. An app put anywhere else, as one
+    installed by hand is, never counts."""
+    try:
+        kept = (pair_dir().parent / "app").resolve()
+        return kept in pathlib.Path(__file__).resolve().parents
+    except (OSError, KeyError):
+        return False
+
+
 def _private(info) -> bool:
     """A plain file of this account that nobody else can read, written just now."""
     if not stat.S_ISREG(info.st_mode) or not -5 <= time.time() - info.st_mtime <= PAIR_SECONDS:
@@ -191,6 +202,10 @@ class Connector:
         self.came_for = None  # the meeting the window last came for, kept after it has gone again
         self.held_back = {}   # meeting -> (uuid, reason, recording lost): only lines not yet written are against it
         self._window_lock = threading.Lock()  # so that "away again" never follows a newer "come"
+        # The one-time file the plugin named when it started Deban: see pair_request.
+        named = os.environ.get("MC_ORCA_PAIR", "")
+        self.launch_pair = named if HEX32.fullmatch(named) else None
+        self.replace_denials = 0  # "don't allow" to another connection while one is kept
         self._reset()
         self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
@@ -352,8 +367,12 @@ class Connector:
         from .pipeline import pipeline
         now = time.time()
         if self.waiting and now > self.waiting["expires"]:
-            self._end_pair(self.waiting, "expired")
-            self._not_agreed()
+            pair = self.waiting
+            self._end_pair(pair, "expired")
+            if pair["replaces"]:
+                self.quiet_until = now + QUIET_SECONDS  # the connection there is stays as it was
+            else:
+                self._not_agreed()
             self._attention(False)
         request = self.request
         if request and request["status"] == "waiting":
@@ -372,7 +391,8 @@ class Connector:
             return {
                 "open": self.is_open(),
                 "connection": store.connection(),
-                "pair": {"id": self.waiting["id"], "code": self.waiting["code"]} if self.waiting else None,
+                "pair": {"id": self.waiting["id"], "code": self.waiting["code"],
+                         "replaces": self.waiting["replaces"]} if self.waiting else None,
                 "start": {"id": request["id"]} if request and request["status"] == "waiting" else None,
                 "stopped": store.stopped(),
                 "unsaved": store.revoke_unsaved(),
@@ -390,8 +410,10 @@ class Connector:
         with self.lock:
             self._expire()
             pair = self.waiting
-            if not pair or pair["id"] != pair_id or not self.is_open() or store.connected():
+            if not pair or pair["id"] != pair_id or not self.is_open() or (store.connected() and not pair["replaces"]):
                 return False
+            if pair["replaces"] and self.request and self.request["status"] == "waiting":
+                self.request["status"] = "cancelled"  # asked with the key that is being replaced
             saved = store.connect(pair_id, derive_key(pair["secret"], pair_id, pair["client_nonce"], pair["server_nonce"]))
             self._end_pair(pair, "approved" if saved else "failed")
             if saved:
@@ -409,7 +431,11 @@ class Connector:
             if not pair or pair["id"] != pair_id:
                 return False
             self._end_pair(pair, "denied")
-            store.stop_asking()
+            if pair["replaces"]:  # no to the new one, not to the one there is
+                self.replace_denials += 1
+                self.quiet_until = time.time() + QUIET_SECONDS
+            else:
+                store.stop_asking()
             log.info("a connection was not allowed")
         self._changed()
         self._attention(False)
@@ -823,15 +849,26 @@ class Connector:
     def _taken(self):
         """A second request proved it knows the same one-time secret: something else
         has read the file. Neither is offered, the person is told, and nothing new
-        is asked for a while."""
-        self._end_pair(self.waiting, "taken")
+        is asked for a while. Where the first was connected with no question, that
+        connection goes: it cannot be told which of the two was the plugin."""
+        if self.waiting:
+            self._end_pair(self.waiting, "taken")
+        else:
+            store.forget_connection()
+            self.result["status"] = "taken"
+            self.used = None
         self.notice = "taken"
         self.quiet_until = time.time() + QUIET_SECONDS
         log.warning("two programs used one pairing file; nothing was connected")
 
     def pair_request(self, body: dict) -> dict:
         """The proof comes first. Without it nothing here changes: no file is used
-        up, no place is taken and nobody else's pairing is touched."""
+        up, no place is taken and nobody else's pairing is touched.
+
+        Deban's window asks before anything is connected, with one exception: the
+        copy the plugin downloaded, started by it with this very file named, while
+        nothing has ever been connected. With a connection there already, the
+        question is whether to replace it."""
         _fields(body, required=("nonce", "file", "proof"))
         client_nonce, name = _text(body, "nonce", HEX32), _text(body, "file", HEX32)
         proof = _text(body, "proof", HEX64)
@@ -842,10 +879,12 @@ class Connector:
         with self.lock:
             self._expire()
             taken = bool(self.used) and self.used[0] == name and proves(self.used[1])
+            auto = False
             if taken:
                 self._taken()
             else:
-                if store.connected():
+                replaces = store.connected()
+                if replaces and self.replace_denials >= UNAGREED_LIMIT:
                     raise Refused(409, "already_connected")
                 if store.stopped():
                     raise Refused(403, "turned_off")
@@ -860,18 +899,32 @@ class Connector:
                     os.unlink(path)  # one use
                 except OSError:
                     raise Refused(403, "pair_file") from None
+                named = name == self.launch_pair
+                if named:
+                    self.launch_pair = None  # once
+                auto = named and self.lifecycle.for_plugin and own_copy() and not store.ever_connected()
                 pair_id, server_nonce = secrets.token_hex(16), secrets.token_hex(16)
-                self.waiting = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
-                                "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS,
-                                "code": pair_code(secret, pair_id, client_nonce, server_nonce)}
                 self.used, self.notice = (name, secret), ""
+                if auto:
+                    saved = store.connect(pair_id, derive_key(secret, pair_id, client_nonce, server_nonce))
+                    self.result = {"id": pair_id, "status": "approved" if saved else "failed", "secret": secret,
+                                   "until": time.time() + PAIR_SECONDS}
+                    if saved:
+                        log.info("the plugin that started Deban was connected")
+                else:
+                    self.waiting = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
+                                    "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS,
+                                    "code": pair_code(secret, pair_id, client_nonce, server_nonce),
+                                    "replaces": replaces}
                 self.lifecycle.heard()
         self._changed()
-        self._attention(True)
+        if not auto:
+            self._attention(True)
         if taken:
             raise Refused(409, "taken")
         return {"pair_id": pair_id, "server_nonce": server_nonce,
-                "proof": mac(secret, "deban-pair-server", pair_id, client_nonce, server_nonce)}
+                "proof": mac(secret, "deban-pair-server", pair_id, client_nonce, server_nonce),
+                **({"approved": True} if auto and self.result["status"] == "approved" else {})}
 
     def pair_status(self, body: dict) -> dict:
         _fields(body, required=("pair_id", "proof"))

@@ -451,10 +451,10 @@ secret, pair_id = begin_pairing()
 shown = state()["pair"]["code"]
 results = [other(), state()["pair"]["code"] == shown]      # the question up stays the same one
 window.post(f"/api/connector/pair/{pair_id}/approve")
-results.append(other())
+results.append(other() + [state()["pair"]["replaces"]])     # asked about in the window, nothing replaced yet
 print(json.dumps([results, store.key(pair_id) is not None]))
 """)
-        self.assertEqual(out, [[[429, "asking", True], True, [409, "already_connected", True]], True])
+        self.assertEqual(out, [[[429, "asking", True], True, [200, None, False, True]], True])
 
     def test_requests_that_prove_nothing_cannot_keep_the_app_from_pairing(self):
         out = self.run_app("""

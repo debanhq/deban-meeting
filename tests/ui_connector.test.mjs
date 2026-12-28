@@ -119,6 +119,13 @@ for (const [name, flow, kind, seen] of [
   })
 }
 
+test('a card that would replace the connection there is says so', () => {
+  const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
+  // Refused, nothing is turned off: the sentence that says it will not be asked again is left out.
+  assert.match(host, /data\.replaces \? \[CT\('conPairReplaces'\), CT\('conPairAllows'\)\] : \[CT\('conPairAllows'\), CT\('conPairWarn'\)\]/)
+  for (const language of ['zh', 'zh-Hant', 'ja', 'en']) assert.ok(CONNECTOR_STRINGS[language].conPairReplaces, language)
+})
+
 test('with the recording off, a card about a meeting left behind does not say it is recording', () => {
   const on = { still: ['conStillTitle', 'conStillBody'], away: ['conAwayTitle', 'conAwayBody'] }
   for (const [name, [title, body]] of Object.entries(on)) {

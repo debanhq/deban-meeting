@@ -35,7 +35,7 @@ function covered(card) {
 
 function words(kind, data) {
   if (kind === 'connector-pair') {
-    return { title: CT('conPairTitle'), body: [CT('conPairBody'), CT('conPairAllows'), CT('conPairWarn')], code: data.code, no: CT('conDeny'), ok: CT('conAllow') }
+    return { title: CT('conPairTitle'), body: [CT('conPairBody'), ...(data.replaces ? [CT('conPairReplaces'), CT('conPairAllows')] : [CT('conPairAllows'), CT('conPairWarn')])], code: data.code, no: CT('conDeny'), ok: CT('conAllow') }
   }
   if (kind === 'connector-start') {
     return { title: T('consentRecTitle'), body: [T('consentRecBody'), CT('conStartNote')], no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }

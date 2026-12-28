@@ -22,6 +22,7 @@ import WebKit
 final class Orca: NSObject {
     static let flag = "--orca"
     static let showFlag = "--show"  // after a restart in the middle of setting up
+    static let pairFlag = "--orca-pair="  // the one-time file of the plugin that started this run
     /// Each build of Deban has its own, so that a copy being tried never reaches the installed one.
     static let asked = Notification.Name("\(Bundle.main.bundleIdentifier ?? "app.deban.desktop").open-for-orca")
     /// Where this build keeps the lock that lets one of it run.
@@ -59,6 +60,7 @@ final class Orca: NSObject {
 
     let background: Bool
     private let forceShow: Bool
+    private let pairName: String?          // only a name: the file's content proves who knows it
     private weak var window: NSWindow?
     private weak var webview: WKWebView?
     private let output = Pipe()           // the service's
@@ -106,6 +108,8 @@ final class Orca: NSObject {
     init(arguments: [String]) {
         background = arguments.contains(Self.flag)
         forceShow = arguments.contains(Self.showFlag)
+        let named = arguments.first { $0.hasPrefix(Self.pairFlag) }.map { String($0.dropFirst(Self.pairFlag.count)) }
+        pairName = named.flatMap { $0.count == 32 && $0.allSatisfy { "0123456789abcdef".contains($0) } ? $0 : nil }
         super.init()
     }
 
@@ -140,6 +144,7 @@ final class Orca: NSObject {
     func prepare(service: Process, environment: inout [String: String]) {
         environment["MC_SHELL_WINDOW"] = "1"
         environment["MC_ORCA"] = background ? "1" : nil
+        environment["MC_ORCA_PAIR"] = background ? pairName : nil
         service.standardOutput = output
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData

@@ -15,6 +15,9 @@ database put back from a copy cannot hand the app another meeting.
 
 Also remembered: that the person said no in Deban. Until they turn it back on in
 Settings, nothing a connected app does brings up a question again.
+
+And that something has been connected before. The copy of Deban the plugin
+downloaded takes its first connection without a question, and no other.
 """
 import json
 import logging
@@ -62,9 +65,10 @@ def _load():
         except FileNotFoundError:
             data = {}
         except (OSError, ValueError):
-            # Unreadable means nobody is connected: the port stays shut.
+            # Unreadable means nobody is connected: the port stays shut. Whether there
+            # ever was a connection is not known, so the next one is asked about.
             log.warning("Unable to read the list of connections")
-            data = {}
+            data = {"ever": True}
         if not isinstance(data, dict):
             data = {}
         connection = data.get("connection")
@@ -77,6 +81,7 @@ def _load():
                   "meetings": {key: value for key, value in meetings.items() if isinstance(value, dict)}
                   if isinstance(meetings, dict) else {},
                   "stopped": data.get("stopped") is True,
+                  "ever": data.get("ever") is True or connection is not None,
                   "refusals": refusals if isinstance(refusals, int) else 0}
     return _state
 
@@ -146,7 +151,21 @@ def key(connection_id: str):
 def connect(connection_id: str, secret: bytes) -> bool:
     with _lock:
         return _save_first(connection={"id": connection_id, "key": secret.hex(), "created_at": time.time(),
-                                       "last_used": None}, meetings={}, refusals=0)
+                                       "last_used": None}, meetings={}, refusals=0, ever=True)
+
+
+def ever_connected() -> bool:
+    with _lock:
+        return _load()["ever"]
+
+
+def forget_connection() -> bool:
+    """The key stops working at once, and with it what said which meetings were its
+    own. Unlike a disconnect in Deban's window, it may ask to be connected again,
+    which takes a click there. False: the file still has it."""
+    with _lock:
+        _load().update(connection=None, meetings={})
+        return _save()
 
 
 def used():

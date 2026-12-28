@@ -65,6 +65,18 @@ func look(_ arguments: [String], _ steps: (Orca) -> Void) -> [String: Any] {
 }
 let plugin = ["Deban", "--orca"]
 var out: [String: Any] = [:]
+// The one-time file the plugin names at the start, handed to the service; nothing from
+// an environment Deban happened to be started with.
+func handed(_ arguments: [String], _ inherited: String? = nil) -> String {
+    var environment: [String: String] = [:]
+    environment["MC_ORCA_PAIR"] = inherited
+    Orca(arguments: arguments).prepare(service: Process(), environment: &environment)
+    return environment["MC_ORCA_PAIR"] ?? ""
+}
+out["named"] = handed(["Deban", "--orca", "--orca-pair=" + String(repeating: "a", count: 32)])
+out["named badly"] = handed(["Deban", "--orca", "--orca-pair=../x"])
+out["named, not for the plugin"] = handed(["Deban", "--orca-pair=" + String(repeating: "a", count: 32)])
+out["inherited"] = handed(plugin, String(repeating: "b", count: 32))
 out["gone"] = look(plugin) { $0.obey(.gone) }
 out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
 out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
@@ -327,6 +339,11 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn('if action == "onboardingDone" { orca.setupDone() }', shell)    # the blind build
         self.assertIn('onboardingActive = false\n            orca.setupDone()', shell)  # the others
+
+    def test_the_one_time_file_named_at_the_start_reaches_the_service(self):
+        out = self.results["release"]
+        self.assertEqual((out["named"], out["named badly"], out["named, not for the plugin"], out["inherited"]),
+                         ("a" * 32, "", "", ""))
 
     def test_the_window_of_first_use_comes_although_the_app_was_opened_hidden(self):
         out = self.results["release"]["hidden at launch"]
