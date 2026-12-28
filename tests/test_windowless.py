@@ -129,7 +129,9 @@ who, uuid = recording()
 mid = pipeline.meeting_id
 def fault():
     told.clear(); life.tick()
-    return [shows(), [w for w in told if w.startswith(("fault-", "mark-"))], ask(who, "GET", "/v1/status")[1].get("fault")]
+    said_to_page = [ask(who, "GET", at)[1].get("fault") for at in ("/v1/status", "/v1/meeting/" + uuid)]
+    assert said_to_page[0] == said_to_page[1], said_to_page
+    return [shows(), [w for w in told if w.startswith(("fault-", "mark-"))], said_to_page[0]]
 seen = []
 for name, spoil, mend in (
         ("mic", lambda: pipeline.sound_now.update(microphone="missing"), lambda: pipeline.sound_now.update(microphone="")),

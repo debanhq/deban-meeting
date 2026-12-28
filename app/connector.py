@@ -866,6 +866,11 @@ class Connector:
             return {"holding": "unsaved"}
         return {"holding": None}
 
+    def _fault(self) -> dict:
+        """What no window says, for the copy that shows none: the app's page says it."""
+        told = self.lifecycle.told_fault
+        return {"fault": told[0]} if told and self.windowless() else {}
+
     def status(self, connection_id: str) -> dict:
         """Nothing here says whether a meeting that is not the app's is running."""
         from .pipeline import pipeline
@@ -881,9 +886,7 @@ class Connector:
                 # A connected AI service whose notice was never answered: nothing is sent to it.
                 "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
-                # What no window says, for the copy that shows none: the app's page says it.
-                **({"fault": self.lifecycle.told_fault[0]}
-                   if self.lifecycle.told_fault and self.windowless() else {}),
+                **self._fault(),
                 **self._holding(),
                 **({"start_failed": True, **self._problem(pipeline.boot_error)} if pipeline.boot_error else {})}
 
@@ -953,6 +956,7 @@ class Connector:
             "recording_from_copy": recording.get("from_copy", False),
             # Still only in memory: written once there is room, and lost by quitting before.
             "recording_held": pipeline.recording_held(mid),
+            **self._fault(),
             # Not there yet, and its running copy is: a later start tries again. The second:
             # the copy stopped before the meeting did, so only the first part can come back.
             "recording_in_copy": bool(copy),
