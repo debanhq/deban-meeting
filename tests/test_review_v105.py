@@ -42,7 +42,7 @@ orca.hidden = { appHidden }
 orca.unhide = { if launched { appHidden = false } }
 let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
                    backing: .buffered, defer: true)
-orca.attach(window, WKWebView(), showing: showing)
+orca.attach(window, NSView(), showing: showing)
 window.up = showing
 launched = true
 if CommandLine.arguments.contains("page-says-done") { orca.setupDone() }

@@ -43,7 +43,7 @@ func windowed(showing: Bool, _ steps: (Orca, Probe) -> Void) -> [String: Any] {
     let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
                        backing: .buffered, defer: true)
     window.up = showing
-    orca.attach(window, WKWebView(), showing: showing)
+    orca.attach(window, NSView(), showing: showing)
     steps(orca, window)
     RunLoop.main.run(until: Date().addingTimeInterval(0.7))  // putting away settles a moment later
     let before = left
@@ -131,7 +131,7 @@ func away(showing: Bool, pointer: Bool = false, _ steps: (Orca, Probe) -> Void) 
     let window = Probe(contentRect: NSRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.titled, .closable],
                        backing: .buffered, defer: false)
     window.up = showing
-    orca.attach(window, WKWebView(), showing: showing)
+    orca.attach(window, NSView(), showing: showing)
     steps(orca, window)
     RunLoop.main.run(until: Date().addingTimeInterval(0.7))
     return window.putAway
@@ -165,7 +165,7 @@ func looked(_ steps: (Orca, Probe) -> Void, then: (Orca) -> Void = { _ in }, wai
     orca.leave = {}
     let window = Probe(contentRect: NSRect(x: -20000, y: -20000, width: 10, height: 10), styleMask: [.titled, .closable],
                        backing: .buffered, defer: false)
-    orca.attach(window, WKWebView(), showing: false)
+    orca.attach(window, NSView(), showing: false)
     orca.frontWindow = { _ in window.windowNumber }  // the pointer on it, until a step says otherwise
     steps(orca, window)
     RunLoop.main.run(until: Date().addingTimeInterval(0.2))
@@ -216,7 +216,7 @@ func needed(marked: Bool) -> [Bool] {
                        backing: .buffered, defer: false)
     let shows = orca.showsWindow(screenAllowed: true, micAsked: false)
     window.up = shows  // as main.swift does
-    orca.attach(window, WKWebView(), showing: shows)
+    orca.attach(window, NSView(), showing: shows)
     orca.obey(.setupNeeded)
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     return [window.up, mark, orca.settingUp]
@@ -233,7 +233,7 @@ func lacking(screen: Bool) -> Int {
                        backing: .buffered, defer: true)
     let shows = orca.showsWindow(screenAllowed: screen, micAsked: false)
     window.up = shows
-    orca.attach(window, WKWebView(), showing: shows)
+    orca.attach(window, NSView(), showing: shows)
     orca.setupDone()
     return window.putAway
 }
@@ -250,7 +250,7 @@ func hiddenAtLaunch(_ steps: (Orca, Probe) -> Void) -> [String: Any] {
     orca.unhide = { if launched { appHidden = false } }  // during launch it comes to nothing
     let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
                        backing: .buffered, defer: true)
-    orca.attach(window, WKWebView(), showing: true)
+    orca.attach(window, NSView(), showing: true)
     window.up = true  // main.swift orders it front, which shows nothing while the app is hidden
     launched = true
     steps(orca, window)

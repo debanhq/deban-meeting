@@ -62,7 +62,9 @@ final class Orca: NSObject {
     private let forceShow: Bool
     private let pairName: String?          // only a name: the file's content proves who knows it
     private weak var window: NSWindow?
-    private weak var webview: WKWebView?
+    // Any view: a check hands an empty one, so that it never starts WebKit, which asks macOS
+    // about the microphone as it starts.
+    private weak var webview: NSView?
     private let output = Pipe()           // the service's
     private var unread = Data()
     /// Sends a word to the service; set once it is running.
@@ -253,7 +255,11 @@ final class Orca: NSObject {
         background && !ordinary && !hasWindow()
     }
 
-    func attach(_ window: NSWindow, _ webview: WKWebView, showing: Bool) {
+    private func tellPage(_ script: String) {
+        (webview as? WKWebView)?.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    func attach(_ window: NSWindow, _ webview: NSView, showing: Bool) {
         self.window = window
         self.webview = webview
         // Only what reaches this app: nothing elsewhere on the computer is watched.
@@ -389,7 +395,7 @@ final class Orca: NSObject {
         guard background else { return }
         policy(.regular)
         if recording {
-            webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-show-meeting'))", completionHandler: nil)
+            tellPage("window.dispatchEvent(new Event('deban-show-meeting'))")
         } else {
             byPerson = true
             ordinary = true
@@ -403,7 +409,7 @@ final class Orca: NSObject {
         guard asking else { return }
         asking = false
         if broughtForward { putAway() }
-        webview?.evaluateJavaScript("window.dispatchEvent(new Event('deban-window-closed'))", completionHandler: nil)
+        tellPage("window.dispatchEvent(new Event('deban-window-closed'))")
     }
 
     /// Deban is already running and this copy is about to end.
