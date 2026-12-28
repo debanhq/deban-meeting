@@ -30,7 +30,9 @@ def holding():
     return reader
 
 def files_with_the_words():
-    return sorted(p.name for p in config.DATA_DIR.glob("database.sqlite*") if WORDS.encode() in p.read_bytes())
+    # Windows lets nobody read the -shm file while it is in use. It is the log's index and holds no text.
+    return sorted(p.name for p in config.DATA_DIR.glob("database.sqlite*")
+                  if not (sys.platform == "win32" and p.name.endswith("-shm")) and WORDS.encode() in p.read_bytes())
 
 def until_gone(seconds=8):
     end = time.time() + seconds
@@ -112,7 +114,7 @@ def record():
         slowest[0] = max(slowest[0], time.time() - started)
         written[0] += 1
         time.sleep(0.02)
-recording = threading.Thread(target=record)
+recording = threading.Thread(target=record, daemon=True)  # a failure ends the run, not a wait
 recording.start()
 reader = holding()
 done = trash.purge_one(tid)
