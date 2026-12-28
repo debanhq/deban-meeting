@@ -465,28 +465,30 @@ export function onLangChange(fn) {
 // The language of the plugin's panel, in the copy of Deban the plugin downloaded: shown
 // instead of the person's, and never written down as theirs. Empty everywhere else.
 let panel = ''
-let known = false  // whether the service has said which holds
 export function getUiLang() { return panel || lang }
 export function getPanelLang() { return panel }
-function syncServerLang(l) {
-  try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_lang: l }) }).catch(() => {}) } catch {}
+function tellService(patch) {
+  try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }).catch(() => {}) } catch {}
 }
-export function setPanelLang(l) {
-  const next = I18N[l] ? l : ''
-  const was = panel
-  if (known && next === was) return
-  known = true
-  panel = next
-  if (panel === 'zh-Hant') ensureTraditionalConverter()
-  // Told to the service only where it is the person's own that holds.
-  if (!panel) syncServerLang(lang)
-  if (next !== was) listeners.forEach((fn) => fn(getUiLang()))
+// What the service says on its state. `saved` comes with the first word of a connection only:
+// the language the person chose, "" where they never did. The service's copy is what lasts:
+// the desktop app takes a new port at every start, and what a page keeps goes with the port.
+export function setPanelLang(l, saved) {
+  const before = getUiLang()
+  panel = I18N[l] ? l : ''
+  if (I18N[saved]) lang = saved
+  // Nothing chosen: the service is told what this window speaks, for its own words,
+  // and not as a choice.
+  else if (saved === '') tellService({ window_lang: lang })
+  if (getUiLang() === 'zh-Hant') ensureTraditionalConverter()
+  if (getUiLang() !== before) listeners.forEach((fn) => fn(getUiLang()))
 }
+// The person's own choice, and the only thing written down as one.
 export function setUiLang(l) {
   lang = I18N[l] ? l : 'zh'
   try { localStorage.setItem('mc_ui', lang) } catch {}
   if (lang === 'zh-Hant') ensureTraditionalConverter()
-  syncServerLang(lang)
+  tellService({ ui_lang: lang })
   listeners.forEach((fn) => fn(getUiLang()))
 }
 export function T(key, ...args) {

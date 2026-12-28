@@ -285,7 +285,7 @@ export default function App() {
           break
         case 'state':
           // The first word of each connection (id -1) says whose language holds.
-          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '')
+          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '', ev.ui_lang)
           if ('mode' in ev) setMode(ev.mode)
           if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
           if ('pauses' in ev) setPauses(ev.pauses || [])

@@ -40,7 +40,8 @@ DEFAULTS = {
     "mic_enabled": True,
     "spk_threshold": 0.45,
     "self_name": "",
-    "ui_lang": "",
+    "ui_lang": "",  # chosen by the person, and only by them
+    "window_lang": "",  # what the window speaks of itself while nothing is chosen
     "plugin_lang": "",  # the language of the plugin's panel: see panel_language
     "my_names": [],
     "names_asked": False,  # whether the question of them has been answered, "skip" included
@@ -162,7 +163,8 @@ def get(key):
 
 
 _ENUMS = {"src_lang": {"ja", "en", "zh"}, "out_lang": {"zh", "zh-Hant", "ja", "en"},
-          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh", "zh-Hant"}}
+          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"},
+          "window_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh", "zh-Hant"}}
 
 
 def _validate(k, v):
@@ -237,9 +239,14 @@ def panel_language():
     return said if own_copy() else ""
 
 
+def window_language():
+    """What the window speaks when no panel says: the person's choice, else its system's."""
+    return get("ui_lang") or get("window_lang")
+
+
 def language():
     """What Deban's own words are said in."""
-    return panel_language() or get("ui_lang") or _system_lang() or "en"
+    return panel_language() or window_language() or _system_lang() or "en"
 
 
 def title_language():

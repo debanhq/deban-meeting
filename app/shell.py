@@ -75,7 +75,7 @@ def _language():
     # Not config.load(): that can write, and nothing here holds the data yet.
     try:
         kept = json.loads((config.DATA_DIR / "config.json").read_bytes())
-        chosen, panel = kept.get("ui_lang"), kept.get("plugin_lang")
+        chosen, panel = kept.get("ui_lang") or kept.get("window_lang"), kept.get("plugin_lang")
     except (OSError, ValueError, AttributeError):
         chosen = panel = None
     if panel in ("zh", "zh-Hant", "ja", "en"):
