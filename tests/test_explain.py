@@ -23,7 +23,7 @@ SRC = "確認して、すぐご連絡します。"
 RUBY = [["確認", "かくにん"], "して、すぐご", ["連絡", "れんらく"], "します。"]
 ORIGINAL = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "A", "question": "資料の確認はいつですか",
             "context_points": [], "stance": "neutral", "situation": "question", "reply_guide": "確認してから答える",
-            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}}
+            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}, "reply_kind": "request"}
 EXTRA = {"ask_native": "对方问你什么时候能看完资料。", "reply_meaning": "我确认一下，马上回复您。", "reply_ruby": RUBY}
 
 requests, seen = [], []
@@ -106,11 +106,11 @@ print(json.dumps(out))
     def test_same_language_requests_only_gain_the_two_reply_rules(self):
         out = self.run_app("""
 from app import localization
-from app.engine.reasoning import _system_prompt, no_commitment_rule, user_name_rule
+from app.engine.reasoning import _system_prompt, no_commitment_rule, reply_kind_field, user_name_rule
 config.update({"ui_lang": "ja"})
 ev = alert()
 expected = localization.prompt(localization.localized_prompt("opportunity", _system_prompt("Japanese"), src="Japanese")
-                               + "\\n\\n" + user_name_rule() + "\\n\\n" + no_commitment_rule())
+                               + "\\n\\n" + user_name_rule() + "\\n\\n" + no_commitment_rule() + "\\n\\n" + reply_kind_field())
 body = requests[0]
 print(json.dumps({"count": len(requests), "keys": sorted(body), "max_tokens": body["max_completion_tokens"],
                   "system_unchanged": body["messages"][0]["content"] == expected,
@@ -650,6 +650,102 @@ print(json.dumps([r["messages"][-1]["content"] for r in suggestions()]))
 """)
         self.assertEqual([("FIRSTLINE" in user, "SECONDLINE" in user) for user in out], [(True, False), (False, True)])
 
+
+class ReplyKindTests(Case):
+    """Other attitudes are offered for an opinion or a request, not for a question of fact."""
+
+    # What the user research found hard to tell apart, with the label each should get. The
+    # tests use a stub, so they show what the program does with a label, not that a model
+    # gives it; a replay against real models is judged against this list.
+    QUESTIONS = (
+        ("この方向で進めていいですか", "opinion"),
+        ("どちらの案がいいと思いますか", "opinion"),
+        ("この資料を確認してもらえますか", "request"),
+        ("金曜までにお願いできますか", "request"),
+        ("来週の勉強会に参加しませんか", "request"),
+        ("この資料を確認してもらえましたか", "fact"),
+        ("お願いした件、どうなりました？", "fact"),
+        ("ログイン画面について説明してもらえますか", "fact"),
+        ("進み具合はどうですか。手伝いましょうか", "fact"),
+        ("どこまで直りましたか。明日出せますか", "fact"),
+        ("なぜ遅れたと思いますか", "fact"),
+        ("この作業、経験ありますか", "fact"),
+        ("リンさん、聞こえますか", "fact"),
+    )
+
+    def test_only_an_opinion_or_a_request_gets_the_other_attitudes(self):
+        out = self.run_app("""
+reply["mode"] = "plain"
+UNLABELLED = {k: v for k, v in ORIGINAL.items() if k != "reply_kind"}
+def judged(label, main="確認して、すぐご連絡します。"):
+    del requests[:]
+    reply["content"] = {**UNLABELLED, "reply_src": main, **({} if label is None else {"reply_kind": label})}
+    pipeline.reasoning.reset_meeting()
+    ev = pipeline.reasoning.evaluate(mid, uid, "デバンさん", 0, [], [], lane="name")
+    reply["content"] = {"positive": {"src": "はい。"}, "negative": {"src": "難しいです。"}}
+    pipeline._expand_stances(mid, ev["iv_id"], uid)
+    stored = json.loads(db.query_one("SELECT replies FROM interventions WHERE id=?", (ev["iv_id"],))["replies"])
+    return {"asked": sum('"positive"' in r["messages"][0]["content"] for r in suggestions()),
+            "attitudes": sorted(stored), "only": bool(stored["neutral"].get("only")),
+            "sent_to_window": bool(ev["replies"]["neutral"].get("only")),
+            "kept": len(pipeline.reasoning._grounds)}
+labels = {"opinion": "opinion", "request": "request", "spelt_loosely": " Request ",
+          "fact": "fact", "missing": None, "unknown": "confirm", "empty": "", "not_text": 1, "list": ["request"]}
+out = {name: judged(label) for name, label in labels.items()}
+out["request_answered_after_checking"] = judged("request", "予定を確認して、お返事します。")
+out["fact_with_an_answer"] = judged("fact", "八割まで終わっています。")
+print(json.dumps(out))
+""")
+        three = {"asked": 1, "attitudes": ["negative", "neutral", "positive"], "only": False, "sent_to_window": False, "kept": 0}
+        one = {"asked": 0, "attitudes": ["neutral"], "only": True, "sent_to_window": True, "kept": 0}
+        wanted = {"opinion": three, "request": three, "spelt_loosely": three, "request_answered_after_checking": three,
+                  "fact": one, "missing": one, "unknown": one, "empty": one, "not_text": one, "list": one,
+                  "fact_with_an_answer": one}
+        self.assertEqual(out, wanted)
+
+    def test_the_alert_request_says_how_to_label_in_every_language(self):
+        out = self.run_app("""
+from app.engine.reasoning import REPLY_KIND
+reply["mode"] = "plain"
+out = {}
+for ui in ("zh", "zh-Hant", "ja", "en"):
+    config.update({"ui_lang": ui})
+    del requests[:]
+    reply["content"] = {**ORIGINAL, "reply_kind": "request"}
+    ev = alert()
+    suggestions()
+    reply["content"] = {"positive": {"src": "はい。"}, "negative": {"src": "難しいです。"}}
+    pipeline.reasoning.expand_stances(ev["iv_id"])
+    out[ui] = [[REPLY_KIND[ui] in r["messages"][0]["content"] for r in suggestions()], REPLY_KIND[ui]]
+print(json.dumps(out))
+""")
+        for ui, (sent, text) in out.items():
+            self.assertEqual(sent, [True, False], ui)  # asked of the main reply only
+            for word in ('"reply_kind"', "opinion", "request", "fact", "してもらえましたか", "してもらえますか"):
+                self.assertIn(word, text, f"{ui}: {word}")
+        for ui, words in {"zh": ["只要有一处在问事实就填 fact", "拿不准"], "zh-Hant": ["只要有一處在問事實就填 fact", "拿不準"],
+                          "ja": ["一部でも事実を聞いていれば fact", "判断に迷う場合"],
+                          "en": ['If any part asks for a fact, use "fact"', "in doubt"]}.items():
+            for word in words:
+                self.assertIn(word, out[ui][1], f"{ui}: {word}")
+
+    def test_a_label_that_comes_after_the_alert_went_out_still_counts(self):
+        out = self.run_app("""
+config.update({"ui_lang": "zh"})
+# Put after the explanation, so the alert is published before the label is read.
+reply["content"] = {**{k: v for k, v in ORIGINAL.items() if k != "reply_kind"}, **EXTRA, "reply_kind": "request"}
+ev = alert()
+suggestions()
+reply["mode"] = "plain"
+reply["content"] = {"positive": {"src": "はい。"}, "negative": {"src": "難しいです。"}}
+pipeline._expand_stances(mid, ev["iv_id"], uid)
+stored = json.loads(db.query_one("SELECT replies FROM interventions WHERE id=?", (ev["iv_id"],))["replies"])
+print(json.dumps({"at_first": ev["replies"]["neutral"]["only"], "attitudes": sorted(stored),
+                  "only": stored["neutral"]["only"],
+                  "window": events("intervention_update")[-1]["replies"]["neutral"]["only"]}))
+""")
+        self.assertEqual(out, {"at_first": True, "attitudes": ["negative", "neutral", "positive"],
+                               "only": False, "window": False})
 
 class SummaryTests(Case):
     CODE = """
