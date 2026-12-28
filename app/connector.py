@@ -5,10 +5,14 @@ its own few addresses. It is shut unless the plugin started Deban, or an app is
 already connected, or the plugin asked for a running Deban and left its one-time
 file; disconnecting shuts it.
 
-What the connected app can do: ask for a meeting to start (someone still has to
-agree in Deban's window), and pause, end and read the meetings it started. It has
-no way to reach other meetings, recordings, exports, settings or stored keys,
-and nothing it sends counts as consent.
+What the connected app can do: ask for a meeting to start, and pause, end and read
+the meetings it started. It has no way to reach other meetings, recordings,
+exports, settings or stored keys.
+
+Consent to record. A meeting starts once the person has said that everyone agreed:
+in Deban's window, or in the app's own page, in which case its request says so.
+Deban cannot tell whether a person really pressed there: whoever holds the key can
+say it. When and where it was said is kept with the meeting.
 
 What Deban does when the app goes quiet, and when it leaves, is in lifecycle.py.
 
@@ -107,6 +111,9 @@ def request_signature(key: bytes, method: str, target: str, when: str, nonce: st
 
 def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
     return mac(key, "deban1-response", nonce, str(status), hashlib.sha256(body).hexdigest())
+
+
+FEATURES = ("consent",)  # a meeting may be started with the person's agreement in the request
 
 
 def own_copy() -> bool:
@@ -491,6 +498,12 @@ class Connector:
                 return False
             request["status"] = "starting"
             store.agreed()
+        self._begin(request, "window")
+        return True
+
+    def _begin(self, request: dict, via: str):
+        """Starts the meeting the person agreed to, in Deban's window or, "panel",
+        in the connected app's."""
         self._watch_ends()
         try:
             result = self._start_meeting()
@@ -503,18 +516,23 @@ class Connector:
                 uuid = db.query_one("SELECT uuid FROM meetings WHERE id=?", (mid,))["uuid"]
                 store.own(uuid, request["connection"])
                 request.update(status="started", meeting=uuid)
-                log.info("meeting %s started for a connected app, after agreement in the window", mid)
+                log.info("meeting %s started for a connected app, after agreement in the %s", mid, via)
             else:
                 request.update(status="failed", reason=str(result.get("error") or "failed"))
+        if mid:
+            try:  # who said consent was obtained, and when: a full disk must not cost the meeting
+                db.update("meetings", mid, {"consent_at": time.time(), "consent_via": via,
+                                            "consent_by": config.get("self_name") or ""})
+            except Exception as error:
+                log.warning("meeting %s: the agreement could not be noted: %s", mid, describe(error))
         self._changed()
         if mid:
             self.plugin_meeting = mid
             from .pipeline import pipeline
             if pipeline.room_stop:  # not recorded for lack of room: that is said in the window
                 self.sound_trouble(mid, "no-room")
-            else:
+            elif via == "window":
                 self._attention(False)  # on failure the window stays, to show why
-        return True
 
     def _start_meeting(self) -> dict:
         from . import server
@@ -704,6 +722,10 @@ class Connector:
             row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))
             current = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
         return {"ready": bool(pipeline.can_record), "meeting": current, "models": self._models(),
+                # What this Deban takes beyond the first interface, for the app to go by.
+                "features": list(FEATURES),
+                # A connected AI service whose notice was never answered: nothing is sent to it.
+                "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
                 **({"start_failed": True} if pipeline.boot_error else {})}  # why is said in Deban's window
 
@@ -798,7 +820,9 @@ class Connector:
                 out[name] = []
         return out
 
-    def ask_to_start(self, connection_id: str) -> dict:
+    def ask_to_start(self, connection_id: str, agreed: bool = False) -> dict:
+        """Deban's window asks the person before anything records, unless the request
+        says they have just agreed where the app shows it ("agreed")."""
         from . import server
         from .pipeline import pipeline
         with self.lock:
@@ -813,13 +837,18 @@ class Connector:
             if (pipeline.state != "idle" or time.time() < self.quiet_until
                     or (self.request and self.request["status"] in ("waiting", "starting"))):
                 raise Refused(409, "not_now")
-            self.request = {"id": secrets.token_hex(16), "connection": connection_id, "status": "waiting",
-                            "expires": time.time() + CONFIRM_SECONDS}
-            request_id = self.request["id"]
+            self.request = request = {"id": secrets.token_hex(16), "connection": connection_id,
+                                      "status": "starting" if agreed else "waiting",
+                                      "expires": time.time() + CONFIRM_SECONDS}
             self.lifecycle.quit_wanted = False
-        self._changed()
-        self._attention(True)
-        return {"request": request_id, "status": "waiting", "expires_in": CONFIRM_SECONDS}
+            if agreed:
+                store.agreed()
+        if agreed:
+            self._begin(request, "panel")
+        else:
+            self._changed()
+            self._attention(True)
+        return {"request": request["id"], "status": request["status"], "expires_in": CONFIRM_SECONDS}
 
     def request_view(self, connection_id: str, request_id: str) -> dict:
         with self.lock:
@@ -997,9 +1026,12 @@ class Connector:
             if len(parts) == 2 and parts[0] == "request" and HEX32.fullmatch(parts[1]):
                 return self.request_view(connection_id, parts[1])
         elif method == "POST":
-            _fields(body)  # these take nothing: no setting, no claim
             if parts == ["meeting", "start"]:
-                return self.ask_to_start(connection_id)
+                # Nothing but the person's "consent obtained — start", and only as a plain yes.
+                if "consent" in _fields(body, optional=("consent",)) and body["consent"] is not True:
+                    raise Refused(400, "fields")
+                return self.ask_to_start(connection_id, agreed=body.get("consent") is True)
+            _fields(body)  # these take nothing: no setting, no claim
             if parts == ["models", "download"]:
                 return self.download()
             if parts == ["quit"]:

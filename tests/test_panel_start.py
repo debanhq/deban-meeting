@@ -1,0 +1,83 @@
+"""A meeting started from the Orca panel: the person's "consent obtained — start"
+comes with the request, nothing is shown, and who said so and when is kept."""
+import unittest
+
+from test_connector import Case
+
+SETUP = r"""
+told = []
+it._tell = told.append                              # what the Mac app would be told
+
+def start_from_panel(who, body={"consent": True}):
+    status, answer = ask(who, "POST", "/v1/meeting/start", body)
+    return status, answer
+
+def kept(uuid):
+    row = db.query_one("SELECT consent_at, consent_via, consent_by FROM meetings WHERE uuid=?", (uuid,))
+    return [row["consent_at"] is not None and abs(row["consent_at"] - time.time()) < 30, row["consent_via"], row["consent_by"]]
+"""
+
+
+class PanelStartTests(Case):
+    def run_panel(self, code):
+        return self.run_app(SETUP + code)
+
+    def test_agreed_in_the_panel_starts_at_once_and_is_noted(self):
+        out = self.run_panel("""
+config.update({"self_name": "Sato"})
+who = pair(); told.clear()
+status, answer = start_from_panel(who)
+seen = ask(who, "GET", "/v1/request/" + answer["request"])[1]
+print(json.dumps([status, answer["status"], seen["status"], pipeline.state, state()["start"], told.count("show"),
+                  kept(seen["meeting"])]))
+""")
+        self.assertEqual(out, [200, "started", "started", "recording", None, 0, [True, "panel", "Sato"]])
+
+    def test_without_it_the_window_asks_as_before_and_that_is_noted_too(self):
+        out = self.run_panel("""
+who = pair(); told.clear()
+status, answer = start_from_panel(who, {})
+before = [status, answer["status"], pipeline.state, state()["start"] is not None, told.count("show")]
+window.post(f"/api/connector/start/{answer['request']}/confirm")
+meeting = ask(who, "GET", "/v1/request/" + answer["request"])[1]["meeting"]
+print(json.dumps([before, kept(meeting)]))
+""")
+        self.assertEqual(out, [[200, "waiting", "idle", True, 1], [True, "window", ""]])
+
+    def test_only_a_plain_yes_counts(self):
+        out = self.run_panel("""
+who = pair()
+print(json.dumps([start_from_panel(who, body)[0] for body in
+                  ({"consent": False}, {"consent": 1}, {"consent": "true"}, {"consent": True, "record": False})]
+                 + [pipeline.state]))
+""")
+        self.assertEqual(out, [400, 400, 400, 400, "idle"])
+
+    def test_the_same_refusals_hold(self):
+        out = self.run_panel("""
+who = pair()
+pipeline.start_meeting()                                               # the person's own
+busy = start_from_panel(who)[1]["error"]
+pipeline.end_meeting(); settled_ = [time.sleep(0.5)]
+store.stop_asking()
+off = start_from_panel(who)[1]["error"]
+store.ask_again(); it.quiet_until = 0
+pipeline.ready = False
+print(json.dumps([busy, off, start_from_panel(who)[1]["error"]]))
+""")
+        self.assertEqual(out, ["not_now", "turned_off", "not_ready"])
+
+    def test_the_status_says_that_this_deban_takes_it_and_what_is_not_agreed_to(self):
+        out = self.run_panel("""
+who = pair()
+first = ask(who, "GET", "/v1/status")[1]
+class Connection: provider, base_url = "openai", ""          # configured in Deban, its notice never answered
+type(pipeline.llm).connection = property(lambda self: Connection())
+second = ask(who, "GET", "/v1/status")[1]
+print(json.dumps(["consent" in first["features"], first["ai_pending"], second["ai_pending"]]))
+""")
+        self.assertEqual(out, [True, False, True])
+
+
+if __name__ == "__main__":
+    unittest.main()

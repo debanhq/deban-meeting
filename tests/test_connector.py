@@ -573,12 +573,12 @@ print(json.dumps([first, quiet, second, closed, state()["connection"]]))
 
 
 class ConsentTests(Case):
-    def test_nothing_records_until_the_window_says_yes_whatever_the_app_sends(self):
+    def test_without_a_plain_agreement_nothing_records_until_the_window_says_yes(self):
         out = self.run_app("""
 who = pair()
 consent.set_recording_notice(False)   # the person's own reminder is off: the plugin still asks
 claims = [ask(who, "POST", "/v1/meeting/start", body)[0] for body in
-          ({"consent": True}, {"confirmed": True}, {"record": True}, {"mic": True})]
+          ({"consent": "yes"}, {"confirmed": True}, {"record": True}, {"mic": True})]
 claims.append(raw("POST", "/v1/meeting/start?consent=true", b"{}", sign(who[0], who[1], "POST", "/v1/meeting/start?consent=true", b"{}"))[0])
 pending_after_claims = window.get("/api/connector/state").json()["start"]
 status, asked = ask(who, "POST", "/v1/meeting/start", {})
@@ -685,7 +685,8 @@ for uuid in (window_uuid, old_uuid):
 numbers = ask(mine, "GET", "/v1/meeting/1")[0]
 print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
-        status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False}
+        status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False,
+                  "features": ["consent"], "ai_pending": False}
         self.assertEqual(out, [status, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
 
     def test_a_pause_made_in_deban_is_ended_only_there(self):
