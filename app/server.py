@@ -25,6 +25,7 @@ from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
 from .pipeline import pipeline
+from .speakers import UNSURE
 
 log = logging.getLogger("server")
 
@@ -631,11 +632,13 @@ def utterance_split(uid: int, s: SplitIn):
         "lang": u["lang"], "text": t2, "translation": zh2,
         "unsure": u.get("unsure") if s.speaker_id2 == 0 else 0})
     if u["meeting_id"] == pipeline.meeting_id:
+        unsure = bool(u.get("unsure")) and s.speaker_id2 == 0  # it goes with the half that stays nobody's
         bus.publish({"type": "utterance_split",
                      "orig": {"uid": uid, "text": t1, "zh": zh1},
                      "new": {"uid": new_id, "spk": s.speaker_id2,
-                             "name": pipeline.disp(s.speaker_id2, u["meeting_id"]),
-                             "named": pipeline.speakers.is_named(s.speaker_id2),
+                             "name": pipeline.disp(UNSURE if unsure else s.speaker_id2, u["meeting_id"]),
+                             "named": not unsure and pipeline.speakers.is_named(s.speaker_id2),
+                             **({"unsure": True} if unsure else {}),
                              "lang": u["lang"], "off": round(mid, 2),
                              "ts": __import__("datetime").datetime.fromtimestamp(u["ts"] + dur * ratio).strftime("%H:%M:%S"),
                              "text": t2, "zh": zh2}})

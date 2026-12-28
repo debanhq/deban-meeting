@@ -8,7 +8,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHECK = ROOT / "scripts/check_bench_free.py"
-NATIVE = ("main", "NativeAudio", "SystemAudio", "SystemAudioHAL", "Files", "Quit", "Orca")
+NATIVE = ("main", "NativeAudio", "SystemAudio", "SystemAudioHAL", "Files", "Quit", "Orca", "ServiceEnvironment")
 
 
 def check(app):
@@ -91,6 +91,13 @@ class CompiledTests(unittest.TestCase):
                 self.assertEqual(found.returncode, expected, name + ": " + found.stdout + found.stderr)
                 if expected:
                     self.assertIn("INTERNAL_BENCH BUILD, never", found.stdout)  # the mark that does not go by any switch
+                    self.assertIn("DebanBench", found.stdout)                   # and a switch's name
+                    # With the symbols taken off, the mark is still there.
+                    done = subprocess.run(["strip", str(binary)], capture_output=True, text=True, timeout=120)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    stripped = check(work / f"{name}.app")
+                    self.assertEqual(stripped.returncode, 1, stripped.stdout + stripped.stderr)
+                    self.assertIn("INTERNAL_BENCH BUILD, never", stripped.stdout)
 
 
 if __name__ == "__main__":

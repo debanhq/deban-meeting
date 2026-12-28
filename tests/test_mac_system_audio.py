@@ -176,6 +176,7 @@ final class Trial {
     var gaps = 0                               // noted on the record only: counted apart from what is said
     var capture: TapCapture!
     var notes: [String] = []                   // measurements, for the log alone
+    var events: [String] = []                  // both, in the order the service gets them; a note as "note:..."
     var paused = false
     var audible = 0, voiced = 0                // of the computer's samples sent on: above the service's floor, and loud
     var steady = 0, foreign = 0                // the microphone's steady level sent on as the computer's; the other way
@@ -219,10 +220,12 @@ final class Trial {
             }
         }, say: { [self] word in
             lock.lock(); defer { lock.unlock() }
+            events.append(word.rawValue)
             if word == .computerGap { gaps += 1 } else { words.append(word.rawValue) }
         }, note: { [self] line in
             lock.lock(); defer { lock.unlock() }
             notes.append(line)
+            events.append("note:" + line)
         })
     }
 
@@ -430,10 +433,11 @@ let back = t.after(0.4)
 t.computer.lock.lock(); t.computer.systemLevel = 0; t.computer.lock.unlock()
 out["playingButZeros"] = [during, warned, afterMore, back, t.after(2.0), t.end()]
 // The other program stops: the warning goes by itself, and is not given again.
-t = Trial(tune: quietly) { $0.systemLevel = 0; $0.probeAnswer = .heard; $0.playingElsewhere = true }
+// Longer to be sure they stopped than the probe's own time can add to a wait.
+t = Trial(tune: { quietly(&$0); $0.quieted = 1.0 }) { $0.systemLevel = 0; $0.probeAnswer = .heard; $0.playingElsewhere = true }
 let shown = t.after(1.6)
 t.computer.lock.lock(); t.computer.playingElsewhere = false; t.computer.lock.unlock()
-let soon = t.after(0.1), gone = t.after(0.6)
+let soon = t.after(0.2), gone = t.after(2.0)
 t.computer.lock.lock(); t.computer.playingElsewhere = true; t.computer.lock.unlock()
 out["theyStop"] = [shown, soon, gone, t.after(2.0), t.end()]
 

@@ -158,6 +158,25 @@ print(json.dumps({"owners": [t.get("owner") for t in todos], "asked": asked[0]})
         self.assertIn("花子: 議事録は私が送ります", out["asked"])
         self.assertIn("Lines marked 話者不明", out["asked"])
 
+    def test_splitting_an_unsure_line_leaves_both_halves_unsure(self):
+        out = self.run_app("""
+from app.events import bus
+begin()
+mine("これは分ける前の長い発言になります")
+uid = db.query_one("SELECT id FROM utterances ORDER BY id DESC LIMIT 1")["id"]
+q, _ = bus.subscribe()
+client.post("/api/utterance/%d/split" % uid, json={"text1": "これは分ける前の", "text2": "長い発言になります", "speaker_id2": 0})
+sent = []
+while not q.empty():
+    sent.append(q.get())
+new = [e["new"] for e in sent if e["type"] == "utterance_split"][0]
+made = db.query("SELECT * FROM meeting_anon_labels WHERE meeting_id=?", (pipeline.meeting_id,))
+print(json.dumps([new.get("unsure"), new["name"], new["named"], rows(), len(made), config.unsure_label()]))
+""")
+        unsure, name, named, lines, made, label = out
+        self.assertEqual((unsure, name, named, made), (True, label, False, 0))
+        self.assertEqual(lines, [["これは分ける前の", 0, 1], ["長い発言になります", 0, 1]])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -200,10 +200,20 @@ try {
   await askAgain()
 
   // Settings stay reachable with a question up and do not cover it; a dialog of Deban's own does.
+  // The question comes while the page, just loaded, has asked what is waiting but is not yet
+  // listening for events: the stream of them is held back until after it. It is not missed.
   await call('/api/desktop/onboarding', { method: 'POST' })
+  let listen
+  const held = new Promise((resolve) => { listen = resolve })
+  await page.route('**/events*', async (route) => { await held; await route.continue() })
+  const looked = page.waitForResponse((r) => r.url().includes('/api/connector/state'))
   await page.reload()
+  await looked
+  await settled()
   const waiting = await askStart()
+  listen()
   await ready('connector-start').waitFor()
+  await page.unroute('**/events*')
   await page.locator('.nav-foot button.navlink').click()
   const card = page.locator('[data-setting="connected-apps"]')
   await card.waitFor()

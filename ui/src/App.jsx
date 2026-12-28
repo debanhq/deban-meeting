@@ -266,6 +266,8 @@ export default function App() {
   useEffect(() => {
     const onOpen = () => {
       setConn('ok')
+      // What was asked while nobody was listening was said to nobody: looked at again.
+      window.dispatchEvent(new Event('deban-connector'))
       setUtts([]); setIvs([])
       liveRef.current.armed = false
       setTimeout(() => { liveRef.current.armed = true }, 1500)

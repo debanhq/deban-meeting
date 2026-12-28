@@ -150,6 +150,15 @@ first = t.after(3.0)
 late.signal()
 out["answeredVeryLate"] = [first, t.after(1.5), t.end()]
 
+// Others play and cannot be listened to, and nothing arrives: whether the computer's sound
+// is had cannot be told until some of it does, however often the probe's own tone arrives.
+t = Trial(tune: quietly) { $0.systemLevel = 0 }
+let heardTone = t.after(1.0)
+set(t) { $0.playingElsewhere = true; $0.otherPeak = nil }
+let unheard = t.after(2.5)
+set(t) { $0.systemLevel = 0.1 }
+out["cannotListenYet"] = [heardTone, unheard, t.after(1.0), t.end()]
+
 // Which stream is the computer's sound, for each shape of microphone and each order.
 var shapes: [[String: Any]] = []
 for mic in [[1], [2], [3], [1, 2], [1, 1], [2, 2]] {
@@ -200,6 +209,12 @@ class MacSoundFaultTests(unittest.TestCase):
 
     def notes(self, state, start):
         return [line for line in state["notes"] if line.startswith(start)]
+
+    def test_when_others_play_and_cannot_be_listened_to_nothing_is_confirmed_until_sound_arrives(self):
+        before, unheard, after, _ = self.out["cannotListenYet"]
+        last = [self.notes(state, "confirmed=")[-1] for state in (before, unheard, after)]
+        self.assertEqual(last, ["confirmed=1", "confirmed=0", "confirmed=1"], after["notes"])
+        self.assertGreater(unheard["probes"], before["probes"])    # the tone was looked for again, and did not do
 
     def test_the_probes_tone_is_not_the_computers_sound(self):
         during, last = self.out["onlyTheTone"]

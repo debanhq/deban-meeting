@@ -219,7 +219,9 @@ try {
       assert.equal(await late.locator('.iv-card.pending:not(.cancelled)').count(), 0)
       await late.close()
       await test('event?kind=intervention_cancel&uid=990001')
-      await page.locator('.iv-dock .iv-card .x').click()
+      // Cancelled with nothing to say, the card goes by itself after a moment: waited for, since
+      // pressing its ✕ is a race with that.
+      await page.locator('.iv-dock').waitFor({ state: 'detached' })
       await test('mode?kind=alert&value=good')
 
       // A reply in another attitude that does not come.

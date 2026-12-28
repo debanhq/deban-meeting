@@ -423,6 +423,8 @@ final class TapCapture {
     private var doubted = false           // a capture looked to have its two streams the wrong way round
     private var held = false              // and nothing of this one is passed on until its own check says otherwise
     private var confirmedSaid: Bool?      // what the service was last told about the computer's sound arriving
+    private var unhadAt = Date.distantPast  // when it was last said not to be had: only what comes after counts
+    private var unheardOthers = false     // nothing here while others play, and they cannot be listened to
     private let paused: () -> Bool
     private var note: (String) -> Void = { _ in }
 
@@ -555,7 +557,15 @@ final class TapCapture {
         if !m.isEmpty { send(Self.microphone, m) }
     }
 
+    /// Said of the computer's sound when it is not to be had: what was confirmed before no
+    /// longer holds. "Cannot tell" is not among them: one answer that could not be had is no
+    /// sign that anything broke.
+    private static let unhad: Set<SoundWord> = [.computerWaiting, .computerDenied, .computerLost, .computerStuck,
+                                                .computerStillSilent, .computerReconnecting]
+
     private func tell(_ word: SoundWord, _ say: (SoundWord) -> Void) {
+        // Also when the word itself was said last time: it may have been confirmed since.
+        if Self.unhad.contains(word) { confirm(false); unhadAt = Date() }
         if word == told { return }
         if word == .computerOK && told == nil { return }  // nothing was missing
         // Not while the devices keep changing; and the warning about silence only goes for
@@ -696,8 +706,12 @@ final class TapCapture {
         lock.lock(); let here = mainPeak, since = real.map { $0 >= now } ?? false, arrivedHere = enoughArrived(); lock.unlock()
         guard let level = answer else {
             note(String(format: "check=others other_peak=none main_peak=%.4f", here))
+            // Whether there is anything to receive cannot be told, and nothing arrives: not
+            // confirmed until something does. The tone arriving does not show that others do.
+            if here == 0 && !since && arrivedHere { unheardOthers = true; unhadAt = Date(); confirm(false) }
             return
         }
+        unheardOthers = false  // listened to after all: what follows goes by what was heard
         let dead = level > ToneCut.floor && here == 0 && !since && arrivedHere
         note(String(format: "check=others other_peak=%.4f main_peak=%.4f broken=%d rebuilds=%d", level, here, dead ? 1 : 0, rebuilt))
         if dead {
@@ -968,7 +982,11 @@ final class TapCapture {
                 if got { lookAtOthers(openedAt, send, say) }
                 if let brokenAt, let sound = realSound, sound > brokenAt { mended(say) }
                 // Sound that has arrived, in a shape of the devices already checked with the tone.
-                if !held, brokenAt == nil, confirmed.contains(layout), let sound = realSound, sound >= openedAt { confirm(true) }
+                if playing == nil { unheardOthers = false }  // nobody plays: nothing of theirs can be missed
+                if !held, brokenAt == nil, confirmed.contains(layout), let sound = realSound, sound >= openedAt, sound > unhadAt {
+                    unheardOthers = false
+                    confirm(true)
+                }
                 let now = Date()
                 let arriving = heard.map { now.timeIntervalSince($0) < timing.again } ?? false
                 if arriving {
@@ -1064,7 +1082,7 @@ final class TapCapture {
                         mended(say)
                     }
                     // The tone arrived, and nothing has shown that other programs' sound does not.
-                    if answer == .heard && toneCame && brokenBy != "others" { confirm(true) }
+                    if answer == .heard && toneCame && brokenBy != "others" && !unheardOthers { confirm(true) }
                     check = Date().addingTimeInterval(timing.again)
                     lock.lock(); arrived = Date(); lock.unlock()  // the probe's own time is not a stall
                 }

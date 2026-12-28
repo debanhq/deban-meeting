@@ -1824,7 +1824,8 @@ class Pipeline:
 
     COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent")
     # And those after which what the microphone hears may be the other side out of the speakers.
-    UNHAD = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent", "reconnecting")
+    # Not "unsure": a check that could not tell is no sign that what was confirmed broke.
+    UNHAD = ("waiting", "denied", "lost", "stuck", "still_silent", "reconnecting")
 
     def sound_note(self, mid, word):
         """A word from the capture about sound that is missing or back. What was missed
