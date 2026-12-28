@@ -181,7 +181,7 @@ Key 以明文保存在数据目录的 `ai-connection.json` 里。在 macOS 上�
 
 ## 让 agent 查会议
 
-在 Mac 版里，Claude Code、Codex、Orca 的 bot 这类 agent 可以查你以前的会议。默认关闭，要你自己打开。
+在 Mac 版里，Orca 的 bot 可以查你以前的会议；另有给 Claude Code 和 Codex 的添加命令。默认关闭，要你自己打开。
 
 1. 打开**设置 → 偏好设置**，打开**允许 agent 查会议**。
 2. 按你用的 agent 的按钮，会复制一行命令。

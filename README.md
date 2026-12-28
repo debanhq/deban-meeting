@@ -181,7 +181,7 @@ The key is saved as plain text in `ai-connection.json` in the data folder. On ma
 
 ## Let agents look up meetings
 
-In the Mac app, agents such as Claude Code, Codex and Orca bots can look up your past meetings. It is off until you turn it on.
+In the Mac app, Orca bots can look up your past meetings. There are also commands for adding this to Claude Code and Codex. It is off until you turn it on.
 
 1. Open **Settings → Preferences** and turn on **Let agents look up meetings**.
 2. Press the button for your agent. It copies one command.
