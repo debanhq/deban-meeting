@@ -132,8 +132,9 @@ EARLIER_IS_BACKGROUND = {
     "ja": '以前の会議の TODO・約束・発言（User statements and commitments、前回の要約）は背景にすぎません。三つの情報源ではなく、今回引き受けたことにもなりません。引き受け済みといえるのは、この会議で利用者本人が述べた場合か、利用者の資料やプロフィールに書かれている場合だけです。',
 }
 
-# The main reply is this sentence, not the model's, unless the question is clearly one
-# of fact or opinion: whatever they were told, models accepted requests for the user.
+# The main reply to a request is this sentence, not the model's: whatever they were
+# told, models accepted on the user's behalf. So is that of an alert that answers the user
+# when the question may be a request, its label being missing or unknown.
 HOLD_LINE = {"ja": "確認してから、あらためてお返事します。", "en": "Let me check and get back to you.",
              "zh": "我确认一下再回复您。", "zh-Hant": "我確認一下再回覆您。"}
 HOLD_LINE_RUBY = [["確認", "かくにん"], ["してから、あらためてお"], ["返事", "へんじ"], ["します。"]]
@@ -157,8 +158,8 @@ def hold_line_explained():
     return {"meaning": HOLD_LINE.get(native, HOLD_LINE["en"]), **ruby}
 
 
-# A request, and a question whose label is missing or unknown and so may be one.
 KINDS_KEEPING_THE_MODELS_REPLY = ("fact", "opinion")
+ANSWERING_ALERTS = ("RESPOND", "CONSIDER")  # the others offer something nobody asked the user for
 
 
 def reply_kind(data):
@@ -596,7 +597,8 @@ class ReasoningEngine:
         if isinstance(data.get("reply_guide"), list) and not answers.text(data, "reply_guide") and not answers.text(data, "reply_src"):
             raise LLMUnavailable("no_usable_answer")  # an alert with an empty list and nothing to say
         # Only now: an answer with nothing usable in it is a failure, not a fixed sentence.
-        held = reply_kind(data) not in KINDS_KEEPING_THE_MODELS_REPLY
+        kind = reply_kind(data)
+        held = kind == "request" or (kind not in KINDS_KEEPING_THE_MODELS_REPLY and typ in ANSWERING_ALERTS)
         if held:
             data = hold_reply(data)
         caps = {"CONTRIBUTE": int(config.get("contribute_max_per_meeting")),

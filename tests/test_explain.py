@@ -803,11 +803,11 @@ def record(event, store=True):
     publish(event, store)
 bus.publish = record
 
-def ask(content, others=True):
+def ask(content, others=True, lane="name"):
     del requests[:]
     reply["content"] = content
     pipeline.reasoning.reset_meeting()
-    ev = pipeline.reasoning.evaluate(mid, uid, QUESTION, 0, [QUESTION], [], lane="name")
+    ev = pipeline.reasoning.evaluate(mid, uid, QUESTION, 0, [QUESTION], [], lane=lane)
     suggestions()
     # With their meanings, so that nothing of theirs is left to translate.
     reply["content"] = {"positive": {"src": "はい、お話しします。", "meaning": "好的，我来讲。"},
@@ -960,6 +960,33 @@ print(json.dumps(out))
         for name in ("missing", "unknown", "empty", "not_text", "list"):
             self.assertEqual(out[name], alone, name)
         self.assertEqual(out["nothing_usable"], "no_usable_answer")
+
+    def test_without_a_label_only_an_alert_that_answers_the_user_is_held(self):
+        out = self.run_app(self.CODE + """
+config.update({"ui_lang": "zh"})
+base = {k: v for k, v in ORIGINAL.items() if k != "reply_kind"}
+accepts = {k: v for k, v in ACCEPTS.items() if k != "reply_kind"}
+out = {}
+for typ, lane in (("RESPOND", "name"), ("CONSIDER", "scan"), ("CONTRIBUTE", "scan"), ("ASK", "scan")):
+    for name, label in (("missing", {}), ("unknown", {"reply_kind": "confirm"}), ("request", {"reply_kind": "request"})):
+        ev = ask({**base, **accepts, "type": typ, **label}, lane=lane)
+        row, replies = kept(ev)
+        main = replies[row["stance"]]
+        out[f"{typ}/{name}"] = [ev["kind"], row["suggested_answer"].split()[0], bool(main.get("fixed")),
+                                bool(main.get("only")), sorted(replies)]
+print(json.dumps(out))
+""")
+        line, models = "確認してから、あらためてお返事します。", "MODELACCEPTS"
+        three = ["negative", "neutral", "positive"]
+        for typ in ("RESPOND", "CONSIDER", "CONTRIBUTE", "ASK"):
+            # A request is held whatever the alert, and offers accepting.
+            self.assertEqual(out[f"{typ}/request"], [typ, line, True, False, three], typ)
+        for name in ("missing", "unknown"):
+            for typ in ("RESPOND", "CONSIDER"):
+                self.assertEqual(out[f"{typ}/{name}"], [typ, line, True, True, ["neutral"]], f"{typ}/{name}")
+            for typ in ("CONTRIBUTE", "ASK"):
+                # Kept as the model wrote it, with the attitude it gave, and still the only reply.
+                self.assertEqual(out[f"{typ}/{name}"], [typ, models, False, True, ["positive"]], f"{typ}/{name}")
 
     def test_other_kinds_keep_the_models_reply(self):
         out = self.run_app(self.CODE + """
