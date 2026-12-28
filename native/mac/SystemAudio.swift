@@ -963,7 +963,11 @@ final class TapCapture {
                     case .unavailable: tell(.computerUnsure, say)
                     }
                     // Heard through the probe's own tap and nothing of it here: this capture receives nothing.
-                    let nothing = answer == .heard && !toneCame && !computerHasSound() && arrivedHere
+                    // Not for a capture that has already received: on a Mac where the muted tone did
+                    // not reach it, a quiet stretch would pass for a fault. Listening to the
+                    // programs that play still finds one that stops receiving.
+                    let proven = realSound.map { $0 >= openedAt } ?? false
+                    let nothing = answer == .heard && !toneCame && !computerHasSound() && arrivedHere && !proven
                     note(String(format: "check=tone probe=%@ probe_peak=%.4f main_peak=%.4f broken=%d rebuilds=%d",
                                 String(describing: answer), hardware.probePeak, peak, nothing && !allowedNow ? 1 : 0, rebuilt))
                     if allowedNow {

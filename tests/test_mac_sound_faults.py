@@ -120,6 +120,15 @@ first = t.after(2.0)
 let turned = t.after(0.1)
 out["swapped"] = [first, turned, t.after(1.0), t.end()]
 
+// A capture that has received sound and then no longer the tone, with nobody playing: not
+// judged by the tone alone. Once others play and nothing arrives, listening to them finds it.
+t = Trial { $0.systemLevel = 0.1 }
+_ = t.after(1.0)
+set(t) { $0.systemLevel = 0; $0.runs.last { $0.tapped }?.deaf = true }
+first = t.after(2.5)
+set(t) { $0.playingElsewhere = true; $0.otherPeak = 0.2 }
+out["provenThenQuiet"] = [first, t.after(2.0), t.end()]
+
 // Which stream is the computer's sound, for each shape of microphone and each order.
 var shapes: [[String: Any]] = []
 for mic in [[1], [2], [3], [1, 2], [1, 1], [2, 2]] {
@@ -274,6 +283,12 @@ class MacSoundFaultTests(unittest.TestCase):
         self.assertTrue(self.notes(first, "streams swapped"))
         self.assertEqual(later["voiced"], turned["voiced"])      # the microphone no longer arrives as the computer
         self.assertEqual(first["both"], 1)                       # turned, not built again
+
+    def test_a_capture_that_has_received_is_not_judged_by_the_tone_alone(self):
+        quiet, playing, _ = self.out["provenThenQuiet"]
+        self.assertEqual((quiet["both"], quiet["words"]), (1, []))
+        self.assertEqual(playing["both"], 2)
+        self.assertEqual(playing["words"][0], "computer-reconnecting")
 
     def test_the_computers_stream_is_known_for_every_shape_and_order(self):
         for shape in self.out["shapes"]:
