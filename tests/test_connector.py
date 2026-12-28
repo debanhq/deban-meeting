@@ -47,6 +47,7 @@ def recognise():  # stands in for the recognition worker: nothing is queued but 
 threading.Thread(target=recognise, daemon=True).start()
 
 config.ensure_dirs()
+config.update({"first_lang": "kept"})  # an installation in use: nobody is left to ask for the meeting language
 pairs = pathlib.Path(tempfile.mkdtemp()) / "pair"
 pairs.mkdir(mode=0o700)
 door.PAIR_DIR = pairs
@@ -779,6 +780,7 @@ print(json.dumps([never_asked, declined, agreed, any(raised)]))
 class OwnMeetingsOnlyTests(Case):
     def test_another_meeting_looks_like_no_meeting(self):
         out = self.run_app("""
+config.update({"src_lang": "ja"})                  # status says it: not left to this computer's
 # One of an app connected earlier, one started in Deban's window.
 earlier = pair()
 old_uuid = start(earlier)
@@ -799,8 +801,9 @@ for uuid in (window_uuid, old_uuid):
 numbers = ask(mine, "GET", "/v1/meeting/1")[0]
 print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
-        status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False,
-                  "features": ["consent", "disconnect", "setup", "locale", "locale_zh_hant", "saved_audio", "past_meetings", "pauses", "title_by"],
+        status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False, "meeting_language": "ja",
+                  "features": ["consent", "disconnect", "setup", "locale", "locale_zh_hant", "saved_audio", "past_meetings", "pauses", "title_by",
+                               "meeting_language"],
                   "saves_audio": False, "ai_pending": False, "microphone": "unknown"}
         self.assertEqual(out, [status, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
 

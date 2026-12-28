@@ -131,7 +131,8 @@ FEATURES = ("consent",        # a meeting may be started with the person's agree
             "saved_audio",    # it may set whether sound files are kept, and have one shown
             "past_meetings",  # it may list what earlier connections started in the plugin's copy
             "pauses",         # a meeting says when it was paused
-            "title_by")       # a meeting says who gave its title: "", "auto", "ai" or "user" (titles.py)
+            "title_by",       # a meeting says who gave its title: "", "auto", "ai" or "user" (titles.py)
+            "meeting_language")  # it says what meetings are held in, and a start may name it
 SOUND = ("microphone", "computer")
 ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
 SOUND_GAP_SECONDS = 3   # between two of: asking macOS about sound, opening its settings
@@ -239,6 +240,17 @@ def _locale(body: dict):
     if isinstance(said, str) and (said in TRADITIONAL or said.startswith("zh-Hant-")):
         said = "zh-Hant"
     if "locale" in body and said not in LOCALES:
+        raise Refused(400, "fields")
+    return said
+
+
+def _meeting_language(body: dict):
+    """The language the meeting asked for is to be held in, or None where the request
+    does not say: then the one kept in the settings holds."""
+    if "meeting_language" not in body:
+        return None
+    said = body["meeting_language"]
+    if not isinstance(said, str) or said not in LINE_LANGUAGES:
         raise Refused(400, "fields")
     return said
 
@@ -478,7 +490,9 @@ class Connector:
                 "connection": store.connection(),
                 "pair": {"id": self.waiting["id"], "code": self.waiting["code"],
                          "replaces": self.waiting["replaces"], "own": own_copy()} if self.waiting else None,
-                "start": {"id": request["id"]} if request and request["status"] == "waiting" else None,
+                # With a language the app named, the window has none to ask for.
+                "start": {"id": request["id"], **({"meeting_language": request["language"]} if request.get("language") else {})}
+                         if request and request["status"] == "waiting" else None,
                 "stopped": store.stopped(),
                 "unsaved": store.revoke_unsaved(),
                 "port_busy": self.port_busy,
@@ -715,8 +729,9 @@ class Connector:
             if store.key(request["connection"]) is None:  # disconnected meanwhile: that wins
                 request["status"] = "cancelled"
                 return
+        language = request.get("language")
         try:
-            result = self._start_meeting()
+            result = self._start_meeting(language) if language else self._start_meeting()
         except Exception:
             log.exception("a meeting could not be started for a connected app")
             result = {"error": "failed"}
@@ -750,11 +765,14 @@ class Connector:
             elif via == "window":
                 self._attention(False)  # on failure the window stays, to show why
 
-    def _start_meeting(self) -> dict:
+    def _start_meeting(self, language=None) -> dict:
         from . import server
         # The one place consent is set for a connection: here, after the window.
-        # Everything else is left out, so the saved settings apply.
-        return server.meeting_start(server.StartIn(consent=True))
+        # Everything else is left out, so the saved settings apply: but for a language
+        # the app named. The start saves that, tells the window, and takes it back
+        # where no meeting comes of it.
+        named = {"meeting_language": language} if language else {}
+        return server.meeting_start(server.StartIn(consent=True, **named))
 
     def _not_agreed(self):
         self.quiet_until = time.time() + QUIET_SECONDS
@@ -1052,6 +1070,9 @@ class Connector:
                 "quittable": self.lifecycle.quittable(),
                 # Whether the next meeting's sound is kept in a file.
                 "saves_audio": bool(config.get("record_audio")),
+                # What meetings are held in: "" where nobody has chosen and the system's
+                # language is none of Deban's. It is never guessed for the app.
+                "meeting_language": "" if config.get("first_lang") == "none" else config.get("src_lang"),
                 # For the app to say, before a meeting, that it has not been given.
                 "microphone": self.sound_access["microphone"],
                 **self._fault(),
@@ -1176,13 +1197,15 @@ class Connector:
                 out[name] = []
         return out
 
-    def ask_to_start(self, connection_id: str, agreed: bool = False) -> dict:
+    def ask_to_start(self, connection_id: str, agreed: bool = False, language: str = None) -> dict:
         """Deban's window asks the person before anything records, unless the request
         says they have just agreed where the app shows it ("agreed")."""
         from . import server
         from .pipeline import pipeline
-        # With no meeting language chosen yet it is Deban's window that asks, whatever the app says.
-        agreed = agreed and not config.language_unchosen()
+        # A new installation that has yet to be asked, and an app that names no language:
+        # Deban's window asks, with the choice in it, whatever the app says of consent.
+        if language is None and config.language_to_ask() is not None:
+            agreed = False
         with self.lock:
             self._expire()
             if store.key(connection_id) is None:  # disconnected since the signature was checked
@@ -1199,7 +1222,7 @@ class Connector:
                 raise Refused(409, "not_now")
             self.request = request = {"id": secrets.token_hex(16), "connection": connection_id,
                                       "status": "starting" if agreed else "waiting",
-                                      "expires": time.time() + CONFIRM_SECONDS}
+                                      "expires": time.time() + CONFIRM_SECONDS, "language": language}
             self.lifecycle.quit_wanted = False
             if agreed:
                 store.agreed()
@@ -1399,10 +1422,12 @@ class Connector:
         elif method == "POST":
             if parts == ["meeting", "start"]:
                 # Nothing but the person's "consent obtained — start", and only as a plain yes.
-                if "consent" in _fields(body, optional=("consent", "locale")) and body["consent"] is not True:
+                if ("consent" in _fields(body, optional=("consent", "locale", "meeting_language"))
+                        and body["consent"] is not True):
                     raise Refused(400, "fields")
+                language = _meeting_language(body)
                 self.speak(_locale(body))  # before the meeting gets its name
-                return self.ask_to_start(connection_id, agreed=body.get("consent") is True)
+                return self.ask_to_start(connection_id, agreed=body.get("consent") is True, language=language)
             if parts == ["locale"]:
                 locale = _locale(_fields(body, required=("locale",)))
                 return {"applied": self.speak(locale)}
