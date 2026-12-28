@@ -9,4 +9,4 @@ APP_NAME = "Deban"  # what the program calls itself in its interfaces and files:
 # The name people see. One place: the Mac build stamps it into the app, the page
 # is built with it, and putting "Deban" here puts the old name back.
 SHOWN_NAME = (pathlib.Path(__file__).with_name("appname.txt")).read_text(encoding="utf-8").strip()
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7
+
+**Fixes**
+
+**Agents**
+
 ## 1.0.6
 
 **One page for your meetings**
