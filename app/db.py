@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import threading
@@ -327,7 +328,10 @@ def _open():
                 # How such a meeting ended, kept beyond the connection that asked for it.
                 "ALTER TABLE meetings ADD COLUMN consent_verdict TEXT",
                 # [{"at", "from", "to"}]: when it was paused. "to" is null where that is not known.
-                "ALTER TABLE meetings ADD COLUMN pauses TEXT DEFAULT ''"):
+                "ALTER TABLE meetings ADD COLUMN pauses TEXT DEFAULT ''",
+                # Who gave the title: "" nobody yet (the time alone), "auto" (the time and the
+                # first words said), "ai", or "user", whose title nothing here changes.
+                "ALTER TABLE meetings ADD COLUMN title_by TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception as error:
@@ -356,6 +360,8 @@ def _open():
     # few hundred of them.
     carry_on_if_damaged(lambda: _conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_utterances_meeting ON utterances(meeting_id)"))
+    _conn.commit()
+    carry_on_if_damaged(mark_named_titles)
     if uv < SCHEMA_VERSION:
         _conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         if had_tables:
@@ -363,6 +369,33 @@ def _open():
     _conn.commit()
     if uv < SCHEMA_VERSION and had_tables:
         prune_upgrade_backups()  # only once the upgrade has succeeded
+
+
+# What a meeting nobody has named is called, in every language it has been written in.
+DEFAULT_TITLE = re.compile(r"(会议|會議|会議|Meeting) \d{4}-\d{2}-\d{2} \d{2}:\d{2}"
+                           r"( \(未正常结束\)| \(未正常結束\)|（正常終了せず）| \(not closed properly\))?")
+
+
+def is_default_title(title) -> bool:
+    return not title or bool(DEFAULT_TITLE.fullmatch(title))
+
+
+def mark_named_titles():
+    """A meeting named before titles said who named them (an earlier version, or a file
+    or a deleted meeting brought back from one) has a name of the person's: mark it."""
+    with _lock:
+        c = conn()
+        try:
+            named = [(r[0],) for r in c.execute("SELECT id, title FROM meetings WHERE title_by = '' AND title != ''")
+                     if not is_default_title(r[1])]
+            if named:  # written only when there is something to write
+                c.executemany("UPDATE meetings SET title_by = 'user' WHERE id = ?", named)
+                if not _tx_depth:
+                    c.commit()
+        except sqlite3.OperationalError as error:  # no room, or the column is not there yet
+            if not _tx_depth:
+                c.rollback()
+            log.warning("db: titles were not marked: %s", describe(error))
 
 
 def classify_error(e):
@@ -551,23 +584,27 @@ def fts_escape(q: str) -> str:
     return " OR ".join(f'"{t}"' for t in terms) if terms else ""
 
 
-def fts_search(fts_table, q, limit=50, context_ids=None):
+def fts_search(fts_table, q, limit=50, context_ids=None, started=None):
     """Row ids matching q. `context_ids` confines a chunk search to those documents,
+    `started` (from, to) a caption search to the meetings begun in that time; both
     before the limit applies."""
     expr = fts_escape(q)
+    src_table = {"utterances_fts": "utterances", "chunks_fts": "context_chunks"}[fts_table]
     within, only = "", ()
     if context_ids is not None:
         only = tuple(context_ids)
         within = f"context_id IN ({','.join('?' * len(only)) or 'NULL'})"
+    if started is not None:
+        only = tuple(started)
+        within = "meeting_id IN (SELECT id FROM meetings WHERE started_at >= ? AND started_at < ?)"
     if expr:
         try:
-            scope = f" AND rowid IN (SELECT id FROM context_chunks WHERE {within})" if within else ""
+            scope = f" AND rowid IN (SELECT id FROM {src_table} WHERE {within})" if within else ""
             rows = query(f"SELECT rowid FROM {fts_table} WHERE {fts_table} MATCH ?{scope} LIMIT ?", (expr, *only, limit))
         except sqlite3.OperationalError:
             rows = []
         if rows:
             return [r["rowid"] for r in rows]
-    src_table = {"utterances_fts": "utterances", "chunks_fts": "context_chunks"}[fts_table]
     col = "text" if src_table == "context_chunks" else "text || ' ' || translation || ' ' || corrected_text"
     like = f"%{q.strip()}%"
     scope = f" AND {within}" if within else ""

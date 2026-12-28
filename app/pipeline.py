@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, sound_watch, trash, upgrade_backup
+from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, sound_watch, titles, trash, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -92,7 +92,10 @@ FINAL_SYS_TMPL = (
     "Summarize the completed meeting using its topics and numbered transcript, in {out}. "
     'Return JSON: {{"summary": [{{"text": "key point", "uid": supporting utterance number}}], '
     '"decisions": [{{"text": "explicit decision", "uid": utterance number}}], '
-    '"todos": [{{"text": "action and deadline", "owner": "me, speaker name, or empty", "uid": utterance number}}]}}. '
+    '"todos": [{{"text": "action and deadline", "owner": "me, speaker name, or empty", "uid": utterance number}}], '
+    '"title": "what the meeting was about"}}. '
+    "Write title in {title_lang}: the subject itself, very short (about 12 characters in Chinese or Japanese, "
+    "at most 6 words in English), with no date, no speaker labels and no general words such as meeting, minutes or summary. "
     "Provide three to eight summary points covering conclusions and disagreements. "
     "Include only explicit decisions and action items, using empty arrays when absent. "
     "Use speaker names from the transcript for owners and me for the user. "
@@ -382,8 +385,8 @@ class Pipeline:
             n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (m["id"],))["c"]
             if n == 0 and m["id"] in held:
                 # Its only sound is a copy that could not be made into a recording yet: not an empty meeting.
-                db.execute("UPDATE meetings SET status='done', title=?, ended_at=started_at, duration=0 WHERE id=?",
-                           (self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]), orphan=True), m["id"]))
+                db.execute("UPDATE meetings SET status='done', ended_at=started_at, duration=0 WHERE id=?", (m["id"],))
+                self._name_unnamed(m["id"], m["started_at"], orphan=True)
                 continue
             if n == 0 and not (m["memo"] or "").strip() \
                     and not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (m["id"],)):
@@ -391,13 +394,37 @@ class Pipeline:
                 db.execute("DELETE FROM meetings WHERE id=?", (m["id"],))
                 erase.forget_meeting(m["id"], {"meeting_contexts": links}, speakers=self.speakers)
                 continue
-            title = self._fallback_title(datetime.datetime.fromtimestamp(m["started_at"]), orphan=True)
-            db.execute("UPDATE meetings SET title=? WHERE id=? AND (title='' OR title IS NULL)", (title, m["id"]))
+            self._name_unnamed(m["id"], m["started_at"], orphan=True)
             # A meeting that had ended has both already; one cut off mid-way has neither.
             db.execute("""UPDATE meetings SET status='done', ended_at=COALESCE(ended_at, ?), duration=COALESCE(duration, ?)
                           WHERE id=?""", (ended, ended - m["started_at"], m["id"]))
             orphans.append(m["id"])
             log.info("recovered orphan meeting %s (%d utterances)", m["id"], n)
+
+    def _name_unnamed(self, mid, started, orphan=False, lang=None):
+        """A title for a meeting that will not be archived this time, unless it has
+        one: the person's, or the one given while quitting, when it had ended properly."""
+        if (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title"):
+            return
+        when = datetime.datetime.fromtimestamp(started)
+        plain = self._fallback_title(when, lang=lang)
+        default = self._fallback_title(when, orphan=orphan, lang=lang)
+        titles.write(mid, *titles.local(mid, when, default, suffix=default[len(plain):]), over=("",))
+
+    def _name_meeting(self, mid, ctx, from_ai):
+        """Names a meeting that has ended and returns what it is now called. Read and
+        written at once, after the summary: a name the person gave meanwhile stays."""
+        try:
+            if from_ai:
+                titles.write(mid, from_ai, "ai")
+            else:
+                when = datetime.datetime.fromtimestamp(ctx["started"])
+                default = self._fallback_title(when, lang=ctx.get("title_lang"))
+                titles.write(mid, *titles.local(mid, when, default), over=("", "auto"))
+            return (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title") or ""
+        except Exception:  # a title is not worth the summary
+            log.exception("could not name meeting %s", mid)
+            return ""
 
     def _if_writable(self, step):
         """A step the app can open without. If the database cannot be written to now,
@@ -565,7 +592,8 @@ class Pipeline:
                         self._summarize(mid, buf, brief="", last_topic=(last or {}).get("id"))
                     except Exception:
                         log.exception("orphan %s: tail topic failed", mid)
-                summary, todos, decisions, summary_error = self._summary_or_reason(mid, "")
+                named = {}
+                summary, todos, decisions, summary_error = self._summary_or_reason(mid, "", named)
                 prev = db.query_one("SELECT summary, todos, decisions FROM meetings WHERE id=?", (mid,)) or {}
                 summary = summary or json.loads(prev.get("summary") or "[]")
                 todos = todos or json.loads(prev.get("todos") or "[]")
@@ -585,6 +613,8 @@ class Pipeline:
                 db.update("meetings", mid, {
                     "language": config.get("src_lang"), "summary": db.to_json(summary), "todos": db.to_json(todos),
                     "decisions": db.to_json(decisions), "summary_error": summary_error})
+                if named.get("title"):
+                    titles.write(mid, named["title"], "ai")
                 title = (db.query_one("SELECT title FROM meetings WHERE id=?", (mid,)) or {}).get("title") or ""
                 bus.publish({"type": "meeting_done", "meeting_id": mid, "title": title,
                              "summary_failed": bool(summary_error)}, store=False)
@@ -1250,10 +1280,7 @@ class Pipeline:
                         continue
                     if ctx:
                         # Or the next start would call it a meeting that did not end normally.
-                        title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]),
-                                                     lang=ctx.get("title_lang"))
-                        db.execute("UPDATE meetings SET title=? WHERE id=? AND (title='' OR title IS NULL)",
-                                   (title, mid))
+                        self._name_unnamed(mid, ctx["started"], lang=ctx.get("title_lang"))
                 except Exception:
                     log.exception("could not finish saving meeting %s before quitting", mid)
             self._write_held()
@@ -1378,16 +1405,8 @@ class Pipeline:
                     self._summarize(mid, buf, brief=ctx["brief"], last_topic=ctx["last_topic"])
                 except Exception:
                     log.exception("final segment summarize failed")
-            cur = db.query_one("SELECT title FROM meetings WHERE id=?", (mid,))
-            old_title = (cur or {}).get("title") or ""
-            auto = (not old_title) or "未正常结束" in old_title or "正常終了せず" in old_title \
-                or bool(re.match(r"^(会议|会議|Meeting) \d{4}-\d{2}-\d{2} ", old_title))
-            if not auto:
-                title = old_title
-            else:
-                title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]),
-                                             lang=ctx.get("title_lang"))
-            summary, todos, decisions, summary_error = self._summary_or_reason(mid, ctx["brief"])
+            named = {}  # the title the AI gives along with the summary
+            summary, todos, decisions, summary_error = self._summary_or_reason(mid, ctx["brief"], named)
             if lines_missing and not summary_error and self.llm.available:
                 summary_error = "lines_unsaved"  # can be made again once they are written
             prev = db.query_one("SELECT summary, todos, decisions FROM meetings WHERE id=?", (mid,)) or {}
@@ -1405,8 +1424,9 @@ class Pipeline:
                 self._refine_topics(mid)
             except Exception:
                 log.exception("topic refine failed (keeping live topics)")
+            title = self._name_meeting(mid, ctx, named.get("title"))
             db.update("meetings", mid, {
-                "status": "done", "ended_at": ctx["ended"], "duration": duration, "title": title,
+                "status": "done", "ended_at": ctx["ended"], "duration": duration,
                 # None never goes over a path: a held recording may have been written since.
                 **({"audio_path": audio_path} if audio_path else {}),
                 "language": config.get("src_lang"), "summary": db.to_json(summary),
@@ -2365,10 +2385,10 @@ class Pipeline:
             db.execute(f"DELETE FROM topics WHERE id IN ({ph})", tuple(drop))
         log.info("topics refined: %d -> %d", len(rows), len(clean))
 
-    def _summary_or_reason(self, mid, brief):
+    def _summary_or_reason(self, mid, brief, named=None):
         """The summary, and why there is none when one was due."""
         try:
-            return (*self._final_summary(mid, brief=brief), "")
+            return (*self._final_summary(mid, brief=brief, named=named), "")
         except LLMUnavailable as e:
             log.warning("final summary failed: %s", describe(e))
             return [], [], [], str(e)
@@ -2398,13 +2418,17 @@ class Pipeline:
         try:
             self.llm.set_meeting_ctx(mid)
             notes = (db.query_one("SELECT notes FROM meetings WHERE id=?", (mid,)) or {}).get("notes") or ""
-            summary, todos, decisions, reason = self._summary_or_reason(mid, notes)
+            named = {}
+            summary, todos, decisions, reason = self._summary_or_reason(mid, notes, named)
             if reason:
                 db.update("meetings", mid, {"summary_error": reason})
                 return
             if summary or todos or decisions:  # too few lines leave what is there as it is
                 db.execute("UPDATE meetings SET summary=?, todos=?, decisions=? WHERE id=?",
                            (db.to_json(summary), db.to_json(todos), db.to_json(decisions), mid))
+            if named.get("title"):
+                # Not "": that is also every meeting of an earlier version, whose title stays.
+                titles.write(mid, named["title"], "ai", over=("auto", "ai"))
             db.update("meetings", mid, {"summary_error": ""})
             self._translate_summary_later(mid)
         except Exception as e:
@@ -2415,8 +2439,9 @@ class Pipeline:
             bus.publish({"type": "meeting_updated", "meeting_id": mid}, store=False)
             self._pub_state()
 
-    def _final_summary(self, mid, brief=None):
-        """Raises LLMUnavailable when a summary was due and none came."""
+    def _final_summary(self, mid, brief=None, named=None):
+        """Raises LLMUnavailable when a summary was due and none came. The title that
+        comes with it is put in `named`."""
         brief = self.cur_brief if brief is None else brief
         utts = db.query("""SELECT id, speaker_id, unsure, text, corrected_text
                            FROM utterances WHERE meeting_id=? ORDER BY start_time""", (mid,))
@@ -2443,7 +2468,10 @@ class Pipeline:
         unsure = {u["id"] for u in utts if u["unsure"]}
         if unsure:
             parts.append(self._unsure_note())
-        system = localization.localized_prompt("final", FINAL_SYS_TMPL, out=out_name(), src=self.src_lang_name(mid))
+        code = config.title_language()
+        title_lang = "Traditional Chinese" if code == "zh-Hant" else LANG_NAMES.get(code[:2], "the meeting language")
+        system = localization.localized_prompt("final", FINAL_SYS_TMPL, out=out_name(), src=self.src_lang_name(mid),
+                                               title_lang=title_lang)
         native = explain.native_language()
         limits = {"max_tokens": 2500}
         if native:
@@ -2453,6 +2481,8 @@ class Pipeline:
         data = answers.mapping(data, "summary answer")
         if not data:
             raise LLMUnavailable("no_usable_answer")
+        if named is not None:
+            named["title"] = titles.from_ai(answers.text(data, "title"))
         valid = {u["id"] for u in utts}
         names = self.reasoning._names()
         # Whatever was answered: nothing said by nobody knows whom is put on the person.

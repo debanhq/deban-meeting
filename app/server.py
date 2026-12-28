@@ -10,10 +10,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Annotated
 from urllib.parse import quote
 
 import numpy as np
-from fastapi import FastAPI, UploadFile, File, Request, HTTPException
+from fastapi import FastAPI, UploadFile, File, Query, Request, HTTPException
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import iterate_in_threadpool, run_in_threadpool
@@ -21,7 +22,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, disk_room, erased_files, meetings, models, trash, localization, shell
+from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, disk_room, erased_files, meetings, models, titles, trash, localization, shell
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -553,8 +554,9 @@ class TitleIn(BaseModel):
 
 @app.post("/api/meeting/{mid}/rename")
 def meeting_rename(mid: int, t: TitleIn):
-    meetings.rename(mid, t.title.strip())
-    if pipeline.meeting_id == mid:
+    live = pipeline.meeting_id == mid
+    titles.rename(mid, t.title.strip(), pipeline.live_title() if live else "")
+    if live:
         pipeline._pub_state()
     return {"ok": True}
 
@@ -685,8 +687,9 @@ def utterance_delete(uid: int):
 
 
 @app.get("/api/search")
-def search(q: str):
-    return meetings.search(q)
+def search(q: str, since: Annotated[float | None, Query(alias="from")] = None,
+           until: Annotated[float | None, Query(alias="to")] = None):
+    return meetings.search(q, since=since, until=until)
 
 
 def _meeting_export_name(mid: int, suffix: str) -> str:

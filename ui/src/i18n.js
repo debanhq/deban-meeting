@@ -441,6 +441,11 @@ Object.assign(I18N.en, {
   desktopPermissionError: 'Could not check permissions. Check your system settings.', desktopPermissionLater: 'You can change these permissions later in system settings.',
 })
 
+// History's calendar.
+Object.assign(I18N.zh, { calPrev: '上个月', calNext: '下个月', calAll: '显示全部' })
+Object.assign(I18N.ja, { calPrev: '前の月', calNext: '次の月', calAll: 'すべて表示' })
+Object.assign(I18N.en, { calPrev: 'Previous month', calNext: 'Next month', calAll: 'Show all' })
+
 for (const code of ['zh', 'ja', 'en']) Object.assign(I18N[code], CONSENT_STRINGS[code], EXPLAIN_STRINGS[code], CAPTURE_STRINGS[code], STATUS_STRINGS[code])
 I18N['zh-Hant'] = I18N.zh
 

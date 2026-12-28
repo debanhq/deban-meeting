@@ -3,15 +3,16 @@ import json
 import pathlib
 import sqlite3
 
-from . import config, db
+from . import config, db, titles
 from .speakers import UNSURE
 
 
 def list_meetings(active_id=None):
     # A column can be missing until a later start (db.present): the list opens without it.
     missing = db.present("meetings", {"missing_audio": "m.missing_audio"}).get("missing_audio", "'' AS missing_audio")
+    titled = db.present("meetings", {"title_by": "m.title_by"}).get("title_by", "'' AS title_by")
     rows = db.query(f"""
-        SELECT m.id, m.title, m.started_at, m.ended_at, m.duration, m.status, {missing},
+        SELECT m.id, m.title, {titled}, m.started_at, m.ended_at, m.duration, m.status, {missing},
           m.starred, m.prev_meeting_id, COUNT(u.id) AS utterances,
           COALESCE(SUM(u.speaker_id = -1), 0) AS me_utts,
           m.audio_path IS NOT NULL AND m.audio_path != '' AS has_audio,
@@ -33,6 +34,9 @@ def list_meetings(active_id=None):
         ids = [int(x) for x in str(r.get("participant_ids") or "").split(",") if x.strip().lstrip("-").isdigit()]
         r["participants"] = [names[x] for x in ids if x in names]
         r["me"] = {"name": config.get("self_name") or ""} if r.get("me_utts") else None
+        # A meeting that still has only its time for a title shows what it began with.
+        if r["status"] == "done" and r["title_by"] != "user" and db.is_default_title(r["title"]):
+            r["opening"] = titles.opening(r["id"])
         out.append(r)
     return out
 
@@ -316,10 +320,6 @@ def speaker_edit(meeting_id, action, sid, target=None, store=None):
     return {"error": "bad action"}
 
 
-def rename(meeting_id, title):
-    db.execute("UPDATE meetings SET title=? WHERE id=?", (title[:40], meeting_id))
-
-
 def edit_utterance(uid, text=None, translation=None):
     if text is not None:
         db.execute("UPDATE utterances SET corrected_text=? WHERE id=?", (text, uid))
@@ -327,12 +327,19 @@ def edit_utterance(uid, text=None, translation=None):
         db.execute("UPDATE utterances SET translation=? WHERE id=?", (translation, uid))
 
 
-def search(q, limit=40):
+def search(q, limit=40, since=None, until=None):
+    """Meetings by title, person or what was said. With `since` or `until` (epoch
+    seconds), only those begun in that time: confined before every limit."""
     out = []
     seen_m = set()
-    for m in db.query("""SELECT id, title, started_at FROM meetings
-                         WHERE status='done' AND title LIKE ? ORDER BY started_at DESC LIMIT 10""",
-                      (f"%{q.strip()}%",)):
+    started = None
+    if since is not None or until is not None:
+        started = (since if since is not None else 0.0, until if until is not None else 1e12)
+    within = "" if started is None else " AND started_at >= ? AND started_at < ?"
+    only = started or ()
+    for m in db.query(f"""SELECT id, title, started_at FROM meetings
+                          WHERE status='done' AND title LIKE ?{within} ORDER BY started_at DESC LIMIT 10""",
+                      (f"%{q.strip()}%", *only)):
         out.append({"meeting_id": m["id"], "title": m["title"],
                     "snippet": "", "started_at": m["started_at"]})
         seen_m.add(m["id"])
@@ -346,15 +353,15 @@ def search(q, limit=40):
                 SELECT meeting_id, speaker_id FROM utterances WHERE speaker_id IN ({ph})
                 UNION SELECT meeting_id, speaker_id FROM meeting_participants WHERE speaker_id IN ({ph})
             ) x ON x.meeting_id = m.id
-            WHERE m.status='done' GROUP BY m.id, x.speaker_id ORDER BY m.started_at DESC LIMIT 40""",
-            pids + pids)
+            WHERE m.status='done'{within} GROUP BY m.id, x.speaker_id ORDER BY m.started_at DESC LIMIT 40""",
+            (*pids, *pids, *only))
         for r in rows:
             if r["id"] in seen_m:
                 continue
             seen_m.add(r["id"])
             out.append({"meeting_id": r["id"], "title": r["title"],
                         "snippet": f"👤 {pname.get(r['speaker_id'], '')}", "started_at": r["started_at"]})
-    ids = db.fts_search("utterances_fts", q, limit=limit)
+    ids = db.fts_search("utterances_fts", q, limit=limit, started=started)
     if ids:
         ph = ",".join("?" * len(ids))
         for u in db.query(f"""

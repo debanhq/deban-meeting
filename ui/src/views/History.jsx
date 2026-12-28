@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { T } from '../i18n.js'
+import { T, getUiLang } from '../i18n.js'
+import MonthCalendar from '../components/MonthCalendar.jsx'
+import DayList, { DayHead, fmtDur } from '../components/DayList.jsx'
+import { dayRange, meetingDays } from '../days.js'
 import { api, post, del } from '../api.js'
 import { SignedAudio, SignedLink } from '../components/Signed.jsx'
 import Transcript from '../components/Transcript.jsx'
 import TopicList from '../components/TopicList.jsx'
-import { IcSearch, IcDownload, IcWave, IcChev, IcThumbUp, IcThumbDown } from '../components/Icons.jsx'
+import { IcSearch, IcDownload, IcChev, IcThumbUp, IcThumbDown } from '../components/Icons.jsx'
 import SpeakerChip from '../components/SpeakerChip.jsx'
 import { modal } from '../components/Modal.jsx'
 import DocViewer from '../components/DocViewer.jsx'
@@ -18,12 +21,6 @@ import { nextAnonNo } from './Live.jsx'
 import { splitFlow, deleteUtt, memberTip } from '../components/splitFlow.js'
 import { clock, summaryReasonKey, needsProxyNote } from '../liveStatus.js'
 
-function fmtDur(sec) {
-  const m = Math.round((sec || 0) / 60)
-  if (!m) return '<1' + T('minUnit')
-  return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}${T('minUnit')}`
-}
-
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
 export default function History({ onRenamed, mode, histTick, openId, onOpened, openIv, onOpenedIv, listHidden, summarizing = [], llmLocal }) {
@@ -34,6 +31,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
   const [q, setQ] = useState('')
   const [hits, setHits] = useState(null)
   const [sort, setSort] = useState('newest')
+  const [day, setDay] = useState(null)  // the one day shown, chosen in the calendar
   const [filter, setFilter] = useState('')
   const [split, setSplit] = useState(() => { try { const v = parseFloat(localStorage.getItem('mc.histSplit')); return v >= 0.25 && v <= 0.75 ? v : 0.58 } catch { return 0.58 } })
   const hdBodyRef = useRef(null)
@@ -129,15 +127,6 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
     rosterEdit('add', v)
   }
 
-  const sorted = [...list].sort((a, b) => {
-    if ((b.starred || 0) !== (a.starred || 0)) return (b.starred || 0) - (a.starred || 0)
-    if (sort === 'oldest') return a.started_at - b.started_at
-    if (sort === 'longest') return (b.duration || 0) - (a.duration || 0)
-    if (sort === 'utts') return (b.utterances || 0) - (a.utterances || 0)
-    if (sort === 'responds') return (b.responds || 0) - (a.responds || 0)
-    return b.started_at - a.started_at
-  })
-
   const starMtg = async (m) => {
     await post(`/meeting/${m.id}/star`, { starred: !m.starred })
     reload()
@@ -148,12 +137,15 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
 
   useEffect(() => {
     if (!q.trim()) { setHits(null); return }
-    const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}`).then(setHits), 300)
-    return () => clearTimeout(t)
-  }, [q])
+    let current = true  // an answer for another day or other words is dropped
+    const range = day ? dayRange(day) : null
+    const within = range ? `&from=${range[0]}&to=${range[1]}` : ''
+    const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}${within}`).then((r) => { if (current) setHits(r) }), 300)
+    return () => { current = false; clearTimeout(t) }
+  }, [q, day])
 
   const renameMtg = async (m) => {
-    const t = await modal.prompt({ title: T('rename'), message: T('mtgName'), value: m.title, maxLength: 30 })
+    const t = await modal.prompt({ title: T('rename'), message: T('mtgName'), value: m.title, maxLength: 40 })
     if (t && t.trim()) { await post(`/meeting/${m.id}/rename`, { title: t.trim() }); reload() }
   }
   const deleteMtg = async (m) => {
@@ -287,33 +279,16 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
                         ]} />
           )}
         </div>
+        <MonthCalendar lang={getUiLang()} days={meetingDays(list)} selected={day} onSelect={setDay} />
+        {day && hits !== null && <DayHead day={day} lang={getUiLang()} onClear={() => setDay(null)} />}
         {hits !== null && hits.map((h, i) => (
           <div className="hist-item" key={'h' + i} onClick={() => { setQ(''); setSel(h.meeting_id) }}>
             <div className="t">{h.title || `#${h.meeting_id}`}</div>
             <div className="s">{h.snippet || new Date(h.started_at * 1000).toLocaleString()}</div>
           </div>
         ))}
-        {hits === null && sorted.map((m) => (
-          <div className={'hist-item' + (sel === m.id ? ' on' : '')} key={m.id} onClick={() => setSel(m.id)}>
-            <div className="t" title={[...(m.me ? [m.me.name || T('me')] : []), ...(m.participants || [])].join('、')}>{m.starred ? <span className="fav">★ </span> : null}{m.title || `#${m.id}`}
-              {m.status === 'live' ? <span className="arch-badge">{T('archBadge')}</span> : null}
-              {(m.missing_audio || '').split(',').filter(Boolean).map((part) => <span className="arch-badge" data-missing={part} key={part}>{T(`missing_${part}`)}</span>)}
-            </div>
-            <div className="s">
-              {new Date(m.started_at * 1000).toLocaleString()}{m.duration ? ` · ${fmtDur(m.duration)}` : ''} · {m.utterances}{T('utt')}
-              {m.has_audio ? <span className="s-mic"><IcWave size={11} /></span> : null}
-              {m.responds ? ` · 🔴${m.responds}` : ''}
-            </div>
-            <div className="acts">
-              <span className={m.starred ? 'star-on' : ''} title={m.starred ? T('unstar') : T('star')}
-                    onClick={(e) => { e.stopPropagation(); starMtg(m) }}>{m.starred ? '★' : '☆'}</span>
-              <span title={T('rename')} onClick={(e) => { e.stopPropagation(); renameMtg(m) }}>✎</span>
-              {m.status !== 'live' && (
-                <span title={T('del')} onClick={(e) => { e.stopPropagation(); deleteMtg(m) }}>✕</span>
-              )}
-            </div>
-          </div>
-        ))}
+        {hits === null && <DayList meetings={list} sort={sort} day={day} lang={getUiLang()} selectedId={sel}
+                                   onOpen={setSel} onClearDay={() => setDay(null)} onStar={starMtg} onRename={renameMtg} onDelete={deleteMtg} />}
         {hits === null && !list.length && <div className="empty">{T(loaded ? 'noMeetings' : loaded === false ? 'historyFailed' : 'historyLoading')}</div>}
       </div>
       <div className={'hist-detail' + (d ? ' split' : '')}>
