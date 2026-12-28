@@ -387,7 +387,6 @@ class Pipeline:
             log.warning("a start-up step was left for later: %s", describe(e))
 
     def _boot(self):
-        disk_room.give_back()  # held by a run that was stopped while writing at quit
         orphans = []
         # Before meetings left open are closed: one with sound and no line is kept.
         self._if_writable(lambda: partial_audio.recover(db, self.recorder))

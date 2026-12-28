@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from app import access, config, localization, shell, upgrade_backup
+from app import access, config, disk_room, localization, shell, upgrade_backup
 from app.logging_setup import remove_old_logs, setup
 
 
@@ -94,6 +94,10 @@ def main():
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")
         sys.exit(1)
+    # A run stopped while writing its last recording may have left the database's
+    # room held back on a full disk, where the database cannot even be opened. With
+    # the lock held it is nobody's, and nothing has opened the database yet.
+    disk_room.give_back()
     # Before anything changes an earlier version's data, a copy of it is made, and
     # the logs stay until there is one. Both with the lock held: no other instance
     # is writing.

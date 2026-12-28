@@ -3,8 +3,12 @@ what was recorded is kept with it, and every caption can still be had.
 
 The room left is stood in for here. A disk that is really full is a manual test.
 """
+import pathlib
+import tempfile
 import unittest
 
+from test_connector_start import free_port
+from test_data_layer import run
 from test_partial_audio import Case
 
 ROOM = r"""
@@ -159,8 +163,8 @@ print(json.dumps([held, freed, seconds(mid), pipeline.recording_of(mid)]))
         self.assertEqual(out, [[], [[3.0], "recording", False, [False, "stopped", False]], [3.0], "saved"])
 
     def test_a_part_that_cannot_be_written_keeps_its_copy_and_a_later_start_makes_it(self):
-        with __import__("tempfile").TemporaryDirectory() as folder:
-            data = __import__("pathlib").Path(folder)
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
             first = self.run_disk("""
 import errno, wave
 real = wave.Wave_write.writeframes
@@ -231,8 +235,8 @@ print(json.dumps(seen))
         self.assertEqual(out, [False, False, True, False])
 
     def test_history_is_told_when_the_recording_stopped(self):
-        with __import__("tempfile").TemporaryDirectory() as folder:
-            data = __import__("pathlib").Path(folder)
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
             first = self.run_disk("""
 def told(mid):
     d = client.get(f"/api/meeting/{mid}").json()
@@ -530,13 +534,53 @@ print(json.dumps([written(), len(tries), reserve_left(), folders()]))
 """)
         self.assertEqual(out, [[], 1, [], []])
 
-    def test_room_left_held_back_by_a_run_that_was_killed_is_given_back_at_a_start(self):
-        out = self.run_disk("""
-(config.DATA_DIR / "room-for-database.tmp").write_bytes(b"x" * 1000)
-boot()
-print(json.dumps(sorted(p.name for p in config.DATA_DIR.glob("*.tmp"))))
-""")
-        self.assertEqual(out, [])
+
+# main.py itself. Only the speech models and serving are stood in for, and every
+# opening of the database notes whether the room is still held back.
+START = """
+import json, os, pathlib, sqlite3, sys
+data = pathlib.Path(os.environ["MC_DATA_DIR"])
+held = data / "room-for-database.tmp"
+opened = []
+connect = sqlite3.connect
+def noting(*a, **k):
+    opened.append(held.exists())
+    return connect(*a, **k)
+sqlite3.connect = noting
+import uvicorn
+uvicorn.Server.run = lambda self, *a, **k: None
+from app import models
+def none(*a, **k):
+    raise OSError("no model in this test")
+models.ensure = none
+from app.instance import InstanceLock
+if ELSEWHERE:  # another Deban is running on this data, and may be writing right now
+    other = InstanceLock(data)
+    assert other.acquire()
+data.mkdir(exist_ok=True)
+held.write_bytes(b"x" * 1000)
+import main
+try:
+    main.main()
+except SystemExit:
+    pass
+print()
+print(json.dumps([opened[:1], held.exists()]))
+"""
+
+
+class RoomHeldByAKilledRunTests(unittest.TestCase):
+    def start(self, elsewhere):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            return run(f"ELSEWHERE = {elsewhere}\n" + START, data, env={"MC_PORT": str(free_port()), "HOME": folder})
+
+    def test_it_is_given_back_before_the_database_is_opened(self):
+        # On a disk the last write filled, the database cannot be opened while it is held.
+        self.assertEqual(self.start(False), [[False], False])
+
+    def test_it_is_not_touched_while_another_deban_has_the_data(self):
+        self.assertEqual(self.start(True), [[], True])
 
 
 class ListedLaterTests(DiskCase):
@@ -556,8 +600,8 @@ print(json.dumps([refused, seconds(mid), len(pipeline.unlisted), folders(), reco
         self.assertEqual(out, [[[], 1, ["meeting-1-0"]], [3.0], 0, [], "meeting-1.wav"])
 
     def test_without_a_copy_a_note_has_a_later_start_list_it(self):
-        with __import__("tempfile").TemporaryDirectory() as folder:
-            data = __import__("pathlib").Path(folder)
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
             first = self.run_disk("""
 partial_audio.low_on_space = lambda: True  # no running copy, as below 2 GB
 mid = begin()
