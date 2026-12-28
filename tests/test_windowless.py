@@ -61,7 +61,7 @@ own()
 who, uuid = recording()
 ask(who, "POST", "/v1/disconnect", {})
 told.clear(); life.tick()
-first = [shows(), said("away"), pipeline.state]
+first = [shows(), said("fault-"), pipeline.state]
 it.end_from_menu()
 def stored():
     return db.query_one("SELECT status FROM meetings WHERE uuid=?", (uuid,))["status"]
@@ -70,7 +70,7 @@ for _ in range(100):
     time.sleep(0.05)
 print(json.dumps([first, pipeline.state, stored() == "done"]))
 """)
-        self.assertEqual(out, [[0, ["away-ja"], "recording"], "idle", True])
+        self.assertEqual(out, [[0, ["fault-away-ja"], "recording"], "idle", True])
 
     def test_still_there_is_asked_without_a_window_and_answered_from_the_menu_bar(self):
         out = self.run_copy("""
@@ -78,11 +78,11 @@ own()
 who, uuid = recording()
 life.long_after = life.idle_after = 0; life.idle = lambda: 10 ** 6; life.answer_within = 10 ** 7
 later(life.gone_after + 4)
-asked = [shows(), said("ask-")[:1], life.question is not None]
+asked = [shows(), said("ask-")[:1], said("mark-"), life.question is not None]
 it.still_there_from_menu()
 print(json.dumps([asked, life.question, pipeline.state]))
 """)
-        self.assertEqual(out, [[0, ["ask-ja"], True], None, "recording"])
+        self.assertEqual(out, [[0, ["ask-ja"], ["mark-still-ja"], True], None, "recording"])
 
     def test_ended_for_want_of_an_answer_and_a_waiting_recording_are_notifications(self):
         out = self.run_copy("""
@@ -90,13 +90,14 @@ own()
 who, uuid = recording()
 life.long_after = life.idle_after = 0; life.idle = lambda: 10 ** 6; life.answer_within = 5
 later(life.gone_after + 30)
-ended = [shows(), said("ended"), pipeline.state]
+ended = [shows(), said("fault-"), pipeline.state]
 told.clear()
+pipeline.recordings_waiting = lambda: 1
 life.said_held = False; it.notice = ""
-life._say_held()
-print(json.dumps([ended, shows(), said("held")]))
+life._say_held(); life.tick()
+print(json.dumps([ended, shows(), said("fault-")]))
 """)
-        self.assertEqual(out, [[0, ["ended-ja"], "idle"], 0, ["held-ja"]])
+        self.assertEqual(out, [[0, ["fault-ended-ja"], "idle"], 0, ["fault-held-ja"]])
 
     def test_what_needs_a_click_still_comes(self):
         out = self.run_copy("""
@@ -120,6 +121,94 @@ it.sound_trouble(pipeline.meeting_id, "computer-denied")
 print(json.dumps(shows()))
 """)
         self.assertEqual(out, 1)
+
+    def test_each_fault_is_said_in_the_menu_bar_and_to_the_page_and_goes_when_mended(self):
+        out = self.run_copy("""
+own()
+who, uuid = recording()
+mid = pipeline.meeting_id
+def fault():
+    told.clear(); life.tick()
+    return [shows(), [w for w in told if w.startswith(("fault-", "mark-"))], ask(who, "GET", "/v1/status")[1].get("fault")]
+seen = []
+for name, spoil, mend in (
+        ("mic", lambda: pipeline.sound_now.update(microphone="missing"), lambda: pipeline.sound_now.update(microphone="")),
+        ("computer", lambda: pipeline.sound_now.update(computer="denied"), lambda: pipeline.sound_now.update(computer="")),
+        ("maybe silent", lambda: pipeline.sound_now.update(computer="silent"), lambda: pipeline.sound_now.update(computer="")),
+        ("room", lambda: setattr(pipeline, "room_stop", {"at": None}), lambda: setattr(pipeline, "room_stop", None))):
+    spoil(); first = fault(); again = fault(); mend(); seen.append([name, first, again[1], fault()[1:]])
+print(json.dumps(seen))
+""")
+        for name, code in (("mic", "mic"), ("computer", "computer"), ("maybe silent", None), ("room", "room")):
+            row = next(each for each in out if each[0] == name)
+            if code:
+                self.assertEqual(row[1:], [[0, [f"fault-{code}-ja"], code], [], [["fault-none"], None]], name)
+            else:
+                self.assertEqual(row[1:], [[0, [], None], [], [[], None]], name)
+
+    def test_lines_not_written_and_a_recording_lost_are_said_and_can_be_put_aside(self):
+        out = self.run_copy("""
+own()
+who, uuid = recording()
+mid = pipeline.meeting_id
+life.unwritten_after = 0
+line = {"row": {"meeting_id": mid}}
+kept, pipeline.unsaved = pipeline.unsaved, [line]
+told.clear(); later(2)
+lines = [shows(), said("fault-")]
+pipeline.unsaved = kept
+pipeline.end_meeting(); settled(who, uuid); later(2)
+told.clear()
+pipeline.recording_notices[mid] = {"id": mid, "at": 0, "title": "", "text": False}
+later(2)
+lost = [shows(), said("fault-")]
+told.clear(); it.fault_seen(); later(3)
+aside = said("fault-")
+told.clear(); pipeline.recording_notices[mid + 100] = dict(pipeline.recording_notices[mid]); later(2)
+print(json.dumps([lines, lost, aside, said("fault-")]))
+""")
+        self.assertEqual(out, [[0, ["fault-lines-ja"]], [0, ["fault-lost-ja"]], ["fault-none"], ["fault-lost-ja"]])
+
+    def test_a_meeting_ended_because_no_sound_came_is_said_by_every_copy(self):
+        out = self.run_copy("""
+seen = []
+for value in (True, False):                          # the plugin's copy, then one installed by hand
+    own(value)
+    who, uuid = recording()
+    pipeline.end_meeting(expected_mid=pipeline.meeting_id, cut_off="interrupted")
+    settled(who, uuid); told.clear(); later(2)
+    first = said("fault-")
+    pipeline.recordings_waiting = lambda: 1; told.clear(); later(2); other = said("fault-")
+    del pipeline.recordings_waiting
+    life.dismissed.clear(); it.disconnect(); store.ask_again(); it.open(); it.quiet_until = 0
+    seen.append([first, other])
+print(json.dumps(seen))
+""")
+        self.assertEqual(out[0], [["fault-cut-ja"], ["fault-held-ja"]])
+        self.assertEqual(out[1], [["fault-cut-ja"], []])
+
+    def test_it_does_not_leave_by_itself_with_something_still_said(self):
+        out = self.run_copy("""
+own()
+who, uuid = recording()
+pipeline.end_meeting(expected_mid=pipeline.meeting_id, cut_off="interrupted")
+settled(who, uuid); told.clear()
+later(life.quit_after + 90)
+stayed = said("gone")
+it.fault_seen(); later(90)
+print(json.dumps([stayed, said("gone")[:1]]))
+""")
+        self.assertEqual(out, [[], ["gone"]])
+
+    def test_a_start_that_failed_brings_the_window_with_its_buttons_and_is_said(self):
+        out = self.run_copy("""
+own(); pair(); told.clear()
+pipeline.boot_error = {"code": "db_error"}
+later(2)
+print(json.dumps([shows(), said("fault-")]))
+pipeline.boot_error = None
+""")
+        self.assertEqual(out, [1, ["fault-start-ja"]])
 
 
 if __name__ == "__main__":

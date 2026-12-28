@@ -40,11 +40,20 @@ print(json.dumps([first, told[:1], second["permissions"], setup(who)["permission
 who = pair(); told.clear()
 asked = post(who, "permission", {"which": "microphone"})
 while_asking = setup(who)["permissions"]["microphone"]
+early = post(who, "settings", {"which": "computer"})          # one at a time
+it.sound_is("sound microphone=notAsked computer=notAsked")    # the question is still up
+still_up = setup(who)["permissions"]["microphone"]
+it.sound_is("sound microphone=granted computer=notAsked")
+soon = post(who, "permission", {"which": "computer"})         # and some seconds apart
+it.sound_acted = -1e9
 opened = post(who, "settings", {"which": "computer"})
+it.sound_acted = -1e9
 bad = [post(who, "permission", {"which": "camera"}), post(who, "settings", {}), post(who, "permission", {"which": "microphone", "x": 1})]
-print(json.dumps([asked, while_asking, opened, [w for w in told if w != "sound-check"], bad]))
+print(json.dumps([asked, while_asking, early, still_up, soon, opened,
+                  [w for w in told if w != "sound-check"], bad]))
 """)
-        self.assertEqual(out, [200, "asking", 200, ["sound-ask-microphone", "sound-open-computer"], [400, 400, 400]])
+        self.assertEqual(out, [200, "asking", 429, "asking", 429, 200,
+                               ["sound-ask-microphone", "sound-open-computer"], [400, 400, 400]])
 
     def test_names_are_kept_and_skipping_is_remembered(self):
         out = self.run_setup("""

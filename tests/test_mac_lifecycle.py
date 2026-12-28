@@ -113,7 +113,66 @@ func quiet(_ steps: (Orca) -> Void) -> [String: Any] {
 }
 out["kept, launched"] = quiet { $0.indicate(true); $0.obey(.setupNeeded); $0.indicate(false) }
 out["kept, asked"] = quiet { orca in
-    for word in orca.words(in: Data("@deban ask-en\\n@deban away-zh\\n@deban ended-ja\\n@deban held-en\\n".utf8)) { orca.obey(word) }
+    orca.faulted = { orca.warn($0) }  // at once: nothing here runs the main queue
+    for word in orca.words(in: Data("@deban ask-en\\n@deban fault-away-zh\\n@deban fault-ended-ja\\n@deban fault-held-zh-Hant\\n".utf8)) { orca.obey(word) }
+}
+// What a window would have said: the mark turns to a warning with a line why, and a
+// notification says it once. "mark-" changes the mark alone.
+do {
+    let orca = Orca(arguments: plugin)
+    var warned: [[String]] = [], notes: [String] = []
+    orca.showFault = { warned.append([$0 ?? "", $1 ? "aside" : ""]) }
+    orca.notify = { title, _ in notes.append(title) }
+    orca.faulted = { orca.warn($0) }
+    _ = orca.words(in: Data("@deban fault-mic-en\\n@deban mark-computer-ja\\n@deban fault-none\\n@deban fault-nonsense-en\\n".utf8))
+    out["warned"] = warned
+    out["warned notes"] = notes
+}
+// Every kind in every language, finished, and no two with one title: a notification
+// replaces only an earlier one of its own title.
+out["faults"] = Orca.faults.keys.sorted().map { code -> [String] in
+    ["en", "zh", "zh-Hant", "ja"].flatMap { language -> [String] in
+        var titles: [String] = [], bodies: [String] = []
+        let orca = Orca(arguments: plugin)
+        orca.showFault = { title, _ in titles.append(title ?? "") }
+        orca.notify = { _, body in bodies.append(body) }
+        orca.warn("fault-\(code)-\(language)")
+        return titles + bodies.map { _ in "said" } + (titles + bodies).filter { $0.contains("{") }
+    }
+}
+out["note ids"] = ["en", "zh", "zh-Hant", "ja"].allSatisfy { language in
+    let titles = Orca.faults.values.compactMap { $0[language]?.title }
+        + Orca.began.filter { Orca.language(of: $0.key) == language }.map { $0.value.title }
+        + Orca.question.filter { Orca.language(of: $0.key) == language }.map { $0.value.title }
+    return Set(titles.map(Orca.noteID)).count == titles.count
+}
+// The service gone though nobody asked: said by the app itself, which stays to say it.
+do {
+    let orca = Orca(arguments: plugin)
+    var warned: [String] = [], notes = 0
+    orca.showFault = { title, _ in warned.append(title ?? "") }
+    orca.notify = { _, _ in notes += 1 }
+    orca.policy = { _ in }
+    orca.crashed(); orca.crashed()
+    out["crashed"] = [orca.dead, warned.count, notes]
+}
+// The mark's menu. No item is put in the menu bar: the check gives none.
+do {
+    let mark = RecordingMark()
+    mark.make = { nil }
+    mark.speak("en")
+    var pressed: [String] = []
+    mark.onSeen = { pressed.append("seen") }
+    func lines() -> [String] { mark.menu().items.map { $0.isSeparatorItem ? "-" : $0.title } }
+    var menus: [[String]] = []
+    mark.show(true); menus.append(lines())
+    mark.warn("Your microphone is not being recorded", putAside: false); menus.append(lines())
+    mark.show(false); menus.append(lines())
+    mark.warn("A recording could not be saved", putAside: true); menus.append(lines())
+    if let item = mark.menu().items.last, let action = item.action { _ = (item.target as? NSObject)?.perform(action) }
+    mark.warn(nil, putAside: false); menus.append(lines())
+    out["mark menus"] = menus
+    out["mark pressed"] = pressed
 }
 out["kept, opened"] = quiet { $0.opened() }
 out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
@@ -420,6 +479,27 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual([len(set(row)) for row in out["menu"]], [3, 3, 3, 3])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("if orca.windowless {", shell)   # no alert box either
+
+    def test_what_went_wrong_is_in_the_menu_bar_and_in_a_notification_of_its_own(self):
+        out = self.results["release"]
+        self.assertEqual(out["warned"], [["Your microphone is not being recorded", ""],
+                                         ["コンピューターの音声が録音できていません", ""], ["", ""]])
+        self.assertEqual(out["warned notes"], ["Your microphone is not being recorded"])  # "mark-" says nothing again
+        self.assertEqual(len(out["faults"]), 12)
+        for row in out["faults"]:
+            self.assertEqual(len(row), 8, row)            # a line and a notification in each language
+            self.assertEqual(row[1::2], ["said"] * 4, row)
+        self.assertTrue(out["note ids"])
+        self.assertEqual(out["crashed"], [True, 1, 1])
+        menus = out["mark menus"]
+        self.assertEqual([menu[1:] for menu in menus[:2]],
+                         [["-", "End and save"], ["Your microphone is not being recorded", "-", "End and save"]])
+        self.assertEqual([menu[1:] for menu in menus[2:]],
+                         [["Your microphone is not being recorded", "-"], ["A recording could not be saved", "-", "OK"], ["-"]])
+        self.assertEqual(out["mark pressed"], ["seen"])
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        for line in ("orca.showFault = ", "recordingMark.onSeen = ", "orca.crashed()"):
+            self.assertIn(line, shell)
 
     def test_the_panels_clicks_about_sound_reach_the_app_and_only_the_app_asks_macos(self):
         self.assertEqual(self.results["release"]["sound words"], ["sound-check", "sound-ask-microphone", "sound-ask-computer",

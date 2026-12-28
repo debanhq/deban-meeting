@@ -4,6 +4,10 @@ The plugin makes a signed request every 30 seconds while it is running. Silence
 means Orca was quit or the plugin turned off. (And when a Deban started for the
 plugin cannot start up, its window comes: only there does it say why.) Then:
 
+(The copy the plugin downloaded shows no window: what a window would have said
+is told to the Mac app as a fault, for its menu bar and a quiet notification, and
+to the plugin's page. See fault().)
+
 - started by the plugin, nothing going on: the Mac app is told it may leave
   (it stays if the person has opened it, or if a window is up);
 - a meeting the plugin started is still running: the window comes up and says so.
@@ -31,6 +35,8 @@ log = logging.getLogger("server.lifecycle")
 TICK_SECONDS = 2
 SAY_AGAIN_SECONDS = 30  # the app may have a window up: told again, not every tick
 READ_SECONDS = 10       # after "quit" was asked and all is saved: time to read the result
+# Said once something is over: the person can put these aside in the menu bar.
+PUT_ASIDE = ("ended", "cut", "lost", "away")
 
 
 def system_idle_seconds() -> float:
@@ -69,6 +75,10 @@ class Lifecycle:
         self.ended_off = False      # the meeting ended for want of an answer was no longer being recorded
         self.cut_off = None         # the meeting whose app disconnected itself: left behind at once
         self.failure_shown = False  # the window is up to say why Deban could not start
+        self.cut_short = None       # the meeting that was ended because its sound stopped coming
+        self.told_fault = None      # (code, which one) the Mac app's menu bar shows
+        self.notified = set()       # faults that have had their notification
+        self.dismissed = set()      # faults the person has put aside in the menu bar
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
         self.meeting = None      # the running one, with what follows about it
@@ -77,6 +87,7 @@ class Lifecycle:
         self.question = None     # {"id", "since", "put"} while the person is asked
         self.snoozed_until = 0.0
         self._ticked = None
+        self._now = 0.0
         self._lock = threading.RLock()
 
     def heard(self):
@@ -105,13 +116,15 @@ class Lifecycle:
     def tick(self):
         from .pipeline import pipeline
         with self._lock:
-            now = self.clock()
+            now = self._now = self.clock()
             before, self._ticked = self._ticked, now
             awake = now - before if before is not None else 0.0
             mid, state = pipeline.meeting_id, pipeline.state
             if mid != self.meeting:
                 self.meeting, self.recorded, self.snoozed_until = mid, 0.0, 0.0
                 self._clear()
+                if mid is not None:
+                    self.cut_short = None
                 if mid is not None and self.connector.notice == "unattended_ended":
                     self.connector.notice = ""  # about the last one: the next can be said again
                     self.connector._changed()
@@ -121,6 +134,7 @@ class Lifecycle:
             self._watch_meeting(pipeline, mid, state, now)
             self._watch_lines(pipeline, now)
             self._watch_held(pipeline)
+            self._watch_fault(pipeline)
             self.connector.put_away_if_done()
             self._leave_if_done(pipeline, now)
 
@@ -128,10 +142,11 @@ class Lifecycle:
 
     def _watch_start_up(self, pipeline):
         """Why, and what can be done (try the copy again, open the data folder), is
-        said in the window alone, and the plugin's start keeps that away."""
+        said in the window, and the plugin's start keeps that away. It comes for any copy:
+        the buttons that mend it are there."""
         if self.for_plugin and pipeline.boot_error and not self.failure_shown:
             self.failure_shown = True
-            self.connector._attention(True)
+            self.connector._attention(True, card=True)
         elif self.failure_shown and pipeline.ready and not pipeline.boot_error:
             self.failure_shown = False  # mended by a press there: out of the way again
             self.connector._attention(False)
@@ -170,7 +185,6 @@ class Lifecycle:
             self.away = {"id": secrets.token_hex(8), "seen": False}
             self.connector._changed()
             self.connector._attention(True)
-            self._note("away")
         if self.question:
             if state != "recording":
                 self.question = None  # paused by the person: nothing is piling up
@@ -193,10 +207,79 @@ class Lifecycle:
         from .pipeline import pipeline
         self.connector._tell("ask-" + localization.language() + ("-off" if pipeline.room_stop else ""))
 
-    def _note(self, what: str):
-        """Where no window comes, a quiet notification says it, in the app's language."""
-        if self.connector.windowless():
-            self.connector._tell(what + "-" + localization.language())
+    # --- what a window would have said ---
+
+    def faults(self, pipeline) -> list:
+        """(code, which one) of everything a window would be saying. What is wrong now
+        comes before what happened."""
+        mid = pipeline.meeting_id if pipeline.state != "idle" else None
+        sound = pipeline.sound_now
+        found = []
+        if pipeline.boot_error:
+            found.append(("start", ""))
+        if mid is not None:
+            if sound["microphone"]:
+                found.append(("mic", mid))
+            if sound["computer"] in self.connector.SOUND_CALLS:
+                found.append(("computer", mid))
+            if pipeline.room_stop:
+                found.append(("room", mid))
+        if self.question:
+            found.append(("still", self.question["id"]))
+        if pipeline.recordings_waiting():
+            found.append(("held", ""))
+        if pipeline.unsaved and self.unwritten_since is not None \
+                and self._now - self.unwritten_since >= self.unwritten_after:
+            found.append(("lines", self.unwritten_since))
+        lost = set(pipeline.recording_notices)
+        if pipeline.unsaved_recording:
+            lost.add(pipeline.unsaved_recording["meeting_id"])
+        if lost:
+            found.append(("lost", tuple(sorted(lost))))
+        if self.cut_short is not None:
+            found.append(("cut", self.cut_short))
+        if self.connector.notice == "unattended_ended":
+            found.append(("ended", ""))
+        if self.away and not self.away["seen"]:
+            found.append(("away", self.away["id"]))
+        return found
+
+    def _watch_fault(self, pipeline):
+        """Tells the Mac app when that changes: the mark in its menu bar, and, the
+        first time each is said, a quiet notification."""
+        present = self.faults(pipeline)
+        self.notified &= set(present)   # gone and come again is said again
+        self.dismissed &= set(present)
+        # A meeting whose sound stopped coming is said by every copy: it ends with nobody there.
+        windowless = self.connector.windowless()
+        found = next((each for each in present
+                      if each not in self.dismissed and (windowless or each[0] == "cut")), None)
+        if found == self.told_fault:
+            return
+        self.told_fault = found
+        if not found:
+            self.connector._tell("fault-none")
+        else:
+            # The question has its own notification, which is put again while it waits.
+            again = found in self.notified or found[0] == "still"
+            self.notified.add(found)
+            self.connector._tell(f"{'mark' if again else 'fault'}-{found[0]}-{localization.language()}")
+        self.connector._changed()
+
+    def fault_seen(self):
+        """"OK" beside it in the menu bar."""
+        with self._lock:
+            found = self.told_fault
+            if not found or found[0] not in PUT_ASIDE:
+                return
+            self.dismissed.add(found)
+            if found[0] == "cut":
+                self.cut_short = None
+            elif found[0] == "ended":
+                self.connector.notice = ""
+            elif found[0] == "away" and self.away:
+                self.away["seen"] = True
+        self.connector._changed()
 
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None
@@ -204,7 +287,6 @@ class Lifecycle:
         before, self.connector.notice = self.connector.notice, "unattended_ended"  # first: the window stays for it
         if pipeline.end_meeting(expected_mid=mid):
             log.info("meeting %s ended: nobody answered", mid)
-            self._note("ended")
         else:
             self.connector.notice = before
         self.connector._changed()
@@ -262,6 +344,7 @@ class Lifecycle:
             connector._expire()
             asked = connector.waiting or (connector.request and connector.request["status"] in ("waiting", "starting"))
         return not (asked
+                    or (not asked_to and self.told_fault)
                     or pipeline.state != "idle" or pipeline.archiving_ids or connector.watching  # recording, finishing
                     # Lines not written yet: quitting now would put up the box about them.
                     or pipeline.unfinished() or pipeline.summarizing
@@ -302,7 +385,6 @@ class Lifecycle:
         self.said_held = True
         self.connector.notice = "recording_waiting"
         self.connector._attention(True)
-        self._note("held")
         self.connector._changed()
 
     def _watch_held(self, pipeline):

@@ -118,6 +118,8 @@ FEATURES = ("consent",     # a meeting may be started with the person's agreemen
             "setup")       # its page can show and ask for what a first meeting needs
 SOUND = ("microphone", "computer")
 ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
+SOUND_GAP_SECONDS = 3   # between two of: asking macOS about sound, opening its settings
+SOUND_ASK_SECONDS = 60  # a question with no answer by then is taken to be gone
 LINE_LANGUAGES = ("zh", "ja", "en")
 NAMES, NAME_LENGTH = 10, 20
 # How long after the port opens the one-time file named at the start is still taken without
@@ -226,6 +228,8 @@ class Connector:
         self.launch_until = None  # set when the port opens
         self.replace_denials = 0  # "don't allow" to another connection while one is kept
         self.sound_access = dict.fromkeys(SOUND, "unknown")  # as the Mac app last said
+        self.sound_asked = None              # (which, until when): the question macOS is putting
+        self.sound_acted = float("-inf")     # the last time it was asked, or its settings opened
         self._reset()
         self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
@@ -487,6 +491,10 @@ class Connector:
         if pipeline.meeting_id is not None and pipeline.state != "idle":
             pipeline.end_meeting(by_user=True)
 
+    def fault_seen(self):
+        """"OK" in the menu bar, beside what it said went wrong."""
+        self.lifecycle.fault_seen()
+
     def still_there_from_menu(self):
         """"Keep recording" in the menu bar, the answer to the question it was asked there."""
         self.lifecycle.still_there()
@@ -521,7 +529,13 @@ class Connector:
         said = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
         for which in SOUND:
             if which in said:
-                self.sound_access[which] = said[which] if said[which] in ACCESS else "unknown"
+                state = said[which] if said[which] in ACCESS else "unknown"
+                if self.sound_asked and self.sound_asked[0] == which:
+                    if state not in ("notAsked", "unknown"):
+                        self.sound_asked = None
+                    elif time.monotonic() < self.sound_asked[1]:
+                        state = "asking"  # the question is still up: nothing is known yet
+                self.sound_access[which] = state
 
     def setup(self) -> dict:
         self._tell("sound-check")  # said again by the time it is next read
@@ -543,6 +557,14 @@ class Connector:
         which = _fields(body, required=("which",))["which"]
         if which not in SOUND or what not in ("permission", "settings"):
             raise Refused(400, "fields")
+        now = time.monotonic()
+        with self.lock:  # one at a time, however often the page asks
+            if self.sound_asked and now < self.sound_asked[1]:
+                raise Refused(429, "asking")
+            if now - self.sound_acted < SOUND_GAP_SECONDS:
+                raise Refused(429, "not_now")
+            self.sound_acted = now
+            self.sound_asked = (which, now + SOUND_ASK_SECONDS) if what == "permission" else None
         if what == "permission":
             self.sound_access[which] = "asking"
             self._tell("sound-ask-" + which)
@@ -701,7 +723,10 @@ class Connector:
                 except Exception:
                     log.exception("could not tell whose meeting is ending")
                 if not uuid:
-                    return original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                    mid = original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
+                    if mid is not None and cut_off:
+                        self.lifecycle.cut_short = mid
+                    return mid
                 events, _ = bus.subscribe()  # before the end, so its report is not missed
                 self.watching.add(uuid)
                 mid = original(expected_mid=expected_mid, by_user=by_user, cut_off=cut_off)
@@ -709,6 +734,8 @@ class Connector:
                     bus.unsubscribe(events)
                     self.watching.discard(uuid)
                     return None
+                if cut_off:
+                    self.lifecycle.cut_short = mid  # its sound stopped: said with nobody there
                 if cut_off and self.came_for == mid:
                     # It stopped by itself: the window that came for it says so, also if it
                     # had gone again meanwhile, and is the person's to close.
@@ -854,6 +881,9 @@ class Connector:
                 # A connected AI service whose notice was never answered: nothing is sent to it.
                 "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
+                # What no window says, for the copy that shows none: the app's page says it.
+                **({"fault": self.lifecycle.told_fault[0]}
+                   if self.lifecycle.told_fault and self.windowless() else {}),
                 **self._holding(),
                 **({"start_failed": True, **self._problem(pipeline.boot_error)} if pipeline.boot_error else {})}
 

@@ -89,14 +89,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     let orca = Orca(arguments: CommandLine.arguments)
     private let recordingMark = RecordingMark()
     private static let screenGrantRelaunchKey = "screenGrantRelaunchAt"
+    var lock: SingleInstanceLock?  // given up by an app that stays only to say its service died
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.questionPending = { [recordingMark] in recordingMark.question() }
         orca.soundWord = { [weak self] word in self?.sound(word) }
+        orca.showFault = { [recordingMark] title, putAside in recordingMark.warn(title, putAside: putAside) }
         recordingMark.onEnd = { [weak orca] in orca?.tell?("end") }
         recordingMark.onStill = { [weak orca] in orca?.tell?("still") }
+        recordingMark.onSeen = { [weak orca] in
+            guard let orca else { return }
+            if orca.dead { orca.leave() } else { orca.tell?("seen") }
+        }
         installMainMenu()
         launchedWithScreenCapture = CGPreflightScreenCaptureAccess()
         if let at = UserDefaults.standard.object(forKey: Self.screenGrantRelaunchKey) as? Date {
@@ -429,8 +435,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     private func serviceEnded() {
         orca.serviceGone()
+        // Nobody asked for that. With no window to say it in, the app stays to say it.
+        if orca.windowless && quitting?.underway != true { stayToSay(); return }
         leaveIfServiceGone()
     }
+
+    /// The mark and a notification say the service is gone. The launcher's lock is given up,
+    /// so that the next start runs, and this one leaves when it does.
+    private func stayToSay() {
+        guard !orca.dead else { return }
+        capture?.stop()
+        orca.crashed()
+        lock = nil
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(replaced), name: Orca.replaced,
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func replaced() { NSApp.terminate(nil) }
 
     /// Nothing is removed on the way out: what was recording is finished at the next start.
     private func leaveIfServiceGone() {
@@ -439,9 +460,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func fail(_ message: String) {
-        if orca.windowless {  // no box for the plugin's own copy: its page says it cannot be reached
+        if orca.windowless {  // no box for the plugin's own copy: the menu bar and a notification say it
             NSLog("Deban: %@", message)
-            NSApp.terminate(nil)
+            if backend?.isRunning == true { backend?.terminate() } else { stayToSay() }  // its end says it
             return
         }
         let alert = NSAlert()
@@ -460,6 +481,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if orca.dead {  // opened by the person: started again, as theirs
+            scheduleReopenAfterExit()
+            NSApp.terminate(nil)
+            return true
+        }
         orca.opened()
         if !flag { window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(webview) }
         return true
@@ -477,7 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
 if CommandLine.arguments.contains(ProbeTone.flag) { ProbeTone.run() }  // the helper only plays, and leaves
 
-let instanceLock: SingleInstanceLock
+var instanceLock: SingleInstanceLock?
 do {
     guard let acquired = try SingleInstanceLock.acquire() else {
         Orca.handOver(arguments: CommandLine.arguments, activate: activateExistingDeban)
@@ -493,6 +519,11 @@ signal(SIGPIPE, SIG_IGN)  // a service that died is reported, not fatal to the w
 let application = NSApplication.shared
 let delegate = AppDelegate()
 application.delegate = delegate
+delegate.lock = instanceLock
+instanceLock = nil
+if delegate.orca.background {  // one that stayed to say its service died goes now
+    DistributedNotificationCenter.default().postNotificationName(Orca.replaced, object: nil, userInfo: nil,
+                                                                 deliverImmediately: true)
+}
 application.setActivationPolicy(delegate.orca.background ? .accessory : .regular)  // no Dock icon until it shows
 application.run()
-withExtendedLifetime(instanceLock) {}

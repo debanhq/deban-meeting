@@ -25,6 +25,8 @@ final class Orca: NSObject {
     static let pairFlag = "--orca-pair="  // the one-time file of the plugin that started this run
     /// Each build of Deban has its own, so that a copy being tried never reaches the installed one.
     static let asked = Notification.Name("\(Bundle.main.bundleIdentifier ?? "app.deban.desktop").open-for-orca")
+    /// Another start has the lock: an app that stayed only to say its service died leaves.
+    static let replaced = Notification.Name("\(Bundle.main.bundleIdentifier ?? "app.deban.desktop").replaced-dead")
     /// Where this build keeps the lock that lets one of it run.
     static let supportFolder = Bundle.main.object(forInfoDictionaryKey: "DebanSupportFolder") as? String ?? "Deban-Desktop"
     /// Anything on this computer can post that notification: passed on this often at most.
@@ -44,30 +46,92 @@ final class Orca: NSObject {
         // A meeting has just begun, whoever began it.
         case beganEnglish = "began-en", beganChinese = "began-zh"
         case beganTraditional = "began-zh-Hant", beganJapanese = "began-ja"
-        // Said in place of a window, by the copy the plugin downloaded: the plugin is gone, the
-        // meeting was ended for want of an answer, a recording waits for room on the disk.
-        case awayEnglish = "away-en", awayChinese = "away-zh", awayTraditional = "away-zh-Hant", awayJapanese = "away-ja"
-        case endedEnglish = "ended-en", endedChinese = "ended-zh", endedTraditional = "ended-zh-Hant", endedJapanese = "ended-ja"
-        case heldEnglish = "held-en", heldChinese = "held-zh", heldTraditional = "held-zh-Hant", heldJapanese = "held-ja"
         // The plugin's page about recording sound: say again whether it may, ask, or open the settings.
         case soundCheck = "sound-check", soundAskMicrophone = "sound-ask-microphone", soundAskComputer = "sound-ask-computer"
         case soundOpenMicrophone = "sound-open-microphone", soundOpenComputer = "sound-open-computer"
     }
 
-    static let notes: [Word: (title: String, body: String)] = [
-        .awayEnglish: ("The Orca plugin disconnected, the meeting goes on", "Use {app}'s icon in the menu bar to end and save it."),
-        .awayChinese: ("Orca 插件断开了，会议还在进行", "点菜单栏里 {app} 的图标，可以结束并保存。"),
-        .awayTraditional: ("Orca 外掛程式斷線了，會議還在進行", "按選單列裡 {app} 的圖示，可以結束並儲存。"),
-        .awayJapanese: ("Orca プラグインとの接続が切れました。会議は続いています", "メニューバーの {app} のアイコンから、終了して保存できます。"),
-        .endedEnglish: ("The meeting was ended and saved", "Nobody answered, so {app} ended it. You can find it in {app}'s History."),
-        .endedChinese: ("会议已自动结束并保存", "没有人回答，所以 {app} 结束了这场会议。可以在 {app} 的历史里看。"),
-        .endedTraditional: ("會議已自動結束並儲存", "沒有人回答，所以 {app} 結束了這場會議。可以在 {app} 的歷史裡看。"),
-        .endedJapanese: ("会議を自動で終了して保存しました", "応答がなかったため、{app} が会議を終了しました。{app} の履歴で確認できます。"),
-        .heldEnglish: ("A recording is still waiting to be written", "Free up disk space, and don't shut down until it is written."),
-        .heldChinese: ("有录音还没写出来", "请腾出磁盘空间，写好之前不要关机。"),
-        .heldTraditional: ("有錄音還沒寫出來", "請騰出磁碟空間，寫好之前不要關機。"),
-        .heldJapanese: ("まだ書き出せていない録音があります", "ディスクの空き容量を増やし、書き出しが終わるまでシステム終了しないでください。"),
+    /// What went wrong, said where no window does: the mark in the menu bar turns to a warning
+    /// with the title as its line, and a quiet notification says it once. The service names one
+    /// (app/lifecycle.py), and "crash" is the app's own, for when the service is gone.
+    static let faults: [String: [String: (title: String, body: String)]] = [
+        "start": [
+            "en": ("{app} could not start", "Open the Orca panel to see why and try again."),
+            "zh": ("{app} 启动失败", "打开 Orca 面板看原因，可以在那里重试。"),
+            "zh-Hant": ("{app} 啟動失敗", "打開 Orca 面板看原因，可以在那裡重試。"),
+            "ja": ("{app} を起動できませんでした", "Orca のパネルで原因を確認し、もう一度お試しください。"),
+        ],
+        "mic": [
+            "en": ("Your microphone is not being recorded", "What you say is not being captured. See the Orca panel."),
+            "zh": ("没录到麦克风", "您自己说的话没有录进来。请看 Orca 面板。"),
+            "zh-Hant": ("沒錄到麥克風", "您自己說的話沒有錄進來。請看 Orca 面板。"),
+            "ja": ("マイクの音声が録音できていません", "ご自身の発言が取り込まれていません。Orca のパネルを確認してください。"),
+        ],
+        "computer": [
+            "en": ("The computer’s sound is not being recorded", "What others say may be missing. See the Orca panel."),
+            "zh": ("没录到电脑声音", "别人说的话可能没有录进来。请看 Orca 面板。"),
+            "zh-Hant": ("沒錄到電腦聲音", "別人說的話可能沒有錄進來。請看 Orca 面板。"),
+            "ja": ("コンピューターの音声が録音できていません", "相手の発言が欠けている可能性があります。Orca のパネルを確認してください。"),
+        ],
+        "room": [
+            "en": ("Not recording: the disk is nearly full", "The transcript goes on. Free up disk space."),
+            "zh": ("磁盘快满了，没有在录音", "文字还在记。请腾出磁盘空间。"),
+            "zh-Hant": ("磁碟快滿了，沒有在錄音", "逐字稿還在記。請騰出磁碟空間。"),
+            "ja": ("ディスクの空きがないため、録音していません", "文字起こしは続いています。ディスクの空き容量を増やしてください。"),
+        ],
+        "still": [
+            "en": ("Is the meeting still going?", "Click {app}'s icon in the menu bar to answer."),
+            "zh": ("会议还在开吗？", "点菜单栏里 {app} 的图标回答。"),
+            "zh-Hant": ("會議還在開嗎？", "按選單列裡 {app} 的圖示回答。"),
+            "ja": ("会議はまだ続いていますか？", "メニューバーの {app} のアイコンから答えてください。"),
+        ],
+        "held": [
+            "en": ("A recording is still waiting to be written", "Free up disk space, and don't shut down until it is written."),
+            "zh": ("有录音还没写出来", "请腾出磁盘空间，写好之前不要关机。"),
+            "zh-Hant": ("有錄音還沒寫出來", "請騰出磁碟空間，寫好之前不要關機。"),
+            "ja": ("まだ書き出せていない録音があります", "ディスクの空き容量を増やし、書き出しが終わるまでシステム終了しないでください。"),
+        ],
+        "lines": [
+            "en": ("The transcript can’t be written to disk", "{app} keeps trying. Check the disk space."),
+            "zh": ("文字写不进磁盘", "{app} 正在重试。请检查磁盘空间。"),
+            "zh-Hant": ("逐字稿寫不進磁碟", "{app} 正在重試。請檢查磁碟空間。"),
+            "ja": ("文字起こしを書き込めません", "{app} が再試行しています。ディスクの空き容量を確認してください。"),
+        ],
+        "lost": [
+            "en": ("A recording could not be saved", "See that meeting in the Orca panel."),
+            "zh": ("有一场录音没能保存", "请在 Orca 面板里看那场会议。"),
+            "zh-Hant": ("有一場錄音沒能儲存", "請在 Orca 面板裡看那場會議。"),
+            "ja": ("保存できなかった録音があります", "Orca のパネルでその会議を確認してください。"),
+        ],
+        "cut": [
+            "en": ("The meeting ended: no sound was coming in", "{app} ended it. What was recorded before that is kept."),
+            "zh": ("收不到声音，会议已结束", "{app} 结束了这场会议。结束前记下的内容还在。"),
+            "zh-Hant": ("收不到聲音，會議已結束", "{app} 結束了這場會議。結束前記下的內容還在。"),
+            "ja": ("音声が届かなくなったため、会議を終了しました", "{app} が会議を終了しました。それまでに記録した内容は残っています。"),
+        ],
+        "ended": [
+            "en": ("The meeting was ended and saved", "Nobody answered, so {app} ended it. You can find it in the Orca panel."),
+            "zh": ("会议已自动结束并保存", "没有人回答，所以 {app} 结束了这场会议。可以在 Orca 面板里看。"),
+            "zh-Hant": ("會議已自動結束並儲存", "沒有人回答，所以 {app} 結束了這場會議。可以在 Orca 面板裡看。"),
+            "ja": ("会議を自動で終了して保存しました", "応答がなかったため、{app} が会議を終了しました。Orca のパネルで確認できます。"),
+        ],
+        "away": [
+            "en": ("The Orca plugin disconnected, the meeting goes on", "Use {app}'s icon in the menu bar to end and save it."),
+            "zh": ("Orca 插件断开了，会议还在进行", "点菜单栏里 {app} 的图标，可以结束并保存。"),
+            "zh-Hant": ("Orca 外掛程式斷線了，會議還在進行", "按選單列裡 {app} 的圖示，可以結束並儲存。"),
+            "ja": ("Orca プラグインとの接続が切れました。会議は続いています", "メニューバーの {app} のアイコンから、終了して保存できます。"),
+        ],
+        "crash": [
+            "en": ("{app} stopped unexpectedly", "Restart the recording program from the Orca panel."),
+            "zh": ("{app} 意外停止了", "请在 Orca 面板里重新启动录音程序。"),
+            "zh-Hant": ("{app} 意外停止了", "請在 Orca 面板裡重新啟動錄音程式。"),
+            "ja": ("{app} が予期せず停止しました", "Orca のパネルから録音プログラムを再起動してください。"),
+        ],
     ]
+    /// Over and done with: "OK" in the menu puts these aside.
+    static let putAside: Set<String> = ["ended", "cut", "lost", "away", "crash"]
+    /// Each kind of notification under its own name: a later one does not take its place.
+    static func noteID(_ title: String) -> String { "deban-" + title }
 
     // The question about a meeting left running, where there is no window to answer it in.
     static let fromTheMenu: [String: String] = [
@@ -231,6 +295,8 @@ final class Orca: NSObject {
             let text = String(data: line, encoding: .utf8)
             if let text, text.hasPrefix("@deban "), let word = Word(rawValue: String(text.dropFirst(7))) {
                 found.append(word)
+            } else if let text, text.hasPrefix("@deban fault-") || text.hasPrefix("@deban mark-") {
+                faulted(String(text.dropFirst(7)))
             } else if !line.isEmpty {
                 try? FileHandle.standardError.write(contentsOf: line + Data([10]))
             }
@@ -263,14 +329,6 @@ final class Orca: NSObject {
         case .theirs: adopt()
         case .recording: showMark(true); indicate(true)
         case .idle: showMark(false); indicate(false)
-        case .awayEnglish, .awayChinese, .awayTraditional, .awayJapanese,
-             .endedEnglish, .endedChinese, .endedTraditional, .endedJapanese,
-             .heldEnglish, .heldChinese, .heldTraditional, .heldJapanese:
-            markLanguage(Self.language(of: word))
-            if let words = Self.notes[word] {
-                notify(words.title.replacingOccurrences(of: "{app}", with: Self.appName),
-                       words.body.replacingOccurrences(of: "{app}", with: Self.appName))
-            }
         case .beganEnglish, .beganChinese, .beganTraditional, .beganJapanese:
             markLanguage(Self.language(of: word))
             if let words = Self.began[word] { notify(words.title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
@@ -301,7 +359,7 @@ final class Orca: NSObject {
             content.title = title
             content.body = body
             content.sound = .default
-            center.add(UNNotificationRequest(identifier: "deban-still-there", content: content, trigger: nil))
+            center.add(UNNotificationRequest(identifier: Orca.noteID(title), content: content, trigger: nil))
         }
     }
 
@@ -311,10 +369,36 @@ final class Orca: NSObject {
     var markLanguage: (String) -> Void = { _ in }
     var soundWord: (Word) -> Void = { _ in }  // the app's to answer: only it asks macOS anything
     var questionPending: () -> Void = {}  // "keep recording" is offered in the mark's menu
+    /// The mark's warning: the line for its menu, nil when nothing is wrong; and whether
+    /// "OK" there puts it aside.
+    var showFault: (_ title: String?, _ putAside: Bool) -> Void = { _, _ in }
+    /// A "fault-..." or "mark-..." line, read off the service's output. A check takes it at once.
+    lazy var faulted: (String) -> Void = { [weak self] line in DispatchQueue.main.async { self?.warn(line) } }
+    private(set) var dead = false  // the service is gone, and this app stays only to say so
+
+    /// "fault-<code>-<language>": on the mark and in a notification. "mark-...": said already,
+    /// on the mark alone. "fault-none": nothing is wrong any more.
+    func warn(_ line: String) {
+        let parts = line.split(separator: "-", maxSplits: 2).map(String.init)
+        if parts.count == 2 && parts[1] == "none" { showFault(nil, false); return }
+        guard parts.count == 3, let words = Self.faults[parts[1]]?[parts[2]] else { return }
+        markLanguage(parts[2])
+        let title = words.title.replacingOccurrences(of: "{app}", with: Self.appName)
+        showFault(title, Self.putAside.contains(parts[1]))
+        if parts[0] == "fault" { notify(title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
+    }
+
+    /// The service ended though nobody asked it to, in a copy with no window to say so in.
+    func crashed() {
+        guard !dead else { return }
+        dead = true
+        warn("fault-crash-" + RecordingMark.preferred)
+    }
 
     /// The service has ended, however it ended: nothing is being recorded any more.
     func serviceGone() {
         showMark(false)
+        showFault(nil, false)
         indicate(false)
     }
 
@@ -516,26 +600,32 @@ final class Orca: NSObject {
 
 /// The mark in the menu bar while a meeting records or is paused, for every meeting. It asks
 /// nobody's leave, and nothing a connected app can send takes it down. Its menu ends the
-/// meeting and saves it, and answers "is it still going".
+/// meeting and saves it, and answers "is it still going". Where no window says what went
+/// wrong it turns into a warning with a line why, also with nothing recording.
 final class RecordingMark: NSObject {
     private var item: NSStatusItem?
     private var language = RecordingMark.preferred
     private var asked = false
+    private var recording = false
+    private var fault: (title: String, putAside: Bool)?
     var onEnd: () -> Void = {}
     var onStill: () -> Void = {}
+    var onSeen: () -> Void = {}
+    /// The item in the menu bar. A check gives none, and reads the menu.
+    var make: () -> NSStatusItem? = { NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength) }
 
-    private static var preferred: String {
+    static var preferred: String {
         let first = Locale.preferredLanguages.first ?? "en"
         if first.hasPrefix("zh-Hant") { return "zh-Hant" }
         return ["zh", "ja"].first { first.hasPrefix($0) } ?? "en"
     }
 
-    static func words(_ language: String) -> (meeting: String, end: String, still: String) {
+    static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String) {
         switch language {
-        case "zh": return ("会议进行中", "结束并保存", "继续录")
-        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄")
-        case "ja": return ("会議中", "終了して保存", "録音を続ける")
-        default: return ("Meeting in progress", "End and save", "Keep recording")
+        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了")
+        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了")
+        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる")
+        default: return ("Meeting in progress", "End and save", "Keep recording", "OK")
         }
     }
 
@@ -549,17 +639,24 @@ final class RecordingMark: NSObject {
         item?.menu = menu()
     }
 
-    private func menu() -> NSMenu {
+    func menu() -> NSMenu {
         let words = Self.words(language)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let title = menu.addItem(withTitle: "\(Orca.appName) · \(words.meeting)", action: nil, keyEquivalent: "")
+        let title = menu.addItem(withTitle: recording ? "\(Orca.appName) · \(words.meeting)" : Orca.appName,
+                                 action: nil, keyEquivalent: "")
         title.isEnabled = false
+        if let fault { menu.addItem(withTitle: fault.title, action: nil, keyEquivalent: "").isEnabled = false }
         menu.addItem(.separator())
-        if asked {
+        if recording && asked {
             menu.addItem(withTitle: words.still, action: #selector(still), keyEquivalent: "").target = self
         }
-        menu.addItem(withTitle: words.end, action: #selector(end), keyEquivalent: "").target = self
+        if recording {
+            menu.addItem(withTitle: words.end, action: #selector(end), keyEquivalent: "").target = self
+        }
+        if fault?.putAside == true {
+            menu.addItem(withTitle: words.seen, action: #selector(seen), keyEquivalent: "").target = self
+        }
         return menu
     }
 
@@ -571,19 +668,32 @@ final class RecordingMark: NSObject {
         onStill()
     }
 
+    @objc private func seen() { onSeen() }
+
     func show(_ on: Bool) {
-        guard on else {
+        recording = on
+        if !on { asked = false }
+        refresh()
+    }
+
+    func warn(_ title: String?, putAside: Bool) {
+        fault = title.map { ($0, putAside) }
+        refresh()
+    }
+
+    private func refresh() {
+        guard recording || fault != nil else {
             item.map { NSStatusBar.system.removeStatusItem($0) }
             item = nil
-            asked = false
             return
         }
-        guard item == nil else { return }
-        let made = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        made.button?.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: Orca.appName)
-        made.button?.toolTip = Orca.appName
-        made.behavior = []  // not one the person can drag out of the menu bar by mistake
-        made.menu = menu()
-        item = made
+        if item == nil {
+            item = make()
+            item?.behavior = []  // not one the person can drag out of the menu bar by mistake
+        }
+        item?.button?.image = NSImage(systemSymbolName: fault == nil ? "record.circle.fill" : "exclamationmark.triangle.fill",
+                                      accessibilityDescription: Orca.appName)
+        item?.button?.toolTip = fault.map { "\(Orca.appName): \($0.title)" } ?? Orca.appName
+        item?.menu = menu()
     }
 }
