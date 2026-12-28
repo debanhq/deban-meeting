@@ -114,6 +114,27 @@ def reply_system_prompt(instructions):
     return "\n\n".join(part for part in (instructions, user_name_rule(), no_commitment_rule()) if part)
 
 
+# Replies in other attitudes are made only where the user has a choice to make. Asked
+# to be positive about a question of fact, a model makes the fact up.
+KINDS_WITH_ATTITUDES = ("opinion", "request")
+REPLY_KIND = {
+    "en": 'After "reply_src" add "reply_kind": "opinion" (what the user thinks, which to choose, whether to go ahead), "request" (to do something not done yet, to help, or an invitation) or "fact" (all else: progress, time, cause, whether it is done, experience, asking to explain something, whether the user can hear, or in doubt). If any part asks for a fact, use "fact", "why do you think" included. "してもらえましたか" asks whether it was done (fact); "してもらえますか" is a request.',
+    "zh": '在 reply_src 之后加字段 "reply_kind"：opinion（问看法、选哪个、这样进行行不行）、request（请用户做还没做的事、帮忙，或邀请）、fact（其余：进展、时间、原因、做没做完、有无经验、请说明某事、听不听得清、拿不准）。只要有一处在问事实就填 fact，“你觉得为什么”也是。“～してもらえましたか”是问做没做完（fact），“～してもらえますか”是 request。',
+    "zh-Hant": '在 reply_src 之後加欄位 "reply_kind"：opinion（問看法、選哪個、這樣進行行不行）、request（請使用者做還沒做的事、幫忙，或邀請）、fact（其餘：進度、時間、原因、做沒做完、有無經驗、請說明某事、聽不聽得清楚、拿不準）。只要有一處在問事實就填 fact，「你覺得為什麼」也是。「～してもらえましたか」是問做沒做完（fact），「～してもらえますか」是 request。',
+    "ja": 'reply_src の後に "reply_kind" を加えてください：opinion（意見、どちらがよいか、進めてよいか）、request（まだしていないことの依頼、手伝いの依頼や誘い）、fact（それ以外：進み具合、時期、理由、済んだかどうか、経験、説明の依頼、聞こえるかの確認、判断に迷う場合）。一部でも事実を聞いていれば fact です（「なぜだと思いますか」も）。「してもらえましたか」は済んだかの確認なので fact、「してもらえますか」は request です。',
+}
+
+
+def reply_kind_field():
+    return REPLY_KIND.get(localization.language(), REPLY_KIND["en"])
+
+
+def offers_attitudes(data):
+    """Whether the answer says it is to an opinion or a request. Anything else, a missing
+    or unknown label included, gets the one reply."""
+    return str(data.get("reply_kind") or "").strip().lower() in KINDS_WITH_ATTITUDES
+
+
 def alert_limits():
     """Output tokens and seconds for judging one caption; more with an explanation."""
     return {"max_tokens": 1400, "timeout": 30.0} if explain.native_language() else {"max_tokens": 700, "timeout": 20.0}
@@ -278,6 +299,7 @@ class ReasoningEngine:
                        "Use context to determine whether the user is addressed.")
         src = src_name()
         system = reply_system_prompt(localization.localized_prompt("opportunity", _system_prompt(src), src=src))
+        system = f"{system}\n\n{reply_kind_field()}"
         native = explain.native_language()
         limits = alert_limits()
         judged = []
@@ -371,6 +393,8 @@ class ReasoningEngine:
 
     def _add_explanation(self, ev, data):
         ask, fields = self._explanation(data, ev["reply_src"])
+        if ev["replies"][ev["stance"]].get("only") and offers_attitudes(data):
+            fields = {**fields, "only": False}  # the label came after the part the alert went out with
         # The published alert is not edited: another thread may be sending it.
         if ask or fields:
             self._store_explanation(ev["iv_id"], ev["uid"], ask=ask, fields={ev["stance"]: fields})
@@ -548,6 +572,8 @@ class ReasoningEngine:
             stance = "neutral"
         replies = {stance: {"guide": answers.text(data, "reply_guide"), "guide_src": answers.text(data, "reply_guide_src"),
                             "src": answers.text(data, "reply_src"), "out": answers.text(data, "reply_out")}}
+        if not offers_attitudes(data):
+            replies[stance]["only"] = True  # stored with the reply: the card shows no attitude to choose
         ask_native, explained = self._explanation(data, replies[stance]["src"])
         replies[stance].update(explained)
         context = answers.strings(data, "context_points")
@@ -604,17 +630,24 @@ class ReasoningEngine:
     ADDRESSED_LANES = {"name", "name_fuzzy", "user_rule"}  # the user was spoken to, or asked to be told
 
     STYLES = {
-        "positive": "Positive and cooperative (agree or offer to help)",
+        "positive": "Positive and cooperative (agree, or be willing to help; no fact, date or promise of its own)",
         "neutral": "Neutral and factual (state what is known and what still needs to be confirmed)",
-        "negative": "Polite but clear disagreement (decline or request a delay)",
+        "negative": "Polite but clear disagreement (decline or request a delay; no reason or fact of its own)",
     }
 
     def stance_limits(self):
         """Output tokens and seconds for the replies in the other attitudes."""
         return (1800, 45.0) if explain.native_language() else (900, 25.0)
 
+    def _stands_alone(self, iv_id):
+        """Whether this alert was given its one reply, with no other attitude to come."""
+        row = db.query_one("SELECT stance, replies FROM interventions WHERE id=?", (iv_id,))
+        return bool(row and (json.loads(row["replies"] or "{}").get(row["stance"]) or {}).get("only"))
+
     def give_up_on_stances(self, iv_id, uid, reason=""):
         """Mark the attitudes that have no reply, so none is shown as still coming."""
+        if self._stands_alone(iv_id):
+            return
         replies = self._store_explanation(iv_id, uid, stances={style: {"failed": True} for style in self.STYLES})
         if reason and replies:  # also on those given up on already, at the time limit
             self._store_explanation(iv_id, uid, fields={style: {"reason": reason}
@@ -628,11 +661,12 @@ class ReasoningEngine:
             replies = json.loads(iv["replies"] or "{}")
         except Exception:
             replies = {}
+        grounds = self._grounds.pop(iv_id, "")
         missing = [s for s in self.STYLES if s not in replies or replies[s].get("failed")]
-        if not missing:
-            return replies
         have = iv["stance"] or next(iter(replies), "neutral")
         cur = replies.get(have, {})
+        if not missing or cur.get("only"):
+            return replies
         spec = "; ".join(f'"{s}": {self.STYLES[s]}' for s in missing)
         src = src_name()
         sys_p = (f"You are a meeting communication assistant. The meeting language is {src}. "
@@ -644,7 +678,6 @@ class ReasoningEngine:
         user_p = (f"Question: {iv['question_src'] or iv['question']}\n"
                   f"Existing ({have}) guidance: {cur.get('guide', '')}\nExisting example: {cur.get('src', '')}")
         # Without them the rule about where facts may come from would have nothing to point at.
-        grounds = self._grounds.pop(iv_id, "")
         if grounds:
             user_p = f"{grounds}\n\n{user_p}"
         native = explain.native_language()

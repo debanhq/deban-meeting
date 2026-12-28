@@ -75,7 +75,7 @@ def answer(system):
     if "RESPOND" in system:
         content = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "話者1", "question": MEETING["question"],
                    "context_points": [], "stance": "neutral", "situation": "question", "reply_guide": MEETING["guide"],
-                   "reply_src": MEETING["reply"], "why": MEETING["why"], "sources": {}}
+                   "reply_src": MEETING["reply"], "why": MEETING["why"], "sources": {}, "reply_kind": "request"}
         if "ask_native" in system:
             content.update(ask_native=NATIVE["ask"], reply_meaning=NATIVE["reply"], reply_ruby=MEETING["ruby"])
         return "alert", content
