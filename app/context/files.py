@@ -4,7 +4,7 @@ import pathlib
 import re
 
 from .. import config, db
-from . import textfile
+from . import rank, textfile
 
 log = logging.getLogger("context")
 
@@ -124,6 +124,8 @@ def retrieve(query: str, meeting_id=None, limit=4):
     """Excerpts for an AI request: from the documents selected for this meeting only.
 
     Nothing selected means nothing returned, whatever else the library holds.
+    The passages that go best with `query` come first within their priority. Each
+    carries the part of it that was found: `text` for the request, `snippet` for the card.
     """
     if not meeting_id:
         return []
@@ -133,25 +135,56 @@ def retrieve(query: str, meeting_id=None, limit=4):
                 (meeting_id,))}
     if not prio:
         return []
-    ids = db.fts_search("chunks_fts", query, limit=30, context_ids=list(prio))
-    rows = []
-    if ids:
-        ph = ",".join("?" * len(ids))
-        rows = db.query(f"""
-            SELECT k.id, k.text, k.context_id, c.name FROM context_chunks k
-            JOIN contexts c ON c.id = k.context_id
-            WHERE k.id IN ({ph})""", tuple(ids))
-    fts_order = {cid: i for i, cid in enumerate(ids or [])}
-    rows.sort(key=lambda r: (-prio.get(r["context_id"], -1), fts_order.get(r["id"], 999)))
-    rows = [dict(r) for r in rows[:limit]]
-    for r in rows:
-        r["priority"] = prio.get(r["context_id"], -1)
-    hit = {r["context_id"] for r in rows}
+    ph = ",".join("?" * len(prio))
+    chunks = db.query(f"""SELECT k.id, k.seq, k.text, k.context_id, c.name FROM context_chunks k
+                          JOIN contexts c ON c.id = k.context_id
+                          WHERE k.context_id IN ({ph}) ORDER BY k.context_id, k.seq""", tuple(prio))
+    ranked = rank.rank(query, [k["text"] for k in chunks])
+    floor = max((score for score, _ in ranked), default=0.0) * rank.MIN_SHARE
+    found = [(k, score, hits) for k, (score, hits) in zip(chunks, ranked) if score and score >= floor]
+    found.sort(key=lambda f: (-prio[f[0]["context_id"]], -f[1]))
+
+    rows, spans = [], []
+
+    def take(chunk, hits):
+        cid = chunk["context_id"]
+        start, shown = rank.window(chunk["text"], hits)
+        text = chunk["text"][start:start + rank.EXCERPT_CHARS]
+        at = chunk["seq"] * (CHUNK_CHARS - CHUNK_OVERLAP) + start
+        # Neighbouring chunks overlap: the same lines are not sent twice.
+        if any(c == cid and min(end, at + len(text)) - max(begin, at) > min(end - begin, len(text)) / 2
+               for c, begin, end in spans):
+            return
+        spans.append((cid, at, at + len(text)))
+        rows.append({"id": chunk["id"], "context_id": cid, "name": chunk["name"], "priority": prio[cid],
+                     "text": text, "snippet": chunk["text"][shown:shown + rank.SNIPPET_CHARS]})
+
+    best = max(found, key=lambda f: f[1], default=None)
+    if best:
+        # A weaker match in a higher priority does not push the best one out.
+        take(best[0], best[2])
+    for chunk, _score, hits in found:
+        if len(rows) >= limit:
+            break
+        take(chunk, hits)
+    order = {f[0]["id"]: i for i, f in enumerate(found)}
+    rows.sort(key=lambda r: order[r["id"]])
+    if len(rows) < limit:
+        # Room left goes to what the search of whole words finds, as before: in
+        # English it also finds passages that share only a word of little weight.
+        by_id = {k["id"]: k for k in chunks}
+        more = [by_id[i] for i in db.fts_search("chunks_fts", query, limit=30, context_ids=list(prio)) if i in by_id]
+        taken = {r["id"] for r in rows}
+        for chunk in sorted(more, key=lambda k: -prio[k["context_id"]]):
+            if len(rows) >= limit:
+                break
+            if chunk["id"] not in taken:
+                take(chunk, [])
+    used = {r["context_id"] for r in rows}
     for cid, p in prio.items():
-        if p == 2 and cid not in hit:
-            k = db.query_one("""SELECT k.id, k.text, k.context_id, c.name FROM context_chunks k
-                                JOIN contexts c ON c.id = k.context_id
-                                WHERE k.context_id=? ORDER BY k.seq LIMIT 1""", (cid,))
-            if k:
-                rows.append({**dict(k), "priority": 2})
-    return rows[:max(limit, limit + 2)]
+        if p == 2 and cid not in used:
+            own = [(score, -k["seq"], k, hits) for k, (score, hits) in zip(chunks, ranked) if k["context_id"] == cid]
+            if own:
+                _score, _seq, chunk, hits = max(own, key=lambda o: o[:2])
+                take(chunk, hits)
+    return rows[:limit + 2]

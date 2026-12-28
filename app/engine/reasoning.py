@@ -322,7 +322,7 @@ class ReasoningEngine:
                 c = chunks[i]
                 seen.add(c["context_id"])
                 mats.append({"id": c["context_id"], "name": c["name"],
-                             "snippet": (c["text"] or "")[:120]})
+                             "snippet": c.get("snippet") or (c["text"] or "")[:120]})
         utts = []
         uids = []
         for u in answers.listed(src, "utterances"):
