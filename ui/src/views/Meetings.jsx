@@ -7,7 +7,7 @@ import DayList, { Row, clockOf } from '../components/DayList.jsx'
 import StartPanel from '../components/StartPanel.jsx'
 import PillSelect from '../components/PillSelect.jsx'
 import { IcSearch, IcSort } from '../components/Icons.jsx'
-import { dateLocale, dayKey, searchRange } from '../days.js'
+import { dayKey, shortDate } from '../days.js'
 import History from './History.jsx'
 
 // The page the window opens on: the calendar and the record button beside the meetings,
@@ -31,14 +31,16 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
   useEffect(() => { if (openId) { setSel(openId); onOpened && onOpened() } }, [openId])
   useEffect(() => { setSel(null) }, [homeTick])
 
+  // A search is of every meeting: no day is chosen while there are words, and the one
+  // that was comes back when they are cleared.
+  const searching = q.trim() !== ''
+  const chooseDay = (key) => { setQ(''); setDay(key) }
   useEffect(() => {
     if (!q.trim()) { setHits(null); return }
-    let current = true  // an answer for another day or other words is dropped
-    const [from, to] = searchRange(day)
-    const within = (from === null ? '' : `&from=${from}`) + (to === null ? '' : `&to=${to}`)
-    const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}${within}`).then((r) => { if (current) setHits(r) }), 300)
+    let current = true  // an answer for other words is dropped
+    const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}`).then((r) => { if (current) setHits(r) }), 300)
     return () => { current = false; clearTimeout(t) }
-  }, [q, day, histTick])
+  }, [q, histTick])
 
   const starMtg = async (m) => {
     await post(`/meeting/${m.id}/star`, { starred: !m.starred })
@@ -56,12 +58,11 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
   }
   // Whatever day is being looked at, a meeting recorded is one of today.
   const start = (options) => {
-    setDay(null)
+    chooseDay(null)
     setMonth(thisMonth())
     return ctl.start(options)
   }
 
-  const date = new Intl.DateTimeFormat(dateLocale(lang), { month: 'numeric', day: 'numeric' })
   const sorts = [
     { value: 'newest', label: T('sortNewest') },
     { value: 'oldest', label: T('sortOldest') },
@@ -84,7 +85,8 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
               <input aria-label={T('searchPh')} value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
           </div>
-          <MonthCalendar lang={lang} meetings={list} month={month} onMonth={setMonth} selected={day} onSelect={setDay} />
+          <MonthCalendar lang={lang} meetings={list} month={month} onMonth={setMonth} searching={searching}
+                         selected={searching ? null : day} onSelect={chooseDay} />
           {mode === 'idle'
             ? <StartPanel onStart={start} starting={ctl.starting} llmOn={llmOn} llmError={llmError} llmLocal={llmLocal} aiPending={aiPending} />
             : <button type="button" className="back-live" onClick={onShowLive}><span className={'rec-dot' + (paused ? ' off' : '')} />{T(paused ? 'paused' : 'listening')}</button>}
@@ -98,7 +100,7 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
           )}
           {hits !== null && hits.map((h, i) => (
             <Row key={'h' + i} m={{ ...h, title: h.title || `#${h.meeting_id}` }} id={h.meeting_id} onOpen={(id) => { setQ(''); setSel(id) }}
-                 when={`${date.format(new Date(h.started_at * 1000))} ${clockOf(h.started_at, lang)}`}
+                 when={`${shortDate(h.started_at, lang)} ${clockOf(h.started_at, lang)}`}
                  sub={h.snippet ? <div className="s">{h.snippet}</div> : null} />
           ))}
           {hits === null && <DayList meetings={list} sort={sort} day={day} month={dayKey(month).slice(0, 7)} lang={lang} onOpen={setSel}

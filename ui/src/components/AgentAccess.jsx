@@ -49,11 +49,12 @@ export default function AgentAccess() {
         <span id="agent-access-name">{words.name}</span>
         <label className="switch">
           <input type="checkbox" checked={on} disabled={asked !== null} onChange={turn}
-            aria-labelledby="agent-access-name" aria-describedby={on ? 'agent-access-note' : undefined} />
+            aria-labelledby="agent-access-name" aria-describedby="agent-access-note" />
           <span className="tr" />
         </label>
       </div>
-      {on && <div className="hint agent-note" id="agent-access-note" role="status">{words.on}</div>}
+      {/* Said before the switch is turned on, as well as while it is. */}
+      <div className="hint agent-note" id="agent-access-note">{words.on}</div>
       {on && state.problem === 'move' && <div className="hint warn agent-note" role="alert">{words.move}</div>}
       {on && state.commands?.claude && (
         <div className="agent-copies">

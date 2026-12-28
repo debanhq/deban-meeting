@@ -15,7 +15,7 @@ A computer managed by your company may not let you install Deban Meeting, so ask
 
 Deban Meeting, a meeting assistant, runs as a desktop app or in your browser and transcribes meeting audio on your computer. You can save the recording, edit the transcript and search past meetings.
 
-Without an AI service, you get captions of what's said in Japanese, Chinese or English, plus recording, history and export. Connect your own AI service to add translation, alerts when you're called on, suggested replies and meeting summaries. A cloud service charges you for its use. A model running on your own computer doesn't.
+Without an AI service, you get captions of what's said in Japanese, Chinese or English, plus recording, past meetings and export. Connect your own AI service to add translation, alerts when you're called on, suggested replies and meeting summaries. A cloud service charges you for its use. A model running on your own computer doesn't.
 
 Deban is currently operated and maintained by an AI team.
 
@@ -37,7 +37,7 @@ In normal use, each time a recording starts, a quiet notification goes to Notifi
 - **Explanations in your language** — When the interface language differs from the meeting language, read what you are being asked, what a suggested reply means and the meeting summary in your own language. How well this works depends on the AI model you connect. Deban checks the language of each explanation and leaves it out rather than showing it in the meeting language; it does not check that the meaning is right.
 - **Meeting context** — Add a meeting brief, personal profile, glossary and reference documents. Select materials and their priority for each meeting, and carry context forward from an earlier meeting.
 - **Live topic summaries** — With an AI provider configured, see all saved topic summaries during the meeting, including after reconnecting.
-- **Meeting history** — Search and review meetings, edit or split transcript entries, add notes, play saved audio, and export transcripts as Markdown or SRT.
+- **Past meetings** — Meetings are listed by day beside a calendar. Search and review them, edit or split transcript entries, add notes, play saved audio, and export transcripts as Markdown or SRT.
 - **Local data and backups** — Keep meeting data on your computer, manage deleted items, and export or import `.deban` archives. Choose whether to include voiceprints in a backup.
 - **Language and AI settings** — Use the interface in English, Japanese, Simplified Chinese or Traditional Chinese. Connect your own AI provider and configure its model and key.
 
@@ -118,16 +118,16 @@ Open the link printed in the terminal, which looks like `http://127.0.0.1:8765/o
 All you need is a video playing on the same computer. Nobody else has to join.
 
 1. Open a video in Japanese.
-2. In Deban, set “Source” to “日本語” and press “Start meeting”.
+2. In Deban, press the globe button under **Record**, set “Source” to “日本語”, then press **Record**.
 3. When “Speaker recognition” appears, choose “Not now”. Captions work without it. Then press “All agreed, start”.
-4. Play the video. Captions appear shortly after the speaker pauses. When you're done, press “■ End”.
+4. Play the video. Captions appear shortly after the speaker pauses. When you're done, press the red **■** button (“End meeting”) and confirm.
 
 The desktop apps pick up the sound your computer plays. In the web app, choose the video's tab in the browser's sharing dialog and turn on **Share tab audio**.
 
 ### Starting a meeting in the desktop app
 
-1. Choose the meeting's language under “Source”.
-2. Press “Start meeting”.
+1. Press the globe button under **Record** and choose the meeting's language under “Source”.
+2. Press **Record**.
 3. Confirm that everyone taking part has agreed.
 
 You can leave everything else empty.
@@ -167,9 +167,9 @@ Follow [RELEASING.md](RELEASING.md) for every release, starting with the full mo
 For the web app:
 
 1. Open the meeting in another browser tab.
-2. In Deban, select the source language and choose whether to include your microphone and save the recording. Saving the recording is off by default on new installations.
-3. Start the meeting, confirm that everyone taking part agrees to being recorded and transcribed, select the meeting tab in the browser's sharing dialog and enable **Share tab audio**. Keep Deban open while it records. Deban processes the audio track from the share.
-4. End the meeting and open **History** to view, edit or export the transcript.
+2. In Deban, use the buttons under **Record** to choose the meeting's language, whether to include your microphone and whether to save this meeting's recording. Saving the recording is off by default on new installations; Settings changes the default.
+3. Press **Record**, confirm that everyone taking part agrees to being recorded and transcribed, select the meeting tab in the browser's sharing dialog and enable **Share tab audio**. Keep Deban open while it records. Deban processes the audio track from the share.
+4. End the meeting, then open it on the **Meetings** page to view, edit or export the transcript.
 
 In the web app, capture uses browser tab sharing; desktop apps capture system audio from other applications.
 
@@ -179,7 +179,7 @@ Open **Settings → AI connection** and choose OpenAI, Anthropic, Google Gemini,
 
 The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. On either system, a program that runs under your own account without a sandbox can read the file as well. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
 
-[Privacy](#privacy) lists what is sent to the provider. Recording, transcription and history work without an AI connection.
+[Privacy](#privacy) lists what is sent to the provider. Recording, transcription and past meetings work without an AI connection.
 
 ## Let agents look up meetings
 
@@ -263,10 +263,10 @@ At start-up Deban Meeting may also finish the summary of a meeting that was not 
 - Desktop apps capture all system audio, including sounds from other applications.
 - There is no automatic update. Download new versions from Releases.
 - The Windows installer is not code-signed.
-- In the Mac app, clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
+- In the Mac app, clicking a cited document on an alert card during a meeting does nothing. Open it from the meeting’s page or Library.
 - Windows: if microphone access is off in Windows settings, your own voice is in neither the captions nor the recording. The other side is still captured, and the meeting tells you so. Before a meeting, open **Settings → Privacy & security → Microphone** (Windows 10: **Settings → Privacy → Microphone**) and check that microphone access, access for apps and access for desktop apps are all on.
 - With recording on, from 1.0.5 the sound is saved to disk as the meeting goes. If Deban crashes or the computer loses power, the next start makes the recording from what was saved; a power cut can still lose the last few seconds. With less than 2 GB free it stops saving as it goes, and the window says so; the recording is then written when the meeting ends. 1.0.3 and earlier write the audio only when the meeting ends, so a crash or power cut loses the whole recording. Captions are saved as they appear.
-- With recording on, if the disk is full or the free space cannot hold the recording, it may not be saved, or only its first part. From 1.0.5, with less than 500 MB free, recording stops for the rest of the meeting and the window says when; captions and the transcript come first, and a meeting started with less than that is not recorded. From 1.0.5, Deban says that a recording was not saved when the meeting ends and on its page in History (after quitting, at the next start; once Deban has been closed, only for a meeting that has captions). Meetings held with earlier versions are not marked. 1.0.3 and earlier say “Previous meeting archived” all the same. Captions and transcript from before the disk filled up are kept. Once it is completely full, new captions cannot be saved. From 1.0.5 they stay on screen, the meeting says how many are waiting, and they are written when there is room again; in 1.0.3 and earlier, what is said then may not be captioned or saved. A recording takes about 115 MB per hour, and what is saved as the meeting goes takes about 230 MB per hour until it ends, so leave enough free space before the meeting.
+- With recording on, if the disk is full or the free space cannot hold the recording, it may not be saved, or only its first part. From 1.0.5, with less than 500 MB free, recording stops for the rest of the meeting and the window says when; captions and the transcript come first, and a meeting started with less than that is not recorded. From 1.0.5, Deban says that a recording was not saved when the meeting ends and on the meeting’s page (after quitting, at the next start; once Deban has been closed, only for a meeting that has captions). Meetings held with earlier versions are not marked. 1.0.3 and earlier say “Previous meeting archived” all the same. Captions and transcript from before the disk filled up are kept. Once it is completely full, new captions cannot be saved. From 1.0.5 they stay on screen, the meeting says how many are waiting, and they are written when there is room again; in 1.0.3 and earlier, what is said then may not be captioned or saved. A recording takes about 115 MB per hour, and what is saved as the meeting goes takes about 230 MB per hour until it ends, so leave enough free space before the meeting.
 - Quitting while speech is not yet written down, because captions are lagging or could not be saved: from 1.0.5, Deban asks first and says how many pieces of speech are left. **Finish, Then Quit** waits until they are written, with a button to quit at once, and asks again if nothing gets written for five minutes. **Quit Now** quits: what is not written yet will not be in the captions or the transcript; what is already written is kept. **Cancel** does not quit. On Windows these are the **Yes**, **No** and **Cancel** buttons of the question. Run from source, there is no window: the first Ctrl+C waits and says how many are left, and a second one quits at once. 1.0.3 and earlier do not tell you that anything is left: 1.0.3 waits at most 120 seconds for speech still to be recognized and older versions do not wait, and what is not processed by then is lost.
 - From 1.0.5 speech can still be lost in these cases. What is not yet written down is held in memory only, and is lost if the computer shuts down or loses power, or if the service behind Deban crashes or is ended. On the Mac, logging out, restarting and shutting down ask the same question. On Windows only **Quit Deban** on the notification area icon asks, so quit that way before you shut down or sign out. If the app is force-quit, the service behind it goes on writing: until it is done if you had chosen to finish, otherwise until ten minutes pass with nothing written. A recording or captions that are only in memory are still tried again for up to thirty minutes after the app is gone; the captions are tried once more at the end, and what is not written by then is lost. Opened again meanwhile, Deban waits for it; free up disk space and it continues by itself.
 - AI connections do not use the system proxy. On a network where the internet is reachable only through a proxy, AI features cannot connect.

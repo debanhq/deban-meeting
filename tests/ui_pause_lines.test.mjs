@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { withPauses } from '../ui/src/pauseLines.js'
+import { meetingSeconds, withPauses } from '../ui/src/pauseLines.js'
 import { STATUS_STRINGS } from '../ui/src/statusStrings.js'
 
 const line = (uid, off) => ({ uid, off })
@@ -38,4 +38,14 @@ test('both places that show a meeting give the record its pauses', () => {
   assert.match(source('views/History.jsx'), /pauses=\{filter\.trim\(\) \? \[\] : pauses\}/)
   assert.match(source('views/Live.jsx'), /<Transcript utterances=\{utts\} pauses=\{pauses\}/)
   assert.match(source('App.jsx'), /if \('pauses' in ev\) setPauses\(ev\.pauses \|\| \[\]\)/)
+})
+
+test('a paused meeting has run up to where the pause began, whenever its page is opened', () => {
+  const pauses = [{ at: 12, from: 112, to: 160 }, { at: 50.4, from: 198.4, to: null }]
+  assert.equal(meetingSeconds('paused', 148, pauses, 900), 50.4)
+  assert.equal(meetingSeconds('recording', 148, [pauses[0]], 200), 52)
+  // Not known yet: the page keeps what it had.
+  assert.equal(meetingSeconds('paused', 148, [], 900), null)
+  assert.equal(meetingSeconds('recording', null, [], 900), null)
+  assert.equal(meetingSeconds('idle', 148, pauses, 900), null)
 })

@@ -19,24 +19,17 @@ export function dayGroups(meetings) {
   return [...groups.values()]
 }
 
-// [from, to) of a day in epoch seconds. Built from the next date, not by adding
-// 24 hours: a day with a clock change is shorter or longer.
-export function dayRange(key) {
-  const [y, m, d] = key.split('-').map(Number)
-  return [new Date(y, m - 1, d).getTime() / 1000, new Date(y, m - 1, d + 1).getTime() / 1000]
-}
-
 const LOCALES = { zh: 'zh-CN', 'zh-Hant': 'zh-TW', ja: 'ja-JP', en: 'en-US' }
 export const dateLocale = (lang) => LOCALES[lang] || 'en-US'
 
 // The heading of a day: the day of the month and of the week. The month comes with it
 // only when it is not `month` (YYYY-MM, the one the calendar shows), and the year only
-// when it is not this one.
+// when it is not this one, and then the month with it: a year and a day alone is no date.
 export function dayLabel(key, lang, month = null, now = new Date()) {
   const [y, m, d] = key.split('-').map(Number)
   const date = new Date(y, m - 1, d)
   const locale = dateLocale(lang)
-  const bare = month === key.slice(0, 7)
+  const bare = month === key.slice(0, 7) && y === now.getFullYear()
   if (lang === 'zh' || lang === 'zh-Hant') {
     const week = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date)
     return `${y === now.getFullYear() ? '' : `${y}年`}${bare ? '' : `${m}月`}${d}日 ${week}`
@@ -47,12 +40,18 @@ export function dayLabel(key, lang, month = null, now = new Date()) {
   }).format(date)
 }
 
+// The date on a row that no day heading stands over: the month and day, and the year
+// when it is not this one.
+export function shortDate(seconds, lang, now = new Date()) {
+  const date = new Date(seconds * 1000)
+  return new Intl.DateTimeFormat(dateLocale(lang), {
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }), month: 'numeric', day: 'numeric',
+  }).format(date)
+}
+
 // A chosen day lists that day alone; with none chosen it is today, and everything
 // from today back.
 export const onDay = (meetings, day) => day ? meetings.filter((m) => dayOf(m.started_at) === day) : meetings
-
-// The same, as the range a search is confined to: [from, to), either end open.
-export const searchRange = (day) => day ? dayRange(day) : [null, null]
 
 // How many meetings, and their minutes, among those `match` takes.
 export function tally(meetings, match) {
