@@ -21,10 +21,13 @@ pub struct BackendPaths {
 }
 
 /// Resolve python + approot for production (bundled resources) or development (repo .venv).
+/// A release build runs what it carries and nothing else: neither variables nor the folder
+/// it was started in name another.
 pub fn resolve_paths(resource_dir: &Path, repo_hint: Option<&Path>) -> Result<BackendPaths, String> {
     let log_path = log_file_path()?;
 
-    // Explicit overrides for debugging / CI.
+    // Explicit overrides for debugging.
+    #[cfg(debug_assertions)]
     if let (Ok(py), Ok(root)) = (std::env::var("DEBAN_PYTHON"), std::env::var("DEBAN_APPROOT")) {
         return Ok(BackendPaths {
             python: PathBuf::from(py),
@@ -60,48 +63,64 @@ pub fn resolve_paths(resource_dir: &Path, repo_hint: Option<&Path>) -> Result<Ba
     }
 
     // Dev layout: repo root with .venv + main.py
-    let candidates: Vec<PathBuf> = {
-        let mut v = Vec::new();
-        if let Some(h) = repo_hint {
-            v.push(h.to_path_buf());
-        }
-        if let Ok(cwd) = std::env::current_dir() {
-            v.push(cwd.clone());
-            v.push(cwd.join(".."));
-        }
-        // cargo run from src-tauri/
-        v.push(PathBuf::from(".."));
-        v.push(PathBuf::from("../.."));
-        v
-    };
-
-    for root in candidates {
-        let root = root.canonicalize().unwrap_or(root);
-        let py = root.join(".venv/Scripts/python.exe");
-        let main = root.join("main.py");
-        if py.is_file() && main.is_file() {
-            return Ok(BackendPaths {
-                python: py,
-                app_root: root,
-                log_path,
-            });
-        }
+    #[cfg(debug_assertions)]
+    if let Some((python, app_root)) = checkout(repo_hint) {
+        return Ok(BackendPaths {
+            python,
+            app_root,
+            log_path,
+        });
     }
+    #[cfg(not(debug_assertions))]
+    let _ = repo_hint;
 
     Err(format!(
         "backend not found.\n\
-         Expected bundled resources under:\n  {}\n\
-         or a repo checkout with .venv\\Scripts\\python.exe and main.py.\n\
-         Or set DEBAN_PYTHON and DEBAN_APPROOT.",
+         Expected bundled resources under:\n  {}",
         resource_dir.join("backend").display()
     ))
 }
 
+/// A checkout to run from, for a debug build.
+#[cfg(debug_assertions)]
+fn checkout(repo_hint: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
+    let mut candidates = Vec::new();
+    if let Some(h) = repo_hint {
+        candidates.push(h.to_path_buf());
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.clone());
+        candidates.push(cwd.join(".."));
+    }
+    // cargo run from src-tauri/
+    candidates.push(PathBuf::from(".."));
+    candidates.push(PathBuf::from("../.."));
+    candidates.into_iter().find_map(|root| {
+        let root = root.canonicalize().unwrap_or(root);
+        let py = root.join(".venv/Scripts/python.exe");
+        (py.is_file() && root.join("main.py").is_file()).then_some((py, root))
+    })
+}
+
+/// A folder of this account's, as Windows has it, not as this app was started with it.
+#[cfg(windows)]
+fn account_folder(name: &str) -> Option<PathBuf> {
+    crate::service_env::system_environment()
+        .ok()?
+        .into_iter()
+        .find(|(entry, _)| entry.to_str().is_some_and(|entry| entry.eq_ignore_ascii_case(name)))
+        .map(|(_, value)| PathBuf::from(value))
+}
+
+#[cfg(not(windows))]
+fn account_folder(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from)
+}
+
 fn log_file_path() -> Result<PathBuf, String> {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::var("APPDATA").map(PathBuf::from))
-        .map_err(|_| "LOCALAPPDATA / APPDATA not set".to_string())?;
+    let base = account_folder("LOCALAPPDATA")
+        .or_else(|| account_folder("APPDATA"))
+        .ok_or_else(|| "LOCALAPPDATA / APPDATA not set".to_string())?;
     // The folder the launcher already uses. %LOCALAPPDATA%\Deban belongs to the
     // Deban released before November 2026, which keeps meetings there.
     let dir = base.join("Deban-Desktop").join("logs");
@@ -255,6 +274,11 @@ impl Backend {
         // readable .py files.  Keep the source entrypoint for `-Dev` runs.
         let entrypoint = if paths.app_root.join("main.pyc").is_file() { "main.pyc" } else { "main.py" };
         let mut cmd = Command::new(&paths.python);
+        // The service's environment is made here, not inherited: see service_env.rs. The
+        // embedded python's own folder comes first on its PATH.
+        #[cfg(windows)]
+        crate::service_env::apply(&mut cmd, paths.python.parent().map(|bin| bin.as_os_str().to_owned()))
+            .map_err(|e| format!("environment of the local service: {e}"))?;
         cmd.arg("-u")
             .arg(entrypoint)
             .current_dir(&paths.app_root)
@@ -278,15 +302,6 @@ impl Backend {
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        // Prefer the embedded python's own DLLs / scripts on PATH.
-        if let Some(bin) = paths.python.parent() {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let mut new_path = bin.as_os_str().to_owned();
-            new_path.push(";");
-            new_path.push(&path);
-            cmd.env("PATH", new_path);
         }
 
         let mut child = cmd

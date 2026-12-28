@@ -42,6 +42,11 @@ jobs:
           rustc --edition 2021 --test src-tauri/src/quit.rs -o "$env:RUNNER_TEMP\quit_test.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP\quit_test.exe"
+      - name: Test what the service is started with
+        run: |
+          rustc --edition 2021 --test src-tauri/src/service_env.rs -o "$env:RUNNER_TEMP\service_env_test.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\service_env_test.exe"
       - name: Build Windows installer
         shell: pwsh
         run: ./scripts/build-windows.ps1

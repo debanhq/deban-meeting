@@ -14,10 +14,18 @@ assert.ok(process.env.CI, 'refusing to install on a machine that is not a CI run
 const root = resolve(import.meta.dirname, '../..')
 const { chromium } = createRequire(join(root, 'ui/package.json'))('playwright')
 const work = join(process.env.RUNNER_TEMP, 'deban-installed')
-const data = join(work, 'data')
 const out = join(work, 'out')
-for (const dir of [data, out]) mkdirSync(dir, { recursive: true })
-const env = { ...process.env, MC_DATA_DIR: data }
+const planted = join(work, 'planted')
+const elsewhere = join(work, 'elsewhere')
+for (const dir of [out, planted]) mkdirSync(dir, { recursive: true })
+// The meeting below goes into this account's usual data folder.
+const seeding = { ...process.env }
+delete seeding.MC_DATA_DIR
+// What the installed app is started with besides. The service is to get none of it: it
+// would then look for its data elsewhere, run the planted file, or not start at all.
+writeFileSync(join(planted, 'sitecustomize.py'), `open(${JSON.stringify(join(planted, 'ran'))}, 'w').close()\n`)
+const env = { ...process.env, MC_DATA_DIR: elsewhere, PYTHONPATH: planted, PYTHONHOME: planted,
+  DEBAN_PYTHON: join(planted, 'python.exe'), DEBAN_APPROOT: planted }
 const step = (text) => console.log('ok -', text)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function until(read, want, what, seconds = 60) {
@@ -48,7 +56,7 @@ with wave.open(str(audio), "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(16000 * 2 * 3))
 db.insert("audio_segments", {"meeting_id": mid, "path": str(audio), "start_off": 0, "duration": 3})
 db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (str(audio), mid))
-`], { cwd: root, env, stdio: 'inherit' })
+`], { cwd: root, env: seeding, stdio: 'inherit' })
 
 const bundle = join(root, 'src-tauri/target/release/bundle/nsis')
 const installer = readdirSync(bundle).find((f) => f.endsWith('.exe'))
@@ -158,6 +166,9 @@ try {
   assert.equal(app.exitCode, null, 'closing the window ended the program')
   assert.equal((await read('/api/status')).version, status.version)
   step(`closing the window keeps ${name} and its backend running`)
+  assert.equal(existsSync(join(planted, 'ran')), false, 'a file named by the environment was run')
+  assert.equal(existsSync(elsewhere), false, 'a data folder named by the environment was used')
+  step('nothing named by the environment the app was started with reached its service')
   console.log('all passed')
 } catch (error) {
   spawnSync('powershell', ['-NoProfile', '-File', join(import.meta.dirname, 'screenshot.ps1'), join(work, 'failure.png')])

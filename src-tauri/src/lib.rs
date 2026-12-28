@@ -1,5 +1,7 @@
 mod backend;
 mod quit;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod service_env;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
