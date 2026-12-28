@@ -2468,7 +2468,7 @@ class Pipeline:
         unsure = {u["id"] for u in utts if u["unsure"]}
         if unsure:
             parts.append(self._unsure_note())
-        code = config.title_language()
+        code = config.ai_title_language()
         title_lang = "Traditional Chinese" if code == "zh-Hant" else LANG_NAMES.get(code[:2], "the meeting language")
         system = localization.localized_prompt("final", FINAL_SYS_TMPL, out=out_name(), src=self.src_lang_name(mid),
                                                title_lang=title_lang)

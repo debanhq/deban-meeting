@@ -1181,6 +1181,8 @@ class Connector:
         says they have just agreed where the app shows it ("agreed")."""
         from . import server
         from .pipeline import pipeline
+        # With no meeting language chosen yet it is Deban's window that asks, whatever the app says.
+        agreed = agreed and not config.language_unchosen()
         with self.lock:
             self._expire()
             if store.key(connection_id) is None:  # disconnected since the signature was checked

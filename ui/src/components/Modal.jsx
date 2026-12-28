@@ -10,6 +10,7 @@ export const modal = {
   confirm: (opts) => new Promise((resolve) => _open({ type: 'confirm', ...opts, resolve })),
   consent: (opts) => new Promise((resolve) => _open({ type: 'consent', ...opts, resolve })),
   form: (opts) => new Promise((resolve) => _open({ type: 'form', ...opts, resolve })),
+  language: (opts) => new Promise((resolve) => _open({ type: 'language', ...opts, resolve })),
   choose: (opts) => new Promise((resolve) => _open({ type: 'choose', ...opts, resolve })),
   split: (opts) => new Promise((resolve) => _open({ type: 'split', ...opts, resolve })),
 }
@@ -154,6 +155,21 @@ export function ModalHost() {
               ))}
             </div>
           )}
+        </div>
+      </>
+    )
+  }
+
+  if (m.type === 'language') {
+    // One press answers; Escape or the backdrop chooses nothing.
+    return (
+      <>
+        <div className="iv-backdrop" style={{ zIndex: 120 }} onClick={dismiss} />
+        <div className="modal language-dialog" role="dialog" aria-modal="true" aria-labelledby="language-title" data-consent="language">
+          <div className="m-title" id="language-title">{m.title}</div>
+          <div className="language-choices">
+            {m.options.map((o) => <button key={o.name} lang={o.lang} onClick={() => close(o)}>{o.name}</button>)}
+          </div>
         </div>
       </>
     )

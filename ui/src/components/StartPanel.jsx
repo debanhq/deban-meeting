@@ -24,14 +24,20 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
   const [translate, setTranslate] = useState(true)
   const [srcLang, setSrcLang] = useState('ja')
   const [outLang, setOutLang] = useState('zh')
+  // Nothing is shown as the meeting's language while none has been chosen or found.
+  const showLanguages = (c) => {
+    if (!c) return
+    setSrcLang(c.first_lang === 'none' ? '' : c.src_lang)
+    setOutLang(c.out_lang)
+  }
   useEffect(() => { api('/settings').then((c) => {
     if (!c) return
     setTranslate(c.translate_default !== false)
-    setSrcLang(c.src_lang)
-    setOutLang(c.out_lang)
+    showLanguages(c)
     setMic(c.mic_enabled !== false)
   }) }, [])
   const saveLanguage = (patch) => {
+    if (!srcLang && patch.src_lang) patch = { ...patch, out_lang: patch.src_lang }  // the first choice, as the system would have been
     if (patch.src_lang) setSrcLang(patch.src_lang)
     if (patch.out_lang) setOutLang(patch.out_lang)
     post('/settings', patch)
@@ -60,7 +66,10 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     api('/settings').then((c) => setRecord(!!(c || {}).record_audio))
     api('/speakers').then((l) => setPeople(l || []))
     // What it says must be what the meeting will do, whoever changed the setting.
-    const changed = ({ detail }) => { if ('record_audio' in detail) setRecord(!!detail.record_audio) }
+    const changed = ({ detail }) => {
+      if ('record_audio' in detail) setRecord(!!detail.record_audio)
+      if ('src_lang' in detail) api('/settings').then(showLanguages)
+    }
     window.addEventListener('deban-settings', changed)
     return () => window.removeEventListener('deban-settings', changed)
   }, [])
@@ -251,6 +260,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
           <div className="pop-row">
             <span>{T('langSrc')}</span>
             <select aria-label={T('langSrc')} value={srcLang} onChange={(e) => saveLanguage({ src_lang: e.target.value })}>
+              {!srcLang && <option value="">—</option>}
               <option value="en">English</option><option value="ja">日本語</option>
               <option value="zh">{T('langChinese')}</option>
             </select>

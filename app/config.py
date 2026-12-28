@@ -1,6 +1,8 @@
 import json
+import locale
 import os
 import pathlib
+import sqlite3
 import sys
 import threading
 import time
@@ -36,6 +38,11 @@ DEFAULTS = {
     "port": 8765,
     "src_lang": "ja",
     "out_lang": "zh",
+    # Settled once, for whichever of the two above is not stored: the system's language where
+    # nothing has been recorded yet; "none" where Deban has no such language, and the person is
+    # then asked before the first meeting; "kept" where meetings were recorded under the two
+    # above, which are not changed under them.
+    "first_lang": "",
     "max_spk": 0,
     "record_audio": False,
     "translate_default": True,
@@ -101,15 +108,50 @@ def _keep_previous_defaults():
             if not path.exists():
                 # Without a settings file the languages follow the system; keep
                 # them that way now that one is about to exist.
-                language = _system_lang()
-                if language:
-                    stored["src_lang"] = "zh" if language.startswith("zh") else language
-                    stored["out_lang"] = language
+                # As that version read it: the desktop apps had no locale to read and recorded Japanese.
+                stored.update(_meeting_languages(_language_of(locale.getlocale()[0] or "")))
             stored["record_audio"] = True
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(stored, ensure_ascii=True, indent=2), encoding="utf-8")
             temp.replace(path)
     marker.write_text(json.dumps({"checked_by": "1.0.3"}), encoding="utf-8")
+
+
+def _meeting_languages(language):
+    if not language:
+        return {}
+    return {"src_lang": "zh" if language.startswith("zh") else language, "out_lang": language}
+
+
+def _has_meetings():
+    path = DATA_DIR / "database.sqlite"
+    if not path.exists():
+        return False
+    try:
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+        try:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meetings'").fetchone():
+                return False
+            return db.execute("SELECT 1 FROM meetings LIMIT 1").fetchone() is not None
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return True  # in doubt, one that has been recording
+
+
+def _settle_first_language(stored, readable):
+    """Once, and written down: the settings file holds other things from the first start
+    on, and what it does not say must not turn into Japanese by that."""
+    if _has_meetings():
+        first = "kept"
+    else:
+        first = _system_lang() or ("kept" if "src_lang" in stored else "none")
+    if readable:  # a file that cannot be read is left for the person to look at
+        try:
+            _write(_config_path(), {**stored, "first_lang": first})
+        except OSError:
+            pass  # no room: settled again at the next start
+    return first
 
 
 def load():
@@ -120,13 +162,21 @@ def load():
             if not hold_defaults:
                 _keep_previous_defaults()
             cfg = dict(DEFAULTS)
+            stored, readable = {}, True
             try:
-                cfg.update({k: v for k, v in json.loads(_config_path().read_text()).items() if k in DEFAULTS})
+                stored = {k: v for k, v in json.loads(_config_path().read_text()).items() if k in DEFAULTS}
+            except FileNotFoundError:
+                pass
             except Exception:
-                sl = _system_lang()
-                if sl:
-                    cfg["src_lang"] = "zh" if sl.startswith("zh") else sl
-                    cfg["out_lang"] = sl
+                readable = False
+            first = stored.get("first_lang", "")
+            # Not while the earlier data has no copy: that data stays as it is, defaults and all.
+            if not first and not hold_defaults and not ("src_lang" in stored and "out_lang" in stored):
+                first = _settle_first_language(stored, readable)
+            if first in _ENUMS["out_lang"]:
+                cfg.update(_meeting_languages(first))
+            cfg.update(stored)
+            cfg["first_lang"] = first
             for k in DEFAULTS:
                 env = os.environ.get("MC_" + k.upper())
                 if env is None:
@@ -144,17 +194,59 @@ def load():
         return _cfg
 
 
+# agent_mcp.py has these four as well, since it imports nothing of Deban: a test holds them equal.
 def _system_lang():
-    import locale
-    language = (locale.getlocale()[0] or "").lower()
+    """The system's own language: "zh", "zh-Hant", "ja", "en", or None where it is none of
+    these. Told by its code (zh-CN, zh-Hant-TW, ja-JP), never by a name it is shown under."""
+    return next(filter(None, map(_language_of, _system_codes())), None)
+
+
+def _language_of(code):
+    parts = code.lower().replace("_", "-").split(".")[0].split("-")
+    if parts[0] == "zh":  # the script, where told, counts before the place
+        hant = "hans" not in parts and any(p in ("hant", "cht", "tw", "hk", "mo") for p in parts[1:])
+        return "zh-Hant" if hant else "zh"
+    return parts[0] if parts[0] in ("ja", "en") else None
+
+
+def _system_codes():
+    """The codes of the languages the system is shown in, the preferred one first."""
     if sys.platform == "win32":  # getlocale() says "Chinese (Simplified)_China" there
         import ctypes
-        language = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "").lower()
-    if language.startswith("zh"):
-        return "zh-Hant" if any(t in language for t in ("tw", "hk", "mo", "hant")) else "zh"
-    if language.startswith(("ja", "en")):
-        return language[:2]
-    return None
+        return [locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")]
+    if sys.platform == "darwin":  # the app starts the service with no LANG to read
+        return _mac_languages()
+    return [locale.getlocale()[0] or ""]
+
+
+def _mac_languages():
+    """The list in System Settings, such as ["zh-Hans-CN", "en-CN"]."""
+    import ctypes
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ref, index = ctypes.c_void_p, ctypes.c_long
+    cf.CFLocaleCopyPreferredLanguages.restype = ref
+    cf.CFArrayGetCount.argtypes, cf.CFArrayGetCount.restype = [ref], index
+    cf.CFArrayGetValueAtIndex.argtypes, cf.CFArrayGetValueAtIndex.restype = [ref, index], ref
+    cf.CFStringGetCString.argtypes = [ref, ctypes.c_char_p, index, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ref]
+    languages = cf.CFLocaleCopyPreferredLanguages()
+    if not languages:
+        return []
+    try:
+        text, said = ctypes.create_string_buffer(64), []
+        for i in range(cf.CFArrayGetCount(languages)):
+            if cf.CFStringGetCString(cf.CFArrayGetValueAtIndex(languages, i), text, len(text), 0x08000100):  # UTF-8
+                said.append(text.value.decode("utf-8"))
+        return said
+    finally:
+        cf.CFRelease(languages)
+
+
+def language_unchosen():
+    """A new installation on a system whose language is none of Deban's, and nobody has
+    said yet what meetings are held in: not to be taken for Japanese."""
+    return get("first_lang") == "none" and "MC_SRC_LANG" not in os.environ
 
 
 def reload():
@@ -170,7 +262,8 @@ def get(key):
 
 _ENUMS = {"src_lang": {"ja", "en", "zh"}, "out_lang": {"zh", "zh-Hant", "ja", "en"},
           "ui_lang": {"", "ja", "en", "zh", "zh-Hant"},
-          "window_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh", "zh-Hant"}}
+          "window_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh", "zh-Hant"},
+          "first_lang": {"", "none", "kept", "ja", "en", "zh", "zh-Hant"}}
 
 
 def _validate(k, v):
@@ -208,6 +301,8 @@ def update(patch: dict):
                 continue
             cfg[k] = v
             disk[k] = v
+            if k == "src_lang" and cfg["first_lang"] == "none":  # chosen now
+                cfg["first_lang"] = disk["first_lang"] = "kept"
         # While the earlier data has no copy, its settings file is part of what
         # must stay as it is (the page saves its language as soon as it opens).
         if not hold_defaults:
@@ -263,7 +358,12 @@ def language():
 
 
 def title_language():
-    """What a meeting with no name of its own is called in."""
+    """What a meeting with no name of its own is called in: the language of the interface."""
+    return language()
+
+
+def ai_title_language():
+    """What the AI is asked to name a meeting in: the meeting's language, or the panel's."""
     return panel_language() or str(get("src_lang") or "ja")
 
 

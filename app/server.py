@@ -132,7 +132,8 @@ def _consent_state():
     if connection is not None and pipeline.llm.notice_pending:
         pending = {**consent.ai_service(connection.provider, connection.base_url),
                    "provider": connection.provider, "base_url": connection.base_url}
-    return {"recording_notice": consent.recording_notice_needed(),
+    return {"language": config.language_unchosen(),  # asked for in the window before the first meeting
+            "recording_notice": consent.recording_notice_needed(),
             "voiceprint": consent.voiceprint_status(), "ai": pending,
             "voice_model_missing": models.needs_fetch(models.ECAPA)}
 
@@ -342,6 +343,8 @@ def meeting_start(s: StartIn):
     # The only way to start capture, so the confirmation is enforced here too.
     if not s.consent and consent.recording_notice_needed():
         return {"error": "consent_required"}
+    if config.language_unchosen():
+        return {"error": "language_required"}
     if not pipeline.can_record:
         return {"error": "not_ready"}
     try:

@@ -221,7 +221,9 @@ def _restore_config(z, names):
     except Exception:
         disk = {}
     keys = [k for k in config.DEFAULTS if k in PORTABLE_CONFIG or k.startswith("alert")]
-    patch = {k: src[k] for k in keys if k in src and k not in disk and src[k] != config.DEFAULTS.get(k)}
+    # A new installation's languages may be its system's, not the defaults: compared with what holds.
+    now = {**config.DEFAULTS, "src_lang": config.get("src_lang"), "out_lang": config.get("out_lang")}
+    patch = {k: src[k] for k in keys if k in src and k not in disk and src[k] != now.get(k)}
     if patch:
         config.update(patch)
 

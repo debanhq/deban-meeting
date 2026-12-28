@@ -14,6 +14,7 @@ import { isImeKey } from '../keyboard.js'
 import { answerAway, answerPair, answerStart, answerStill, leftBehind } from '../connectorFlow.js'
 import { answerSoundQuestions, macBridge } from '../macShell.js'
 import { connectorText } from '../connectorStrings.js'
+import { MEETING_LANGUAGES } from '../consentFlow.js'
 
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
 
@@ -34,6 +35,7 @@ function covered(card) {
 }
 
 function words(kind, data) {
+  if (kind === 'language') return { title: T('meetingLangTitle'), body: [], choices: MEETING_LANGUAGES }
   if (kind === 'connector-pair') {
     // The plugin's own copy also lets it read the meetings it started before.
     const allows = CT(data.own ? 'conPairAllowsOwn' : 'conPairAllows')
@@ -209,8 +211,9 @@ export default function ConnectorHost() {
         </Fragment>
       ))}
       <div className="connector-btns">
+        {w.choices?.map((c) => <button key={c.name} lang={c.lang} disabled={!armed} onClick={() => close(c)}>{c.name}</button>)}
         {w.no && <button className="primary" ref={safe} disabled={!armed} onClick={() => close({ ok: false })}>{w.no}</button>}
-        <button className={w.no ? 'answer-yes' : 'primary answer-yes'} disabled={!armed} onClick={() => close({ ok: true })}>{w.ok}</button>
+        {w.ok && <button className={w.no ? 'answer-yes' : 'primary answer-yes'} disabled={!armed} onClick={() => close({ ok: true })}>{w.ok}</button>}
         {w.stop && <button className="ghost answer-stop" disabled={!armed} onClick={() => close({ ok: false, disconnect: true })}>{w.stop}</button>}
       </div>
     </div>

@@ -5,6 +5,7 @@ import { modal } from './components/Modal.jsx'
 import * as flow from './consentFlow.js'
 
 function ask(kind, service) {
+  if (kind === 'language') return modal.language({ title: T('meetingLangTitle'), options: flow.MEETING_LANGUAGES })
   if (kind === 'recording') {
     return modal.consent({
       kind, title: T('consentRecTitle'), body: [],

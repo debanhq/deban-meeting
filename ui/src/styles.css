@@ -296,6 +296,9 @@ input.num::-webkit-inner-spin-button, input.num::-webkit-outer-spin-button {
 .consent-dialog .consent-more { font-size: 12.5px; color: var(--text2); margin-top: 10px; }
 .consent-dialog .consent-check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; color: var(--text2); cursor: pointer; }
 .consent-dialog .m-btns { flex-wrap: wrap; }
+.modal.language-dialog { width: min(360px, 92vw); }
+.language-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 8px; }
+.language-choices button { padding: 12px; font-size: 14px; }
 /* A connected app's questions: deliberately unlike Deban's own dialogs, and under them
    (their backdrops start at 120, Settings among them), so it waits until they are closed. */
 .connector-card { position: fixed; right: 16px; bottom: 16px; z-index: 117; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; background: var(--surface); border: 2px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow-lg); padding: 0 18px; }

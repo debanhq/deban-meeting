@@ -2,7 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { confirmBeforeStart, aiNotice, voiceprintChoice } from '../ui/src/consentFlow.js'
+import { confirmBeforeStart, aiNotice, voiceprintChoice, MEETING_LANGUAGES } from '../ui/src/consentFlow.js'
+import { answerStart } from '../ui/src/connectorFlow.js'
 import { CONSENT_STRINGS } from '../ui/src/consentStrings.js'
 
 const AI = { name: 'OpenAI', provider: 'openai', base_url: 'https://api.openai.com/v1' }
@@ -158,3 +159,35 @@ test('the speaker question says what agreeing will download, and only when there
   }
 })
 
+
+test('with no meeting language found it is chosen before anything else, and saved', async () => {
+  const chosen = MEETING_LANGUAGES.find((c) => c.name === '繁體中文')
+  const it = io({ ...fresh, language: true }, { language: chosen, ai: yes, voiceprint: yes, recording: yes })
+  assert.equal(await confirmBeforeStart(it), true)
+  assert.deepEqual(it.log.filter((e) => e[0] === 'ask').map((e) => e[1]), ['language', 'ai', 'voiceprint', 'recording'])
+  assert.deepEqual(it.log.find((e) => e[1] === '/settings'), ['post', '/settings', { src_lang: 'zh', out_lang: 'zh-Hant' }])
+})
+
+test('a language question left unanswered starts nothing and saves nothing', async () => {
+  for (const answer of [null, { ok: false }]) {
+    for (const start of [(it) => confirmBeforeStart(it), (it) => answerStart(it, 'r1')]) {
+      const it = io({ ...fresh, language: true }, { language: answer, recording: yes, 'connector-start': yes })
+      await start(it)
+      assert.deepEqual(it.log.filter((e) => e[0] === 'ask').map((e) => e[1]), ['language'])
+      assert.ok(!it.log.some((e) => e[1] === '/settings' || String(e[1]).endsWith('/confirm')))
+    }
+  }
+})
+
+test('a connected app’s request asks for the language first, too', async () => {
+  const it = io({ recording_notice: false, voiceprint: 'granted', ai: null, language: true },
+    { language: MEETING_LANGUAGES[0], 'connector-start': yes })
+  await answerStart(it, 'r1')
+  assert.deepEqual(it.log.map((e) => e[1]), ['language', '/settings', 'connector-start', '/connector/start/r1/confirm'])
+})
+
+test('the languages offered are the four, each in its own name, and the title is in all four', () => {
+  assert.deepEqual(MEETING_LANGUAGES.map((c) => [c.name, c.src_lang, c.out_lang]),
+    [['English', 'en', 'en'], ['日本語', 'ja', 'ja'], ['简体中文', 'zh', 'zh'], ['繁體中文', 'zh', 'zh-Hant']])
+  for (const code of ['en', 'ja', 'zh', 'zh-Hant']) assert.ok(CONSENT_STRINGS[code].meetingLangTitle, code)
+})

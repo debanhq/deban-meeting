@@ -121,14 +121,53 @@ def _plugin_copy():
         return False
 
 
+# The same four as config.py, since this imports nothing of Deban: a test holds them equal.
 def _system_lang():
-    said = (locale.getlocale()[0] or "").lower()
+    """The system's own language: "zh", "zh-Hant", "ja", "en", or None where it is none of
+    these. Told by its code (zh-CN, zh-Hant-TW, ja-JP), never by a name it is shown under."""
+    return next(filter(None, map(_language_of, _system_codes())), None)
+
+
+def _language_of(code):
+    parts = code.lower().replace("_", "-").split(".")[0].split("-")
+    if parts[0] == "zh":  # the script, where told, counts before the place
+        hant = "hans" not in parts and any(p in ("hant", "cht", "tw", "hk", "mo") for p in parts[1:])
+        return "zh-Hant" if hant else "zh"
+    return parts[0] if parts[0] in ("ja", "en") else None
+
+
+def _system_codes():
+    """The codes of the languages the system is shown in, the preferred one first."""
     if sys.platform == "win32":  # getlocale() says "Chinese (Simplified)_China" there
         import ctypes
-        said = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "").lower()
-    if said.startswith("zh"):
-        return "zh-Hant" if any(t in said for t in ("tw", "hk", "mo", "hant")) else "zh"
-    return said[:2] if said.startswith(("ja", "en")) else None
+        return [locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "")]
+    if sys.platform == "darwin":  # the app starts the service with no LANG to read
+        return _mac_languages()
+    return [locale.getlocale()[0] or ""]
+
+
+def _mac_languages():
+    """The list in System Settings, such as ["zh-Hans-CN", "en-CN"]."""
+    import ctypes
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    ref, index = ctypes.c_void_p, ctypes.c_long
+    cf.CFLocaleCopyPreferredLanguages.restype = ref
+    cf.CFArrayGetCount.argtypes, cf.CFArrayGetCount.restype = [ref], index
+    cf.CFArrayGetValueAtIndex.argtypes, cf.CFArrayGetValueAtIndex.restype = [ref, index], ref
+    cf.CFStringGetCString.argtypes = [ref, ctypes.c_char_p, index, ctypes.c_uint32]
+    cf.CFStringGetCString.restype = ctypes.c_bool
+    cf.CFRelease.argtypes = [ref]
+    languages = cf.CFLocaleCopyPreferredLanguages()
+    if not languages:
+        return []
+    try:
+        text, said = ctypes.create_string_buffer(64), []
+        for i in range(cf.CFArrayGetCount(languages)):
+            if cf.CFStringGetCString(cf.CFArrayGetValueAtIndex(languages, i), text, len(text), 0x08000100):  # UTF-8
+                said.append(text.value.decode("utf-8"))
+        return said
+    finally:
+        cf.CFRelease(languages)
 
 
 def language(stored):
