@@ -24,8 +24,9 @@ FIRST = {"waiting": "computer_waiting", "denied": "computer_denied", "still_sile
 AFTER = {"silent": "computer_maybe_silent", "unsure": "computer_unsure"}
 
 
-def choose(*, lid, computer, mic_missing, mic_on, recorded, computer_heard, mic_heard, captions, voice):
-    """The one sentence, or None. `lid`: shut, with the built-in microphone in use."""
+def choose(*, lid, computer, mic_missing, mic_on, recorded, computer_heard, mic_heard, captions, voice, others=None):
+    """The one sentence, or None. `lid`: shut, with the built-in microphone in use.
+    `others`: whether another program is playing; None where the capture cannot say."""
     if mic_on and lid:
         return "lid_closed"
     if computer in FIRST:
@@ -36,7 +37,9 @@ def choose(*, lid, computer, mic_missing, mic_on, recorded, computer_heard, mic_
         return AFTER[computer]
     if mic_on and not mic_heard and recorded >= MIC_SILENT_SEC:
         return "mic_silent"
-    if not computer_heard and recorded >= NO_COMPUTER_SEC:
+    # A meeting across a table: captions are coming and nothing is playing, so there is
+    # nothing of the computer's to be heard, and no sentence about it for the whole of it.
+    if not computer_heard and recorded >= NO_COMPUTER_SEC and not (captions and others is False):
         return "computer_not_heard"
     if not captions and recorded >= NO_CAPTION_SEC:
         return "not_recognised" if voice else "no_voice"

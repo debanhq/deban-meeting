@@ -75,6 +75,14 @@ class WhichSentence(unittest.TestCase):
         self.assertIsNone(self.choose(recorded=600, captions=1, computer_heard=True))
         self.assertIsNone(self.choose(recorded=600, captions=3, computer_heard=True))
 
+    def test_a_meeting_across_a_table_is_not_told_about_the_computer_all_along(self):
+        # Captions are coming and no program is playing: there is nothing of the computer's to hear.
+        self.assertIsNone(self.choose(recorded=600, captions=1, others=False))
+        self.assertEqual(self.choose(recorded=600, captions=1, others=True), "computer_not_heard")
+        self.assertEqual(self.choose(recorded=600, captions=0, others=False), "computer_not_heard")
+        # Where the capture cannot say whether anything is playing, it is said as before.
+        self.assertEqual(self.choose(recorded=600, captions=1, others=None), "computer_not_heard")
+
     def test_of_several_the_most_useful_one(self):
         everything = dict(recorded=60, mic_heard=False, voice=True)
         self.assertEqual(self.choose(**everything), "mic_silent")
@@ -178,6 +186,32 @@ seen.append(feed(60))                    # quiet again: heard once is enough
 print(json.dumps(seen))
 """)
         self.assertEqual(out, [None, "no_voice", "no_voice", "computer_not_heard", "no_voice", None, None])
+
+    def test_the_banner_goes_with_captions_and_nothing_playing_and_comes_back_when_something_does(self):
+        out = self.run_app("""
+def said(word): pipeline.sound_note(pipeline.meeting_id, word)
+def across_the_table():
+    detector = pipeline.vads.pop("sys", None)        # this stand-in cannot say how much of a time was sound
+    says("それでは始めましょう", channel="mic")
+    pipeline.vads["sys"] = detector
+begin()
+said("check: others=0")
+seen = [feed(21)]                                   # nothing said yet: the computer is worth naming
+across_the_table()
+seen.append(feed(1))
+said("check: others=1")                             # something plays now, and none of it arrives
+seen.append(feed(1))
+said("check: others=0")
+seen.append(feed(1))
+heard = pipeline.sys_heard                           # hidden is not heard
+client.post("/api/meeting/end")
+finish()
+begin()                                             # what was playing last meeting says nothing about this one
+across_the_table()
+seen.append(feed(21))
+print(json.dumps([seen, bool(heard)]))
+""")
+        self.assertEqual(out, [["computer_not_heard", None, "computer_not_heard", None, "computer_not_heard"], False])
 
     def test_the_time_of_a_pause_does_not_count(self):
         out = self.run_app("""

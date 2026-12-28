@@ -210,6 +210,7 @@ class Pipeline:
         self.told_in_part = set()     # unrecovered at this start and said on their own, not counted
         self.unsaved_recording = None  # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
+        self.others_playing = None    # another program sending sound out; None: the capture does not say
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
         self.silent_said = set()      # meetings already told their computer's sound may be only zeros
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
@@ -692,6 +693,7 @@ class Pipeline:
             self.state = "recording"
             self.capture_seen = None  # a slow start is not audio that stopped coming
             self.sound_now = {"computer": "", "microphone": ""}
+            self.others_playing = None    # not yet said by the capture
             self.mic_absent = False
             self.sys_heard = False
             self.mic_problem = None
@@ -1749,9 +1751,12 @@ class Pipeline:
     def sound_note(self, mid, word):
         """A word from the capture about sound that is missing or back. What was missed
         stays on the meeting's record: it is never shown as whole."""
-        if word.startswith("check:"):  # what the capture measured, for the log alone
+        if word.startswith("check:"):  # what the capture measured, for the log
             if mid == self.meeting_id:
                 levels_log.info("meeting %s sound %s", mid, word[:300])
+                if word.startswith("check: others="):  # and what the one sentence goes by
+                    with self.lock:
+                        self.others_playing = word.endswith("=1")
             return
         with self.lock:
             if mid != self.meeting_id:
@@ -1970,6 +1975,7 @@ class Pipeline:
         return sound_watch.choose(
             lid=self.lid_closed, computer=self.sound_now["computer"],
             mic_missing=bool(self.sound_now["microphone"] or self.mic_problem), mic_on=self.cur_mic,
+            others=self.others_playing,
             recorded=self.sound.recorded(), computer_heard=self.sys_heard, mic_heard=self.sound.mic_heard,
             captions=self.sound.captions, voice=voice)
 
