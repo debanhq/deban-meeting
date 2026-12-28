@@ -13,7 +13,7 @@ class MeetingPCM extends AudioWorkletProcessor {
   send() {
     if (!this.offset) return
     const data = this.offset === this.buffer.byteLength ? this.buffer : this.buffer.slice(0, this.offset)
-    this.port.postMessage(data, [data])
+    this.port.postMessage({ data, end: currentTime }, [data])  // and when, by the sound's clock
     this.buffer = new ArrayBuffer(3200 * 4)
     this.samples = new DataView(this.buffer)
     this.offset = 0

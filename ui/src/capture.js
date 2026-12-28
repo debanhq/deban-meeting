@@ -78,15 +78,19 @@ export async function prepareCapture() {
       onLost(reason)
     }
     display.getTracks().forEach((track) => track.addEventListener('ended', () => lost(), { once: true }))
-    node.port.onmessage = ({ data }) => {
-      if (data === 'flushed') { flushed?.(); return }
+    node.port.onmessage = ({ data: message }) => {
+      if (message === 'flushed') { flushed?.(); return }
       if (closed) return
+      const { data, end } = message
+      // When its last sample was gathered: a piece may wait a long while here before it goes,
+      // and the service keeps nothing gathered during a pause.
+      const gathered = (Date.now() / 1000 - Math.max(0, context.currentTime - end)).toFixed(3)
       if (queued >= MAX_BACKLOG && !stopping) { lost('stalled'); return }
       queued += 1
       pending = pending.then(async () => {
         if (closed) return
         const response = await authFetch(`/api/meeting/${mid}/capture`, {
-          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Captured-At': gathered },
           body: data, signal: AbortSignal.timeout(SEND_TIMEOUT),
         })
         if (!response.ok) lost()

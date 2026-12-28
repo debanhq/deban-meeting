@@ -38,16 +38,19 @@ test('a web capture sends the shared audio first and the microphone second', () 
   let Processor
   const sent = []
   const Base = class { constructor() { this.port = { postMessage: (data) => sent.push(data) } } }
-  new Function('AudioWorkletProcessor', 'registerProcessor',
-    readFileSync(new URL('../ui/src/pcm-processor.js', import.meta.url), 'utf8'))(Base, (_, cls) => { Processor = cls })
+  new Function('AudioWorkletProcessor', 'registerProcessor', 'currentTime',
+    readFileSync(new URL('../ui/src/pcm-processor.js', import.meta.url), 'utf8'))(Base, (_, cls) => { Processor = cls }, 7)
   const block = (value) => [new Float32Array(3200).fill(value)]
   const output = [[new Float32Array(3200)]]
   const node = new Processor()
   node.process([block(0.25), block(0.5)], output)
   node.process([block(0.25), []], output) // microphone switched off
-  const frames = sent.map((data) => [new Int16Array(data, 0, 1)[0], new Int16Array(data, 2, 1)[0]])
+  const frames = sent.map(({ data }) => [new Int16Array(data, 0, 1)[0], new Int16Array(data, 2, 1)[0]])
   assert.deepEqual(frames, [[8192, 16384], [8192, 0]])
   const capture = readFileSync(new URL('../ui/src/capture.js', import.meta.url), 'utf8')
   assert.match(capture, /createMediaStreamSource\(display\)\.connect\(node, 0, 0\)/)
   assert.match(capture, /micSource\.connect\(node, 0, 1\)/)
+  // Each piece goes with when it was gathered, for the service to leave a pause's sound out.
+  assert.deepEqual(sent.map(({ end }) => end), [7, 7])
+  assert.match(capture, /'X-Captured-At': gathered/)
 })

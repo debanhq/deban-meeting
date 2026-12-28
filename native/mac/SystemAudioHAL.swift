@@ -428,10 +428,15 @@ final class SystemAudioHardware: AudioHardware {
                 let order = self.order, rate = self.rate
                 // Creating this is what makes macOS ask; it returns when the person has answered.
                 try check("AudioDeviceCreateIOProcIDWithBlock",
-                          AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, buffers, _, _, _ in
+                          AudioDeviceCreateIOProcIDWithBlock(&proc, device, nil) { _, buffers, taken, _, _ in
                     let list = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: buffers))
                     let sound = tapped ? order.split(list) : (microphone: list.count > 0 ? Self.mono(list[0]) : [], system: [])
-                    deliver(SoundBlock(microphone: sound.microphone, system: sound.system, rate: rate))
+                    var block = SoundBlock(microphone: sound.microphone, system: sound.system, rate: rate)
+                    let now = AudioGetCurrentHostTime()
+                    if taken.pointee.mFlags.contains(.hostTimeValid) && now > taken.pointee.mHostTime {
+                        block.age = Double(AudioConvertHostTimeToNanos(now - taken.pointee.mHostTime)) / 1e9
+                    }
+                    deliver(block)
                 })
                 try check("AudioDeviceStart", AudioDeviceStart(device, proc))
                 if let changed {

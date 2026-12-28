@@ -12,6 +12,8 @@ BUFFER_FRAMES = SAMPLE_RATE // 2
 CHECK_SEC = 2.0
 STALL_SEC = 10.0
 MIC_RETRY_SEC = 10.0
+# The newest sample of a block just read was taken at most this long before it was read.
+LATENCY_SEC = 0.1
 _COINIT_MULTITHREADED = 0
 _S_OK = 0
 _S_FALSE = 1
@@ -66,6 +68,7 @@ class _Stream:
         self.delivered = False
         self.last = time.monotonic()
         self.error = None
+        self.clear = 0.0  # the pause this stream has read past: when it ended
 
     def alive(self):
         return self.thread is not None and self.thread.is_alive()
@@ -81,6 +84,33 @@ class WindowsAudioSource(AudioSource):
         self._mic_retry_at = 0.0
         self._mic_warned = False
         self._mic_failed = None
+        self._held, self._released = False, 0.0  # paused; when it last went on
+
+    def hold(self, on):
+        if not on:
+            self._released = time.monotonic()
+        self._held = on
+
+    def _outside_pauses(self, stream, block, took, now):
+        """The block with nothing of a pause in it: silence where it may have been, None when
+        none of it is to be used. A device gives no time for what it hands over, so after a
+        pause only a block that had to be waited for says when it was taken."""
+        released = self._released
+        if self._held:
+            return None
+        if stream.clear >= released:
+            return block
+        if not BLOCK / SAMPLE_RATE / 2 <= took <= BLOCK / SAMPLE_RATE * 2.5:
+            return None  # it had piled up while not read, or the thread was not run
+        since = int((now - released - LATENCY_SEC) * SAMPLE_RATE)
+        if since <= 0:
+            return None
+        if since >= len(block):
+            stream.clear = released
+            return block
+        block = block.copy()
+        block[:-since] = 0
+        return block
 
     def _note_mic_failure(self, error):
         self._mic_failed = 'denied' if is_access_denied(error) else 'unavailable'
@@ -100,6 +130,7 @@ class WindowsAudioSource(AudioSource):
             _ensure_com()
             with device.recorder(samplerate=SAMPLE_RATE, channels=1, blocksize=BUFFER_FRAMES) as rec:
                 while self.running and (not stream.stop.is_set()):
+                    asked = time.monotonic()
                     data = rec.record(numframes=BLOCK)
                     if stream.stop.is_set():
                         break
@@ -108,6 +139,9 @@ class WindowsAudioSource(AudioSource):
                     if stream.channel == 'mic':
                         self._mic_failed = None
                     mono = data.mean(axis=1).astype(np.float32) if data.ndim > 1 else data.astype(np.float32)
+                    mono = self._outside_pauses(stream, mono, stream.last - asked, stream.last)
+                    if mono is None:
+                        continue
                     try:
                         self.q.put((stream.channel, mono), timeout=1)
                     except queue.Full:

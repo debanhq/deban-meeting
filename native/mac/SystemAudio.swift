@@ -58,6 +58,33 @@ struct SoundBlock {
     let microphone: [Float]
     let system: [Float]
     let rate: Double
+    var age = 0.0  // seconds since its first sample was taken; 0 where the system does not say
+}
+
+/// Keeps out of what is sent on anything taken while the meeting was paused, however late it
+/// is read: by when its first sample was taken, against when the pause was last seen.
+final class PauseGate {
+    private let paused: () -> Bool
+    private let lock = NSLock()
+    private var seen = -Double.infinity  // when the pause was last seen, on the host's clock
+    private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "ai.deban.pause"))
+
+    init(_ paused: @escaping () -> Bool) {
+        self.paused = paused
+        timer.schedule(deadline: .now(), repeating: .milliseconds(10))  // also while nothing is read
+        timer.setEventHandler { [weak self] in _ = self?.holds(0) }
+        timer.resume()
+    }
+
+    deinit { timer.cancel() }
+
+    /// Whether a piece whose first sample was taken `age` seconds ago has any of a pause in it.
+    func holds(_ age: Double) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime, held = paused()
+        lock.lock(); defer { lock.unlock() }
+        if held { seen = now }
+        return held || now - age <= seen + 0.02  // it may have gone on just after that look
+    }
 }
 
 struct AudioFailure: Error {
@@ -426,12 +453,14 @@ final class TapCapture {
     private var unhadAt = Date.distantPast  // when it was last said not to be had: only what comes after counts
     private var unheardOthers = false     // nothing here while others play, and they cannot be listened to
     private let paused: () -> Bool
+    private let gate: PauseGate
     private var note: (String) -> Void = { _ in }
 
     init(hardware: AudioHardware, timing: Timing = Timing(), unanswered: @escaping () -> Bool = { true },
          answered: @escaping () -> Void = {}, heard: @escaping () -> Void = {},
          paused: @escaping () -> Bool = { false }) {
         self.paused = paused
+        gate = PauseGate(paused)
         self.heard = heard
         self.hardware = hardware
         self.timing = timing
@@ -490,6 +519,9 @@ final class TapCapture {
     }
 
     private func take(_ block: SoundBlock, _ token: Int) {
+        // Looked at here, where it is read: what is from a pause is never kept to be sent.
+        let length = block.rate > 0 ? Double(max(block.microphone.count, block.system.count)) / block.rate : 0
+        let unsent = gate.holds(max(block.age, length))
         lock.lock(); defer { lock.unlock() }
         if token == takingOver && !stopped && (!block.microphone.isEmpty || !block.system.isEmpty) {
             accepted = token
@@ -498,12 +530,13 @@ final class TapCapture {
         guard token == accepted else { return }
         var block = block
         if zeroed.contains(token) { block = SoundBlock(microphone: block.microphone,
-                                                       system: [Float](repeating: 0, count: block.system.count), rate: block.rate) }
+                                                       system: [Float](repeating: 0, count: block.system.count),
+                                                       rate: block.rate, age: block.age) }
         arrived = Date()
         rate = block.rate
         // Held back: which stream is which is in doubt, and the one could be the other.
         let holding = held && !block.system.isEmpty
-        mine.append(contentsOf: holding ? [Float](repeating: 0, count: block.microphone.count) : block.microphone)
+        if !unsent { mine.append(contentsOf: holding ? [Float](repeating: 0, count: block.microphone.count) : block.microphone) }
         if !holding && block.microphone.contains(where: { $0 != 0 }) { micSound = true; micEverSound = true }
         // While the probe may be sounding in it, the computer's channel goes on without the tone:
         // what else is there is passed on and counts, the tone does neither.
@@ -527,7 +560,7 @@ final class TapCapture {
             }
             if holding { audible = false; system = [Float](repeating: 0, count: system.count) }
         }
-        theirs.append(contentsOf: system)
+        if !unsent { theirs.append(contentsOf: system) }
         if !block.system.isEmpty {
             arrivedFromComputer = true
             if arrived.timeIntervalSince(came) > timing.gap { gapped = true }

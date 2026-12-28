@@ -9,6 +9,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import quote
 
 import numpy as np
@@ -111,6 +112,7 @@ if DESKTOP_NATIVE_AUDIO:
     from .audio.desktop import DesktopCapture
     desktop_capture = DesktopCapture(pipeline)
     pipeline.native_capture_stop = desktop_capture.stop
+    pipeline.native_capture_hold = desktop_capture.hold
 
 
 def _ctx_full(mid):
@@ -401,7 +403,11 @@ async def meeting_capture(mid: int, request: Request):
     if not pcm or len(pcm) % 4:
         raise HTTPException(400)
     samples = np.frombuffer(pcm, dtype="<i2").reshape(-1, 2).astype(np.float32) / 32768
-    if not await run_in_threadpool(pipeline.receive_audio, mid, samples):
+    try:
+        gathered = float(request.headers.get("x-captured-at") or "")  # when its last sample was
+    except ValueError:
+        gathered = time.time()
+    if not await run_in_threadpool(pipeline.receive_audio, mid, samples, gathered):
         raise HTTPException(409)
     return {"ok": True}
 

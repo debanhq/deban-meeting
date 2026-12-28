@@ -66,7 +66,7 @@ from app.server import app, pipeline
 client = TestClient(app, base_url="http://127.0.0.1:8765",
                     headers={"Authorization": "Bearer " + __import__("app.access").access.token()})
 received = []
-def receive(mid, samples):
+def receive(mid, samples, gathered=None):
     if mid != 7:
         return False
     received.extend(samples.tolist())

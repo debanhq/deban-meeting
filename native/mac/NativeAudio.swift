@@ -59,6 +59,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var sessionEnded = true
     private var endReason: EndReason?
     private var activeStream: SCStream?
+    private var screenGate: PauseGate?  // for screen recording; the other way has its own
     private var ready = false
     private var pendingBytes = 0
     private var droppingFrames = false
@@ -263,7 +264,9 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func markReady(_ stream: SCStream) {
-        lock.lock(); activeStream = stream; lock.unlock()
+        let mark = fifo.path + ".paused"
+        let gate = PauseGate { FileManager.default.fileExists(atPath: mark) }
+        lock.lock(); activeStream = stream; screenGate = gate; lock.unlock()
         announce()
         lock.lock(); ready = true; lock.unlock()
     }
@@ -296,6 +299,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         sessionEnded = true
         activeStream = nil
+        screenGate = nil
         ready = false
         let fd = self.fd
         self.fd = -1
@@ -398,6 +402,11 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description) {
             rate = UInt32(asbd.pointee.mSampleRate)
         }
+        // Delivered on a queue, it may come late: judged by when it was taken, not by now.
+        lock.lock(); let gate = screenGate; lock.unlock()
+        var age = ProcessInfo.processInfo.systemUptime - CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)
+        if !(age >= 0 && age < 10) { age = 0 }
+        if gate?.holds(max(age, CMTimeGetSeconds(sampleBuffer.duration))) ?? false { return }
         try? sampleBuffer.withAudioBufferList { buffers, _ in
             for buffer in buffers {
                 guard let data = buffer.mData, buffer.mDataByteSize > 0 else { continue }

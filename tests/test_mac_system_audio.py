@@ -178,6 +178,8 @@ final class Trial {
     var notes: [String] = []                   // measurements, for the log alone
     var events: [String] = []                  // both, in the order the service gets them; a note as "note:..."
     var paused = false
+    var stall = 0.0                            // the next piece sent on is this long in going: a late reader
+    var pausedSound = [0, 0], keptSound = [0, 0]   // samples of the computer's and the microphone's, by loudness
     var audible = 0, voiced = 0                // of the computer's samples sent on: above the service's floor, and loud
     var steady = 0, foreign = 0                // the microphone's steady level sent on as the computer's; the other way
     var lastMic: Date?, micGap = 0.0           // the longest wait between two pieces of the microphone's sound
@@ -203,7 +205,12 @@ final class Trial {
                                  guard let self else { return false }
                                  self.lock.lock(); defer { self.lock.unlock() }; return self.paused })
         capture.start(microphone: wanted, send: { [self] tag, samples in
+            lock.lock(); let late = stall; stall = 0; lock.unlock()
+            if late > 0 { Thread.sleep(forTimeInterval: late) }
             lock.lock(); defer { lock.unlock() }
+            let which = tag == TapCapture.system ? 0 : 1
+            pausedSound[which] += samples.filter { abs($0) > 0.8 }.count
+            keptSound[which] += samples.filter { abs($0) > 0.4 && abs($0) < 0.6 }.count
             if tag == TapCapture.system {
                 system += samples.count
                 audible += samples.filter { abs($0) > 0.002 }.count
@@ -235,7 +242,7 @@ final class Trial {
         return ["words": words, "gaps": gaps, "system": system, "microphone": microphone, "loud": loud,
                 "probes": computer.probes, "both": computer.both, "alone": computer.alone, "open": computer.open,
                 "notes": notes, "audible": audible, "voiced": voiced, "micGap": micGap, "looks": computer.otherLooks,
-                "steady": steady, "foreign": foreign]
+                "steady": steady, "foreign": foreign, "pausedSound": pausedSound, "keptSound": keptSound]
     }
 
     func end() -> [String: Any] {
@@ -251,6 +258,43 @@ var out: [String: Any] = [:]
 
 var t = Trial()
 out["allowed"] = [t.after(1.0), t.end()]
+
+// Paused and gone on with over and over, both ways loud while paused. What arrives while paused is
+// never kept to be sent, also when the one sending is late; what comes after is.
+func pausing(_ trial: Trial, _ spans: [(Double, Double)], late: Double = 0) -> Double {
+    func set(_ level: Float) { trial.computer.systemLevel = level; trial.computer.microphoneLevel = level }
+    func mark(_ on: Bool) { trial.lock.lock(); trial.paused = on; trial.lock.unlock() }
+    var running = 0.0
+    for (held, going) in spans {
+        if late > 0 { trial.lock.lock(); trial.stall = late; trial.lock.unlock() }
+        Thread.sleep(forTimeInterval: 0.05)
+        mark(true); set(0.9)
+        Thread.sleep(forTimeInterval: held)
+        set(0.5); Thread.sleep(forTimeInterval: 0.05); mark(false)   // the level first: no block of 0.9 after
+        // A block taken in the middle of the pause and read only now.
+        trial.computer.lock.lock(); let run = trial.computer.runs.last { !$0.closed }; trial.computer.lock.unlock()
+        let loud = [Float](repeating: 0.9, count: 480)
+        run?.deliver?(SoundBlock(microphone: loud, system: loud, rate: 48_000, age: 0.05 + held / 2))
+        Thread.sleep(forTimeInterval: going)
+        running += going
+    }
+    return running
+}
+for (name, spans, late) in [("pauses", [(0.5, 0.6), (0.05, 0.3), (0.03, 0.03), (0.03, 0.4), (0.8, 0.6), (0.2, 0.5)], 0.0),
+                            ("pausesReadLate", [(0.6, 2.5)], 2.0)] {
+    t = Trial()
+    t.computer.systemLevel = 0.5; t.computer.microphoneLevel = 0.5
+    _ = t.after(0.8)
+    // How fast the made-up computer gives its sound, which is not quite the clock's pace.
+    t.lock.lock(); t.keptSound = [0, 0]; t.lock.unlock()
+    Thread.sleep(forTimeInterval: 1.0)
+    t.lock.lock(); let pace = t.keptSound; t.keptSound = [0, 0]; t.lock.unlock()
+    let running = pausing(t, spans, late: late)
+    var last = t.after(0.3)
+    last["running"] = running + 0.3
+    last["pace"] = pace
+    out[name] = [last, t.end()]
+}
 
 // A quiet computer is checked with the tone and noted; paused, the loudness is left out.
 let quietComputer: (Computer) -> Void = { $0.systemLevel = 0; $0.probeAnswer = .heard }
@@ -674,6 +718,14 @@ class MacSystemAudioTests(unittest.TestCase):
         self.assertGreater(first["system"], 10_000)
         self.assertLess(abs(first["system"] - first["microphone"]), 400)
         self.assertEqual(last["open"], 0)
+
+    def test_nothing_that_arrives_while_paused_is_sent_however_late_it_is_read(self):
+        for name in ("pauses", "pausesReadLate"):
+            seen = self.out[name][0]
+            self.assertEqual(seen["pausedSound"], [0, 0], name)
+            # And what was said from the moment of going on is all there, both ways.
+            for kept, pace in zip(seen["keptSound"], seen["pace"]):
+                self.assertGreater(kept, (seen["running"] - 0.3) * pace, (name, seen))
 
     def test_while_paused_the_checks_note_no_loudness(self):
         checked, paused = self.out["checked"][0]["notes"], self.out["pausedChecks"][0]["notes"]

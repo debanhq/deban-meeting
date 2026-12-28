@@ -39,6 +39,12 @@ class DesktopCapture:
         except Exception:
             log.exception("Unable to stop native audio capture")
 
+    def hold(self, meeting_id, on):
+        with self._lock:
+            active = self._active
+        if active is not None and active[0] == meeting_id:
+            active[1].hold(on)
+
     def _watch_mic(self, meeting_id, source, stop):
         while not stop.wait(self.MIC_CHECK_SEC):
             try:
