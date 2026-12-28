@@ -230,10 +230,27 @@ final class Orca: NSObject {
     /// The plugin opens Deban hidden (`open -j`). That takes hold around the end of
     /// launching, after what was asked for during it, so it is looked at again.
     static let looks: [TimeInterval] = [0.1, 0.5, 1, 2, 4]
-    private(set) var byPerson = false      // opened from the Dock or the app: never left on its own
+    private(set) var byPerson = false {    // opened from the Dock or the app: never left on its own
+        didSet { if byPerson && !oldValue { noteOpened() } }
+    }
     // From the run loop, not the main queue: see QuitAfterSaving.onMain. A check looks instead.
     var leave: () -> Void = { NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
     lazy var notify: (_ title: String, _ body: String) -> Void = { [weak self] title, body in self?.post(title, body) }
+
+    /// Beside the plugin's copy: which run of it the person has opened. The plugin does not end
+    /// that one, also when it cannot ask it (worker/deban/install.mjs).
+    static func openedMark(bundle: String) -> URL {
+        URL(fileURLWithPath: bundle).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("opened-by-person")
+    }
+    lazy var noteOpened: () -> Void = { [weak self] in
+        guard let self, self.keptByPlugin else { return }
+        try? "\(getpid())".write(to: Orca.openedMark(bundle: Bundle.main.bundlePath), atomically: true, encoding: .utf8)
+    }
+    /// At a start, by the one that holds the lock: what was noted was about an earlier run.
+    func forgetOpened() {
+        if keptByPlugin { try? FileManager.default.removeItem(at: Orca.openedMark(bundle: Bundle.main.bundlePath)) }
+    }
 
     init(arguments: [String]) {
         background = arguments.contains(Self.flag)
@@ -298,7 +315,7 @@ final class Orca: NSObject {
             let text = String(data: line, encoding: .utf8)
             if let text, text.hasPrefix("@deban "), let word = Word(rawValue: String(text.dropFirst(7))) {
                 found.append(word)
-            } else if let text, text.hasPrefix("@deban fault-") || text.hasPrefix("@deban mark-") {
+            } else if let text, ["fault-", "mark-", "note-"].contains(where: { text.hasPrefix("@deban " + $0) }) {
                 faulted(String(text.dropFirst(7)))
             } else if !line.isEmpty {
                 try? FileHandle.standardError.write(contentsOf: line + Data([10]))
@@ -375,20 +392,24 @@ final class Orca: NSObject {
     /// The mark's warning: the line for its menu, nil when nothing is wrong; whether "OK"
     /// there puts it aside; and whether the menu offers to open Deban.
     var showFault: (_ title: String?, _ putAside: Bool, _ open: Bool) -> Void = { _, _, _ in }
-    /// A "fault-..." or "mark-..." line, read off the service's output. A check takes it at once.
+    /// A "fault-...", "mark-..." or "note-..." line, read off the service's output. A check takes
+    /// it at once.
     lazy var faulted: (String) -> Void = { [weak self] line in DispatchQueue.main.async { self?.warn(line) } }
     private(set) var dead = false  // the service is gone, and this app stays only to say so
 
     /// "fault-<code>-<language>": on the mark and in a notification. "mark-...": said already,
-    /// on the mark alone. "fault-none": nothing is wrong any more.
+    /// on the mark alone. "note-...": in a notification alone, the mark saying something more
+    /// pressing, or nothing lasting being wrong. "fault-none": nothing is wrong any more.
     func warn(_ line: String) {
         let parts = line.split(separator: "-", maxSplits: 2).map(String.init)
         if parts.count == 2 && parts[1] == "none" { showFault(nil, false, false); return }
         guard parts.count == 3, let words = Self.faults[parts[1]]?[parts[2]] else { return }
-        markLanguage(parts[2])
         let title = words.title.replacingOccurrences(of: "{app}", with: Self.appName)
-        showFault(title, Self.putAside.contains(parts[1]), Self.opens.contains(parts[1]))
-        if parts[0] == "fault" { notify(title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
+        if parts[0] != "note" {
+            markLanguage(parts[2])
+            showFault(title, Self.putAside.contains(parts[1]), Self.opens.contains(parts[1]))
+        }
+        if parts[0] != "mark" { notify(title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
     }
 
     /// The service ended though nobody asked it to, in a copy with no window to say so in.

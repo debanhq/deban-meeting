@@ -124,7 +124,7 @@ do {
     orca.showFault = { warned.append([$0 ?? "", $1 ? "aside" : "", $2 ? "open" : ""]) }
     orca.notify = { title, _ in notes.append(title) }
     orca.faulted = { orca.warn($0) }
-    _ = orca.words(in: Data("@deban fault-mic-en\\n@deban mark-computer-ja\\n@deban fault-none\\n@deban fault-nonsense-en\\n@deban fault-start-en\\n".utf8))
+    _ = orca.words(in: Data("@deban fault-mic-en\\n@deban mark-computer-ja\\n@deban fault-none\\n@deban fault-nonsense-en\\n@deban fault-start-en\\n@deban note-lines-en\\n".utf8))
     out["warned"] = warned
     out["warned notes"] = notes
 }
@@ -156,6 +156,30 @@ do {
     orca.policy = { _ in }
     orca.crashed(); orca.crashed()
     out["crashed"] = [orca.dead, warned.count, notes, opens == [true]]
+}
+// Opened by the person: noted beside the plugin's copy, so that the plugin does not end it.
+// A look at a meeting of the plugin's does not make it theirs.
+do {
+    var noted: [Int] = []
+    for recording in [false, true] {
+        let orca = Orca(arguments: plugin)
+        var count = 0
+        orca.policy = { _ in }
+        orca.tell = { _ in }
+        orca.noteOpened = { count += 1 }
+        orca.showMark = { _ in }
+        if recording { orca.indicate(true) }
+        orca.opened(); orca.opened()
+        noted.append(count)
+    }
+    let theirs = Orca(arguments: plugin)
+    var count = 0
+    theirs.policy = { _ in }
+    theirs.noteOpened = { count += 1 }
+    theirs.adopt()
+    noted.append(count)
+    out["noted opened"] = noted
+    out["opened mark"] = Orca.openedMark(bundle: "/Users/u/Library/Application Support/Deban-Orca/app/Deban.app").path
 }
 // The mark's menu. No item is put in the menu bar: the check gives none.
 do {
@@ -491,7 +515,8 @@ class MacLifecycleTests(unittest.TestCase):
                                              ["コンピューターの音声が録音できていません", "", ""], ["", "", ""]])
         self.assertEqual(out["warned"][3][1:], ["", "open"])
         self.assertEqual(out["warned notes"][0], "Your microphone is not being recorded")  # "mark-" says nothing again
-        self.assertEqual(len(out["warned notes"]), 2)
+        self.assertEqual(out["warned notes"][2:], ["The transcript can’t be written to disk"])  # "note-": no mark
+        self.assertEqual((len(out["warned notes"]), len(out["warned"])), (3, 4))
         self.assertEqual(len(out["faults"]), 12)
         said = (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8")
         for gone in ("一直有", "stays in the menu bar", "recording program"):
@@ -513,6 +538,13 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         for line in ("orca.showFault = ", "recordingMark.onSeen = ", "recordingMark.onOpen = ", "orca.crashed()"):
             self.assertIn(line, shell)
+
+    def test_a_person_opening_the_plugins_copy_is_noted_for_the_plugin(self):
+        out = self.results["release"]
+        self.assertEqual(out["noted opened"], [1, 0, 1])
+        self.assertEqual(out["opened mark"], "/Users/u/Library/Application Support/Deban-Orca/opened-by-person")
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("orca.forgetOpened()", shell)   # at a start, once it holds the lock
 
     def test_the_panels_clicks_about_sound_reach_the_app_and_only_the_app_asks_macos(self):
         self.assertEqual(self.results["release"]["sound words"], ["sound-check", "sound-ask-microphone", "sound-ask-computer",

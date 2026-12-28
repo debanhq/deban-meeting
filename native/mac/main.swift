@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             if orca.dead { orca.leave() } else { orca.tell?("seen") }
         }
         recordingMark.onOpen = { [weak self] in self?.openFromTheMenu() }
+        orca.forgetOpened()
         installMainMenu()
         launchedWithScreenCapture = CGPreflightScreenCaptureAccess()
         if let at = UserDefaults.standard.object(forKey: Self.screenGrantRelaunchKey) as? Date {

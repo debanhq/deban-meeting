@@ -43,6 +43,7 @@ DEFAULTS = {
     "ui_lang": "",
     "my_names": [],
     "names_asked": False,  # whether the question of them has been answered, "skip" included
+    "mic_left_told": False,  # a meeting without a microphone not given has been said once
     "alerts_enabled": True,
     "alert_respond": True, "alert_consider": True, "alert_contribute": True, "alert_ask": True,
     "respond_threshold": 0.75,

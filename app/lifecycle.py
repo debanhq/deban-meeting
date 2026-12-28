@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 
-from . import connector_store as store, localization
+from . import config, connector_store as store, localization
 from .events import bus
 
 log = logging.getLogger("server.lifecycle")
@@ -38,6 +38,10 @@ SAY_AGAIN_SECONDS = 30  # the app may have a window up: told again, not every ti
 READ_SECONDS = 10       # after "quit" was asked and all is saved: time to read the result
 # Said once something is over: the person can put these aside in the menu bar.
 PUT_ASIDE = ("ended", "cut", "lost", "away")
+# Of the running meeting: each is told of once in it, however often it goes and comes back.
+OF_THE_MEETING = ("room", "lines", "mic", "computer")
+# What the Mac app says of the microphone where the person has not given it.
+MIC_LEFT_OUT = ("denied", "notAsked")
 
 
 def system_idle_seconds() -> float:
@@ -79,6 +83,8 @@ class Lifecycle:
         self.cut_short = None       # the meeting that was ended because its sound stopped coming
         self.told_fault = None      # (code, which one) the Mac app's menu bar shows
         self.notified = set()       # faults that have had their notification
+        self.last_meeting = None    # the one running, or the last that did
+        self.noted_unwritten = None  # whether the mark for "not all written yet" is there
         self.dismissed = set()      # faults the person has put aside in the menu bar
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
@@ -125,7 +131,8 @@ class Lifecycle:
                 self.meeting, self.recorded, self.snoozed_until = mid, 0.0, 0.0
                 self._clear()
                 if mid is not None:
-                    self.cut_short = None
+                    self.cut_short, self.last_meeting = None, mid
+                    self.notified = {each for each in self.notified if each[0] not in OF_THE_MEETING}
                 if mid is not None and self.connector.notice == "unattended_ended":
                     self.connector.notice = ""  # about the last one: the next can be said again
                     self.connector._changed()
@@ -136,6 +143,7 @@ class Lifecycle:
             self._watch_lines(pipeline, now)
             self._watch_held(pipeline)
             self._watch_fault(pipeline)
+            self._mark_unwritten(pipeline)
             self.connector.put_away_if_done()
             self._leave_if_done(pipeline, now)
 
@@ -219,20 +227,21 @@ class Lifecycle:
         found = []
         if pipeline.boot_error:
             found.append(("start", ""))
+        if mid is not None and pipeline.room_stop:
+            found.append(("room", mid))
+        if pipeline.unsaved and self.unwritten_since is not None \
+                and self._now - self.unwritten_since >= self.unwritten_after:
+            found.append(("lines", self.unwritten_since))
         if mid is not None:
-            if sound["microphone"]:
+            # A microphone the person has not given is their choice, not something gone wrong.
+            if sound["microphone"] and self.connector.sound_access["microphone"] not in (*MIC_LEFT_OUT, "asking"):
                 found.append(("mic", mid))
             if sound["computer"] in self.connector.SOUND_CALLS:
                 found.append(("computer", mid))
-            if pipeline.room_stop:
-                found.append(("room", mid))
         if self.question:
             found.append(("still", self.question["id"]))
         if pipeline.recordings_waiting():
             found.append(("held", ""))
-        if pipeline.unsaved and self.unwritten_since is not None \
-                and self._now - self.unwritten_since >= self.unwritten_after:
-            found.append(("lines", self.unwritten_since))
         lost = set(pipeline.recording_notices)
         if pipeline.unsaved_recording:
             lost.add(pipeline.unsaved_recording["meeting_id"])
@@ -246,27 +255,77 @@ class Lifecycle:
             found.append(("away", self.away["id"]))
         return found
 
+    def _said_as(self, fault) -> set:
+        """What a fault is remembered by once it has been told of."""
+        code, which = fault
+        if code in OF_THE_MEETING:
+            return {(code, self.last_meeting)}
+        if code == "lost":
+            return {(code, each) for each in which}
+        return {fault}
+
     def _watch_fault(self, pipeline):
-        """Tells the Mac app when that changes: the mark in its menu bar, and, the
-        first time each is said, a quiet notification."""
+        """Tells the Mac app: the first thing to say goes on the mark in its menu bar, and
+        each new one has a quiet notification, whatever else is already wrong."""
         present = self.faults(pipeline)
-        self.notified &= set(present)   # gone and come again is said again
+        now = set().union(*map(self._said_as, present))
+        # Gone and come again is said again; within a meeting, what is of the meeting is not.
+        self.notified = {each for each in self.notified if each[0] in OF_THE_MEETING or each in now}
         self.dismissed &= set(present)
         # A meeting whose sound stopped coming is said by every copy: it ends with nobody there.
         windowless = self.connector.windowless()
-        found = next((each for each in present
-                      if each not in self.dismissed and (windowless or each[0] == "cut")), None)
-        if found == self.told_fault:
+        shown = [each for each in present if each not in self.dismissed and (windowless or each[0] == "cut")]
+        # The question has its own notification, which is put again while it waits.
+        new = [each for each in shown if each[0] != "still" and self._said_as(each) - self.notified]
+        for each in new:
+            self.notified |= self._said_as(each)
+        top = shown[0] if shown else None
+        words = []
+        if top != self.told_fault or top in new:
+            words.append("fault-none" if not top else f"{'fault' if top in new else 'mark'}-{top[0]}")
+        words += [f"note-{each[0]}" for each in new if each != top]
+        if windowless and self._mic_left_out_to_say(pipeline):
+            words.append("note-mic")
+        self.told_fault = top
+        for word in words:
+            self.connector._tell(word if word == "fault-none" else f"{word}-{localization.language()}")
+        if words:
+            self.connector._changed()
+
+    def _mic_left_out_to_say(self, pipeline) -> bool:
+        """A meeting without a microphone the person has not given is said once, not at
+        every meeting. Given, and left out again later, it is said once more."""
+        access = self.connector.sound_access["microphone"]
+        told = bool(config.get("mic_left_told"))
+        missing = pipeline.meeting_id is not None and pipeline.state != "idle" and pipeline.sound_now["microphone"]
+        say = bool(missing) and access in MIC_LEFT_OUT and not told
+        if say or (told and access == "granted"):
+            try:
+                config.update({"mic_left_told": say})
+            except OSError as error:  # said again another time, then
+                log.warning("could not note what was said about the microphone: %s", error.strerror)
+        return say
+
+    # --- for whoever would end the program without its say ---
+
+    def _mark_unwritten(self, pipeline):
+        """A file beside the plugin's copy while something is not yet written: a meeting
+        running, one being finished, sound or lines held in memory. The plugin does not
+        end by force a program that answers nothing while it is there."""
+        unwritten = bool(pipeline.state != "idle" or pipeline.archiving_ids or pipeline.recordings_waiting()
+                         or pipeline.unsaved)
+        if unwritten == self.noted_unwritten or not (self.for_plugin and self.connector.own_copy()):
             return
-        self.told_fault = found
-        if not found:
-            self.connector._tell("fault-none")
-        else:
-            # The question has its own notification, which is put again while it waits.
-            again = found in self.notified or found[0] == "still"
-            self.notified.add(found)
-            self.connector._tell(f"{'mark' if again else 'fault'}-{found[0]}-{localization.language()}")
-        self.connector._changed()
+        mark = self.connector.pair_dir().parent / "unwritten"
+        try:
+            if unwritten:
+                mark.parent.mkdir(parents=True, exist_ok=True)
+                mark.touch(mode=0o600)
+            else:
+                mark.unlink(missing_ok=True)  # also on a full disk
+            self.noted_unwritten = unwritten
+        except OSError as error:
+            log.warning("could not mark whether all is written: %s", error.strerror)
 
     def fault_seen(self):
         """"OK" beside it in the menu bar."""

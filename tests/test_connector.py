@@ -47,7 +47,8 @@ def recognise():  # stands in for the recognition worker: nothing is queued but 
 threading.Thread(target=recognise, daemon=True).start()
 
 config.ensure_dirs()
-pairs = pathlib.Path(tempfile.mkdtemp())
+pairs = pathlib.Path(tempfile.mkdtemp()) / "pair"
+pairs.mkdir(mode=0o700)
 door.PAIR_DIR = pairs
 def free_port():
     with socket.socket() as s:

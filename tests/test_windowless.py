@@ -19,6 +19,8 @@ def later(seconds):
         life.tick()
 def shows():
     return told.count("show")
+def spoken():                                       # words about faults, less their language
+    return [w.removesuffix("-ja") for w in told if w.startswith(("fault-", "note-", "mark-"))]
 def said(prefix):
     return [w for w in told if w.startswith(prefix)]
 
@@ -214,6 +216,74 @@ for value in (True, False):                          # the plugin's copy, then o
 print(json.dumps(seen))
 """)
         self.assertEqual(out, [[0, ["fault-start-ja"]], [1, []]])
+
+    def test_every_new_fault_is_told_of_once_a_meeting_whatever_is_already_wrong(self):
+        out = self.run_copy("""
+own()
+who, uuid = recording()
+mid = pipeline.meeting_id
+def step(spoil, seconds=2):
+    told.clear(); spoil(); later(seconds)
+    return [spoken(), ask(who, "GET", "/v1/status")[1].get("fault")]
+def lines():
+    life.unwritten_after = 0
+    pipeline.unsaved = [{"row": {"meeting_id": mid}}]
+seen = [step(lambda: pipeline.sound_now.update(computer="lost")),
+        step(lambda: pipeline.sound_now.update(microphone="missing")),
+        step(lambda: setattr(pipeline, "room_stop", {"at": 1})),
+        step(lines, 3),
+        step(lambda: pipeline.sound_now.update(computer="")),           # mended,
+        step(lambda: pipeline.sound_now.update(computer="lost")),       # and gone again: not said twice
+        step(lambda: setattr(pipeline, "room_stop", None)),
+        step(lambda: pipeline.unsaved.clear())]
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [
+            [["fault-computer"], "computer"],
+            [["fault-mic"], "mic"],                       # the microphone before the computer's sound
+            [["fault-room"], "room"],                     # and no room before either
+            [["note-lines"], "room"],                     # said though the mark stays with the first
+            [[], "room"], [[], "room"],
+            [["mark-lines"], "lines"],
+            [["mark-mic"], "mic"]])
+
+    def test_a_microphone_the_person_left_out_is_said_once_and_is_no_lasting_fault(self):
+        out = self.run_copy("""
+own()
+it.sound_is("sound microphone=denied computer=granted")
+seen = []
+for meeting in range(2):
+    who, uuid = recording()
+    told.clear()
+    pipeline.sound_now.update(microphone="missing"); later(3)
+    seen.append([spoken(), ask(who, "GET", "/v1/status")[1].get("fault")])
+    pipeline.sound_now.update(microphone=""); pipeline.end_meeting(); settled(who, uuid)
+    it.disconnect(); store.ask_again(); it.open(); it.quiet_until = 0; later(2)
+# Allowed, and then not heard: that is a fault like any other. Left out again, said once more.
+it.sound_is("sound microphone=granted computer=granted")
+who, uuid = recording(); pipeline.sound_now.update(microphone="missing"); told.clear(); later(2)
+seen.append(spoken())
+it.sound_is("sound microphone=denied computer=granted"); told.clear(); later(2)
+seen.append(sorted(spoken()))
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [[["note-mic"], None], [[], None], ["fault-mic"], ["fault-none", "note-mic"]])
+
+    def test_what_is_not_yet_written_is_marked_for_whoever_would_end_the_program(self):
+        out = self.run_copy("""
+mark = door.pair_dir().parent / "unwritten"
+own(); seen = []
+later(2); seen.append(mark.exists())
+who, uuid = recording(); seen.append(mark.exists())
+pipeline.end_meeting(); settled(who, uuid); later(2); seen.append(mark.exists())
+pipeline.recordings_waiting = lambda: 1; later(2); seen.append(mark.exists())
+del pipeline.recordings_waiting
+pipeline.archiving_ids.add(999); later(2); seen.append(mark.exists()); pipeline.archiving_ids.discard(999)
+pipeline.unsaved.append({"row": {"meeting_id": 0}}); later(2); seen.append(mark.exists()); pipeline.unsaved.clear()
+later(2); seen.append(mark.exists())
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [False, True, False, True, True, True, False])
 
 
 if __name__ == "__main__":

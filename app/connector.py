@@ -314,6 +314,12 @@ class Connector:
         quiet notifications say it."""
         return self.lifecycle.for_plugin and not self.lifecycle.by_person and own_copy()
 
+    def own_copy(self) -> bool:
+        return own_copy()
+
+    def pair_dir(self):
+        return pair_dir()
+
     def _attention(self, wanted: bool, card: bool = False):
         """Asks the Mac app to bring the window forward, or to put it away again.
         "card": only a click in this window can answer, so it comes for any copy."""
