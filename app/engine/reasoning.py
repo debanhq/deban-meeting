@@ -72,16 +72,16 @@ def _system_prompt(src="the meeting language"):
         "Mention the condition at the start of question. Account for possible transcription errors.")
 
 
-# The suggested reply is something the user says aloud, so a made-up date or
-# promise would be made in their name. Written in the interface language like the
-# rest of the instructions; the holding reply is in the meeting language.
+# The suggested reply is something the user says aloud, so anything made up in it
+# is said in their name. Written in the interface language like the rest of the
+# instructions; the holding reply is in the meeting language.
 HOLDING_REPLY = {"ja": "確認して、すぐご連絡します。", "zh": "我确认一下，马上回复您。",
                  "en": "Let me check and get back to you shortly."}
 NO_COMMITMENT = {
-    "en": "The suggested reply is spoken in the user's name. Never make up, or agree on the user's behalf to, any date, deadline, time, number, price, progress or promise, whatever the attitude. State one only if the user's own words or profile already settle it. When the user's answer is not known, suggest a reply that holds the floor without committing, for example \"{example}\"",
-    "zh": "建议回答是以用户本人的名义说出口的。无论哪种态度，都不得编造或代替用户答应任何日期、期限、时间、数字、价格、进展或承诺；只有用户本人的话或个人资料已经明确时才可以写。不知道用户会怎么答时，给一句先稳住、不作承诺的话，例如“{example}”",
-    "zh-Hant": "建議回答是以使用者本人的名義說出口的。無論哪種態度，都不得編造或代替使用者答應任何日期、期限、時間、數字、價格、進度或承諾；只有使用者本人的話或個人檔案已經明確時才可以寫。不知道使用者會怎麼回答時，給一句先穩住、不做承諾的話，例如「{example}」",
-    "ja": "回答例は利用者本人の発言として口にされます。どの態度でも、日付・期限・時刻・数値・金額・進捗・約束を作り上げたり、本人に代わって引き受けたりしないでください。本人の発言やプロフィールで確定している場合に限り記載します。本人の答えが分からないときは、約束せずにいったん受ける一言にしてください。例：「{example}」",
+    "en": "The suggested reply is spoken in the user's name. Whatever the attitude, neither the guidance nor the spoken example may state any progress, degree of completion, cause, date, deadline, time, number, price or promise that has not been said in the meeting, or make any promise on the user's behalf. The attitude sets only the tone and position; it is not a source of facts. Only when answering needs a fact that has not been said in the meeting and that you do not know, offer to reply after checking, for example \"{example}\" Questions that need no such fact, such as what the user thinks, whether they can hear, or whether they are willing to help, are answered as usual, and the replies for different attitudes must still differ clearly.",
+    "zh": "建议回答是以用户本人的名义说出口的。无论哪种态度，回应指导和口语示例里，凡是会议里没说过的进展、完成程度、原因、日期、期限、时间、数字、价格、承诺，一律不说，也不得代替用户作出任何承诺。态度只决定语气和立场，不是事实依据。只有当回答需要用到会议里没说过的事实、而你不知道时，才给“确认后再回复”一类的话，例如“{example}”不涉及这类事实的问题（问意见、问听不听得清、问愿不愿帮忙）照常回答，不同态度的回答仍要有明显区别。",
+    "zh-Hant": "建議回答是以使用者本人的名義說出口的。無論哪種態度，回應指引和口語範例裡，凡是會議中沒說過的進度、完成程度、原因、日期、期限、時間、數字、價格、承諾，一律不說，也不得代替使用者做出任何承諾。態度只決定語氣和立場，不是事實依據。只有當回答需要用到會議中沒說過的事實、而你不知道時，才給「確認後再回覆」一類的話，例如「{example}」不涉及這類事實的問題（問意見、問聽不聽得清楚、問願不願意幫忙）照常回答，不同態度的回答仍要有明顯區別。",
+    "ja": "回答例は利用者本人の発言として口にされます。どの態度でも、回答の方針と回答例の両方で、会議で発言されていない進捗・完成度・理由・日付・期限・時刻・数値・金額・約束は一切述べず、本人に代わって約束もしないでください。態度は口調と立場を決めるだけで、事実の根拠にはなりません。会議で発言されていない事実が回答に必要で、それが分からないときに限り、確認してから返事するという趣旨の一言にしてください。例：「{example}」そうした事実に関わらない質問（意見を聞かれた、聞こえるかを聞かれた、手伝えるかを聞かれたなど）には普通に答え、態度ごとの回答の違いがはっきり分かるようにしてください。",
 }
 
 
@@ -89,6 +89,29 @@ def no_commitment_rule():
     meeting = str(config.get("src_lang") or "ja").split("-")[0]
     text = NO_COMMITMENT.get(localization.language(), NO_COMMITMENT["en"])
     return text.format(example=HOLDING_REPLY.get(meeting, HOLDING_REPLY["en"]))
+
+
+# Without this the model takes the name people call the user for somebody else's.
+USER_NAME = {
+    "en": "The names people call the user: {names}. These all mean the one person using this software. When the meeting says one of them, it means the user, not another participant.",
+    "zh": "用户的称呼：{names}。这个名字（列出多个时指同一个人）就是正在用软件的人。会上叫到它，指的是用户本人，不是别的与会者。",
+    "zh-Hant": "使用者的稱呼：{names}。這個名字（列出多個時指同一個人）就是正在使用軟體的人。會議中叫到它，指的是使用者本人，不是其他與會者。",
+    "ja": "利用者の呼ばれ方：{names}。この名前（複数ある場合も同一人物）は、このソフトを使っている本人のことです。会議でこの名前が呼ばれたら利用者本人を指し、別の参加者ではありません。",
+}
+
+
+def user_name_rule():
+    """Who the user is, by the names they entered; empty when they entered none."""
+    given = (name.strip() for name in config.get("my_names") or [] if isinstance(name, str))
+    names = " / ".join(name for name in given if name)
+    if not names:
+        return ""
+    return USER_NAME.get(localization.language(), USER_NAME["en"]).format(names=names)
+
+
+def reply_system_prompt(instructions):
+    """Instructions of a request whose answer the user may say aloud."""
+    return "\n\n".join(part for part in (instructions, user_name_rule(), no_commitment_rule()) if part)
 
 
 def alert_limits():
@@ -244,7 +267,7 @@ class ReasoningEngine:
             prompt += ("\n\nA name before an honorific may be a transcription error resembling the user's name. "
                        "Use context to determine whether the user is addressed.")
         src = src_name()
-        system = f"{localization.localized_prompt('opportunity', _system_prompt(src), src=src)}\n\n{no_commitment_rule()}"
+        system = reply_system_prompt(localization.localized_prompt("opportunity", _system_prompt(src), src=src))
         native = explain.native_language()
         limits = alert_limits()
         judged = []
@@ -570,9 +593,9 @@ class ReasoningEngine:
     ADDRESSED_LANES = {"name", "name_fuzzy", "user_rule"}  # the user was spoken to, or asked to be told
 
     STYLES = {
-        "positive": "Positive and cooperative (agree, offer to help, or report progress)",
-        "neutral": "Neutral and factual (explain the situation and points to confirm)",
-        "negative": "Polite but clear disagreement (decline, explain difficulties, or request a delay)",
+        "positive": "Positive and cooperative (agree or offer to help)",
+        "neutral": "Neutral and factual (say what needs to be confirmed)",
+        "negative": "Polite but clear disagreement (decline or request a delay)",
     }
 
     def stance_limits(self):
@@ -606,7 +629,7 @@ class ReasoningEngine:
                  f"Attitudes: {spec}. Return only JSON: {{"
                  + ", ".join(f'"{style}": {{"guide": "one or two points in {out_name()}", '
                              f'"src": "spoken example in {src}, at most two sentences"}}' for style in missing) + "}")
-        sys_p = f"{sys_p}\n\n{no_commitment_rule()}"
+        sys_p = reply_system_prompt(sys_p)
         user_p = (f"Question: {iv['question_src'] or iv['question']}\n"
                   f"Existing ({have}) guidance: {cur.get('guide', '')}\nExisting example: {cur.get('src', '')}")
         native = explain.native_language()

@@ -210,6 +210,7 @@ The links to the website and GitHub in Settings open only when you click them. D
 - from an earlier meeting you continue: its summary, decisions, to-dos and your notes
 - things you said or committed to in earlier meetings, with those meetings' titles and dates
 - questions you ask about a meeting
+- when you use alerts and suggested replies, the names you entered under **Names people call you** are also sent to the provider you chose, so the model knows when you are the one being addressed
 
 At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection. A model on your own computer is usually slower, and with alerts on, translation may fall behind. You can turn alerts off before a meeting under **Settings → Preferences → Alerts**; the switch cannot be changed during a meeting. For a long meeting, raise the context length in your local server. The summary after the meeting may still fail.
 

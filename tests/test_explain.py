@@ -103,14 +103,14 @@ print(json.dumps(out))
         for key, value in out.items():
             self.assertEqual(value, None if key in off else key.split("/")[0], key)
 
-    def test_same_language_requests_only_gain_the_no_commitment_rule(self):
+    def test_same_language_requests_only_gain_the_two_reply_rules(self):
         out = self.run_app("""
 from app import localization
-from app.engine.reasoning import _system_prompt, no_commitment_rule
+from app.engine.reasoning import _system_prompt, no_commitment_rule, user_name_rule
 config.update({"ui_lang": "ja"})
 ev = alert()
 expected = localization.prompt(localization.localized_prompt("opportunity", _system_prompt("Japanese"), src="Japanese")
-                               + "\\n\\n" + no_commitment_rule())
+                               + "\\n\\n" + user_name_rule() + "\\n\\n" + no_commitment_rule())
 body = requests[0]
 print(json.dumps({"count": len(requests), "keys": sorted(body), "max_tokens": body["max_completion_tokens"],
                   "system_unchanged": body["messages"][0]["content"] == expected,
@@ -424,6 +424,121 @@ print(json.dumps(out))
 """)
         self.assertEqual(out, {key: [True, True, True] for key in out})
         self.assertEqual(len(out), 12)
+
+    def test_the_rule_names_what_may_not_be_made_up_and_when_to_hold_back(self):
+        rules = self.run_app("""
+from app.engine.reasoning import NO_COMMITMENT
+print(json.dumps(NO_COMMITMENT))
+""")
+        said = {
+            "en": ["progress", "degree of completion", "cause", "date", "number", "promise",
+                   "not been said in the meeting", "reply after checking",
+                   "Only when answering needs a fact", "are answered as usual", "must still differ clearly"],
+            "zh": ["进展", "完成程度", "原因", "日期", "数字", "承诺", "会议里没说过", "确认后再回复",
+                   "只有当回答需要用到会议里没说过的事实", "照常回答", "仍要有明显区别"],
+            "zh-Hant": ["進度", "完成程度", "原因", "日期", "數字", "承諾", "會議中沒說過", "確認後再回覆",
+                        "只有當回答需要用到會議中沒說過的事實", "照常回答", "仍要有明顯區別"],
+            "ja": ["進捗", "完成度", "理由", "日付", "数値", "約束", "会議で発言されていない", "確認してから返事する",
+                   "事実が回答に必要で", "普通に答え", "違いがはっきり"],
+        }
+        self.assertEqual(sorted(rules), sorted(said))
+        for ui, words in said.items():
+            for word in words:
+                self.assertIn(word, rules[ui], f"{ui}: {word}")
+
+    def test_alerts_and_suggested_replies_say_who_the_user_is(self):
+        out = self.run_app("""
+from app.engine.reasoning import USER_NAME
+reply["mode"] = "plain"
+def prompts():
+    del requests[:]
+    reply["content"] = {**ORIGINAL, "stance": "neutral"}
+    ev = alert()
+    suggestions()
+    reply["content"] = {}
+    pipeline.reasoning.expand_stances(ev["iv_id"])
+    return [r["messages"][0]["content"] for r in suggestions()]
+out = {}
+for ui in ("zh", "zh-Hant", "ja", "en"):
+    config.update({"ui_lang": ui, "my_names": [" タナカ ", "", "たなか"]})
+    named = prompts()
+    line = USER_NAME[ui].format(names="タナカ / たなか")
+    config.update({"my_names": []})
+    none = prompts()
+    sent_without = json.dumps(requests, ensure_ascii=False)
+    config.update({"my_names": ["", "  "]})
+    blank = prompts()
+    sent_without += json.dumps(requests, ensure_ascii=False)
+    out[ui] = {"named": [line in p for p in named],
+               "otherwise_the_same": [p.replace(line + "\\n\\n", "") for p in named] == none == blank,
+               "no_name_sent": "タナカ" not in sent_without and "たなか" not in sent_without,
+               "no_name_line": not any(USER_NAME[ui].split("{names}")[0] in p for p in none + blank),
+               "invites_facts": any(words in p for p in named
+                                    for words in ("report progress", "explain difficulties", "explain the situation"))}
+print(json.dumps(out))
+""")
+        self.assertEqual(sorted(out), ["en", "ja", "zh", "zh-Hant"])
+        for ui, got in out.items():
+            self.assertEqual(got, {"named": [True, True], "otherwise_the_same": True, "no_name_sent": True,
+                                   "no_name_line": True, "invites_facts": False}, ui)
+
+    def test_no_other_request_carries_the_names(self):
+        out = self.run_app("""
+from app import memory, native_text
+from app.context import profile
+from app.server import MeetingQuestionIn, meeting_ask
+reply["mode"] = "plain"
+config.update({"ui_lang": "zh", "out_lang": "zh", "my_names": ["タナカ"]})
+for i, speaker in enumerate((-1, 0, -1)):
+    db.insert("utterances", {"meeting_id": mid, "speaker_id": speaker, "start_time": 2 + i, "ts": 2 + i,
+                             "text": "来週までに資料を確認しておきます"})
+for i in range(2):
+    db.insert("topics", {"meeting_id": mid, "start_ts": 1 + i, "end_ts": 2 + i, "title": "資料", "points": "[]"})
+profile.save({"expertise": ["設計"]})
+pipeline.cur_brief = "資料の確認会"
+pipeline.cur_translate = True
+
+def translation():
+    threading.Thread(target=pipeline._translate_worker, daemon=True).start()
+    pipeline.translate_q.put((mid, uid, {"uid": uid, "spk": 0, "text": "資料を確認します"}, "ja"))
+    for _ in range(500):
+        if requests:
+            break
+        time.sleep(0.01)
+
+carried = {}
+def sent(label, call):
+    del requests[:]
+    try:
+        call()
+    except Exception:
+        pass  # only what was sent matters here
+    carried[label] = ["タナカ" in json.dumps(r, ensure_ascii=False) for r in suggestions() or requests]
+
+reply["content"] = {**ORIGINAL, "stance": "neutral"}
+made = []
+sent("alert", lambda: made.append(alert()))
+reply["content"] = {}
+sent("other_attitudes", lambda: pipeline.reasoning.expand_stances(made[0]["iv_id"]))
+sent("translation", translation)
+sent("topic", lambda: pipeline._summarize(mid, [{"uid": uid, "spk": 0, "ts": 1, "text": "資料を確認します"}], brief=""))
+sent("topic_tidying", lambda: pipeline._refine_topics(mid))
+sent("summary", lambda: pipeline._final_summary(mid, brief=""))
+sent("question", lambda: meeting_ask(mid, MeetingQuestionIn(question="何の話ですか")))
+sent("facts", lambda: memory.extract_from_meeting(mid, pipeline.llm, "Japanese", self_names=["タナカ"]))
+sent("keywords", lambda: profile.expand_keywords(pipeline.llm))
+sent("terms", lambda: pipeline._extract_meeting_terms(mid))
+del requests[:]
+native_text.translate(pipeline.llm, ["資料を確認します"], "zh", ["タナカ"])
+carried["explanation"] = ["タナカ" in json.dumps(r, ensure_ascii=False) for r in requests]
+print(json.dumps(carried))
+""")
+        carriers = {"alert", "other_attitudes"}
+        self.assertEqual(sorted(out), sorted(carriers | {"translation", "topic", "topic_tidying", "summary", "question",
+                                                         "facts", "keywords", "terms", "explanation"}))
+        for label, got in out.items():
+            self.assertTrue(got, f"{label} sent nothing")
+            self.assertEqual(set(got), {label in carriers}, label)
 
 
 class SummaryTests(Case):
