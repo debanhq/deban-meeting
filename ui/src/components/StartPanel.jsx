@@ -5,7 +5,6 @@ import { api, post, upload, uploadErrorKey } from '../api.js'
 import { memberTip } from './splitFlow.js'
 import { IcUpload, IcDoc, IcX, IcUsers, IcLive, IcLanguage, IcMic, IcSpark, IcTranslate } from './Icons.jsx'
 import { modal } from './Modal.jsx'
-import InfoTip from './InfoTip.jsx'
 import PrioBadge from './PrioBadge.jsx'
 import { needsProxyNote } from '../liveStatus.js'
 
@@ -177,13 +176,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
         </div>
       </div>
       <div className="form-row" style={{ alignItems: 'flex-start' }}>
-        <label style={{ paddingTop: 7 }}>{T('participants')}
-          <InfoTip>
-            <b>{T('ptHelpT1')}</b><br />{T('ptHelp1')}<br /><br />
-            <b>{T('ptHelpT2')}</b><br />{T('ptHelp2')}<br /><br />
-            <b>{T('ptHelpT3')}</b><br />{T('ptHelp3')}
-          </InfoTip>
-        </label>
+        <label style={{ paddingTop: 7 }}>{T('participants')}</label>
         <div style={{ flex: 1 }}>
           {(chosen.length > 0 || unknown > 0) && (
             <div className="attached-row">
@@ -214,13 +207,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
                   onChange={(e) => setBrief(e.target.value)} style={{ flex: 1 }} />
       </div>
       <div className="form-row" style={{ alignItems: 'flex-start' }}>
-        <label style={{ paddingTop: 6 }}>{T('attachContext')}{selected.length > 0 ? <span className="ctx-count">{selected.length}/{MAX_CTX}</span> : null}
-          <InfoTip>
-            <b>{T('ctxHelpT1')}</b><br />{T('ctxHelp1')}<br /><br />
-            <b>{T('ctxHelpT2')}</b><br />{T('ctxHelp2')}<br /><br />
-            <b>{T('ctxHelpT3')}</b><br />{T('ctxHelp3')}
-          </InfoTip>
-        </label>
+        <label style={{ paddingTop: 6 }}>{T('attachContext')}{selected.length > 0 ? <span className="ctx-count">{selected.length}/{MAX_CTX}</span> : null}</label>
         <div style={{ flex: 1 }}>
           {selected.length > 0 && (
             <div className="attached-row">

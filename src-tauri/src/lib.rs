@@ -249,7 +249,7 @@ pub fn run() {
             )
             .title("Deban Meeting")
             .inner_size(1320.0, 860.0)
-            .min_inner_size(900.0, 600.0)
+            .min_inner_size(600.0, 600.0)
             .resizable(true)
                     .on_download(|_webview, event| {
                 if let DownloadEvent::Requested { url, destination } = event {

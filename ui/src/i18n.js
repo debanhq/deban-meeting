@@ -104,7 +104,7 @@ meTag: '本人', micOn: '麦克风采集中', micOff: '麦克风未开启（设�
     prio2: '关键资料（AI 优先采信）', prio1: '一般资料', prio0: '仅参考',
 
 
-    searchMeetingsPh: '搜索会议标题…', filterDate: '日期', filterParticipant: '参会者', prevMeeting: '上一场会议', prevPick: '选择上一场会议', prevSuggest: (t, d) => `是这场的续会吗？上一场：${t}（${d}）`, yes: '是', prevBriefHint: '已带入上一场的参会者和资料；上次的要点·决定·TODO·笔记会作为本场背景提供给 AI，对方提到上次的事时才能提醒你。',
+    searchMeetingsPh: '搜索会议标题…', filterDate: '日期', filterParticipant: '参会者', prevMeeting: '上一场会议', prevPick: '选择上一场会议', prevSuggest: (t, d) => `是这场的续会吗？上一场：${t}（${d}）`, yes: '是', prevBriefHint: '上一场的内容会交给 AI。',
     create: '创建', add: '添加',
     ctxHelpT1: '这是什么', ctxHelp1: '本场会议要用到的文件——AI 生成建议回答时会自动查阅这些资料，开会时还会从中提取术语帮助识别。',
     ctxHelpT2: '怎么添加', ctxHelp2: '上传新文件，或从资料库导入以前用过的。每场会议单独选择，不会自动带入（指定了上一场会议的除外）。',
@@ -197,7 +197,7 @@ meTag: '自分', micOn: 'マイク取得中', micOff: 'マイク未使用（設�
     prio2: '最重要資料（AI が優先参照）', prio1: '通常資料', prio0: '参考のみ',
 
 
-    searchMeetingsPh: '会議タイトルを検索…', filterDate: '日付', filterParticipant: '参加者', prevMeeting: '前回の会議', prevPick: '前回の会議を選択', prevSuggest: (t, d) => `続きですか？ 前回：${t}（${d}）`, yes: 'はい', prevBriefHint: '前回の参加者と資料を引き継ぎました。前回の要点・決定・TODO・メモは背景情報として AI に渡され、前回の件が話題に出たときに通知できます。',
+    searchMeetingsPh: '会議タイトルを検索…', filterDate: '日付', filterParticipant: '参加者', prevMeeting: '前回の会議', prevPick: '前回の会議を選択', prevSuggest: (t, d) => `続きですか？ 前回：${t}（${d}）`, yes: 'はい', prevBriefHint: '前回の内容は AI に渡されます。',
     create: '作成', add: '追加',
     ctxHelpT1: 'これは何？', ctxHelp1: 'この会議で使う資料です。AI が回答案を作るとき自動で参照し、会議開始時に用語も抽出して認識を助けます。',
     ctxHelpT2: '追加方法', ctxHelp2: '新しいファイルをアップロード、またはライブラリから導入。毎回この会議のために選びます（前回の会議を指定した場合は引き継ぎ）。',
@@ -290,7 +290,7 @@ meTag: 'you', micOn: 'Mic capturing', micOff: 'Mic off (Settings → General)',
     prio2: 'Critical (AI trusts first)', prio1: 'Normal', prio0: 'Reference only',
 
 
-    searchMeetingsPh: 'Search meeting titles…', filterDate: 'Date', filterParticipant: 'Participants', prevMeeting: 'Previous meeting', prevPick: 'Pick previous meeting', prevSuggest: (t, d) => `Continuation of ${t} (${d})?`, yes: 'Yes', prevBriefHint: "Participants & docs carried over; last meeting's summary, decisions, TODOs and memo are fed to the AI so it can alert you when last time's items come up.",
+    searchMeetingsPh: 'Search meeting titles…', filterDate: 'Date', filterParticipant: 'Participants', prevMeeting: 'Previous meeting', prevPick: 'Pick previous meeting', prevSuggest: (t, d) => `Continuation of ${t} (${d})?`, yes: 'Yes', prevBriefHint: 'What’s carried over is sent to the AI.',
     create: 'Create', add: 'Add',
     ctxHelpT1: 'What is this', ctxHelp1: 'Documents for this meeting — the AI consults them when drafting answers and extracts terms at start to aid recognition.',
     ctxHelpT2: 'How to add', ctxHelp2: 'Upload a new file or import from the library. Picked per meeting (carried over when a previous meeting is set).',
