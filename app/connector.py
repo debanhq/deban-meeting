@@ -464,7 +464,7 @@ class Connector:
                 "open": self.is_open(),
                 "connection": store.connection(),
                 "pair": {"id": self.waiting["id"], "code": self.waiting["code"],
-                         "replaces": self.waiting["replaces"]} if self.waiting else None,
+                         "replaces": self.waiting["replaces"], "own": own_copy()} if self.waiting else None,
                 "start": {"id": request["id"]} if request and request["status"] == "waiting" else None,
                 "stopped": store.stopped(),
                 "unsaved": store.revoke_unsaved(),

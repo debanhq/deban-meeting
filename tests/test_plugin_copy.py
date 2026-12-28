@@ -50,6 +50,22 @@ class PluginCopyTests(Case):
     def run_copy(self, code):
         return self.run_app(SETUP + code)
 
+    def test_the_card_knows_which_copy_it_speaks_for(self):
+        # What a connection may read differs between the two, and so does what the card says.
+        out = self.run_copy("""
+said = []
+for where in (from_plugins_copy, from_elsewhere):
+    where()
+    secret, name = launched(for_plugin=False)
+    send(secret, name)
+    said.append(card()["own"])
+    window.post("/api/connector/pair/%s/deny" % card()["id"])
+    window.post("/api/connector/ask-again")
+    it.quiet_until = 0
+print(json.dumps(said))
+""")
+        self.assertEqual(out, [True, False])
+
     def test_the_plugins_own_copy_is_connected_at_once_with_no_card(self):
         out = self.run_copy("""
 from_plugins_copy()

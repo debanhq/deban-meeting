@@ -133,7 +133,7 @@ test('the pairing card says that a yes there lets the plugin start recording by 
 test('a card that would replace the connection there is says so', () => {
   const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
   // Refused, nothing is turned off: the sentence that says it will not be asked again is left out.
-  assert.match(host, /data\.replaces \? \[CT\('conPairReplaces'\), CT\('conPairAllows'\)\] : \[CT\('conPairAllows'\), CT\('conPairWarn'\)\]/)
+  assert.match(host, /data\.replaces \? \[CT\('conPairReplaces'\), allows\] : \[allows, CT\('conPairWarn'\)\]/)
   for (const language of ['zh', 'zh-Hant', 'ja', 'en']) assert.ok(CONNECTOR_STRINGS[language].conPairReplaces, language)
 })
 

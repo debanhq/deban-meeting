@@ -136,6 +136,20 @@ try {
   await until('focus on no', async () => (await page.evaluate(() => document.activeElement.textContent)) === '不允许')
   await settled()
   await page.screenshot({ path: join(out, 'pair.png') })
+  // In a small window, as the one that comes beside the panel, the card and both buttons fit.
+  for (const [width, height] of [[680, 720], [600, 600]]) {
+    await page.setViewportSize({ width, height })
+    await pause(300)
+    await page.screenshot({ path: join(out, `pair-${width}.png`) })
+    for (const button of await dialog('connector-pair').locator('button').all()) {
+      const box = await button.boundingBox()
+      assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `${width}: ${JSON.stringify(box)}`)
+    }
+    assert.ok((await page.locator('.connector-code').boundingBox()).y >= 0, `${width}: the number`)
+  }
+  await page.setViewportSize({ width: 1100, height: 760 })
+  await ready('connector-pair').waitFor()
+  await until('focus on no', async () => (await page.evaluate(() => document.activeElement.textContent)) === '不允许')
   await page.keyboard.press('Enter')   // the safe button has the focus
   await until('denied', async () => (await dialog('connector-pair').count()) === 0)
   assert.equal(await stopped(), true)
