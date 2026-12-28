@@ -92,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
+        orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
+        orca.questionPending = { [recordingMark] in recordingMark.question() }
+        recordingMark.onEnd = { [weak orca] in orca?.tell?("end") }
+        recordingMark.onStill = { [weak orca] in orca?.tell?("still") }
         installMainMenu()
         launchedWithScreenCapture = CGPreflightScreenCaptureAccess()
         if let at = UserDefaults.standard.object(forKey: Self.screenGrantRelaunchKey) as? Date {
@@ -378,6 +382,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func fail(_ message: String) {
+        if orca.windowless {  // no box for the plugin's own copy: its page says it cannot be reached
+            NSLog("Deban: %@", message)
+            NSApp.terminate(nil)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = Orca.appName
         alert.informativeText = message

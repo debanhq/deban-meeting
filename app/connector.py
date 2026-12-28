@@ -289,8 +289,17 @@ class Connector:
     def _changed(self):
         bus.publish({"type": "connector"}, store=False)
 
-    def _attention(self, wanted: bool):
-        """Asks the Mac app to bring the window forward, or to put it away again."""
+    def windowless(self) -> bool:
+        """The copy the plugin downloaded, until the person opens it: nothing that happens
+        puts a window on the screen. The plugin's page, the mark in the menu bar and
+        quiet notifications say it."""
+        return self.lifecycle.for_plugin and not self.lifecycle.by_person and own_copy()
+
+    def _attention(self, wanted: bool, card: bool = False):
+        """Asks the Mac app to bring the window forward, or to put it away again.
+        "card": only a click in this window can answer, so it comes for any copy."""
+        if wanted and not card and self.windowless():
+            return
         word = "show" if wanted else "hide"
         if not wanted:
             from .pipeline import pipeline
@@ -456,6 +465,16 @@ class Connector:
         self._changed()
         self._attention(False)
         return True
+
+    def end_from_menu(self):
+        """"End and save" in the menu bar: the person's, for whichever meeting records."""
+        from .pipeline import pipeline
+        if pipeline.meeting_id is not None and pipeline.state != "idle":
+            pipeline.end_meeting(by_user=True)
+
+    def still_there_from_menu(self):
+        """"Keep recording" in the menu bar, the answer to the question it was asked there."""
+        self.lifecycle.still_there()
 
     def end_from_card(self) -> bool:
         """"End meeting" on the card about a meeting the plugin left behind."""
@@ -872,7 +891,7 @@ class Connector:
             self._begin(request, "panel")
         else:
             self._changed()
-            self._attention(True)
+            self._attention(True, card=True)
         return {"request": request["id"], "status": request["status"], "expires_in": CONFIRM_SECONDS}
 
     def request_view(self, connection_id: str, request_id: str) -> dict:
@@ -973,7 +992,7 @@ class Connector:
                 self.lifecycle.heard()
         self._changed()
         if not auto:
-            self._attention(True)
+            self._attention(True, card=True)
         if taken:
             raise Refused(409, "taken")
         return {"pair_id": pair_id, "server_nonce": server_nonce,

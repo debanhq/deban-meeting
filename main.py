@@ -66,6 +66,16 @@ def main():
             from app.connector import connector
             connector.lifecycle.person_opened()
 
+    def end_asked():
+        if ready.is_set():
+            from app.connector import connector
+            connector.end_from_menu()
+
+    def still_said():
+        if ready.is_set():
+            from app.connector import connector
+            connector.still_there_from_menu()
+
     # Read before anything waits for the quit word on the same pipe, and before
     # waiting for the data: the page shown while waiting needs the health value.
     desktop = from_the_shell()
@@ -89,7 +99,7 @@ def main():
             for pipeline in running:
                 pipeline.unattended = True
 
-        shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened)
+        shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said)
         shell.acquire_when_free(instance)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")

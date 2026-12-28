@@ -80,11 +80,12 @@ def _language():
 
 
 def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
-                      asked_for_the_plugin=lambda: None, opened_by_person=lambda: None):
+                      asked_for_the_plugin=lambda: None, opened_by_person=lambda: None,
+                      asked_to_end=lambda: None, said_still_there=lambda: None):
     """then() at the first word to quit or when the pipe closes. hurry() on "now":
     the person will not wait. vanished() when the pipe closes and no such word was
     ever said: nobody chose anything, and there is nobody left to ask. "orca" and
-    "person" do not mean quit."""
+    "person" do not mean quit, nor do "end" and "still", chosen in the menu bar."""
     def watch():
         saving = None
         line = True
@@ -92,7 +93,8 @@ def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
         try:
             while line:
                 line = _next_line()
-                heard = {"orca": asked_for_the_plugin, "person": opened_by_person}.get(line)
+                heard = {"orca": asked_for_the_plugin, "person": opened_by_person,
+                         "end": asked_to_end, "still": said_still_there}.get(line)
                 if heard:
                     try:
                         heard()

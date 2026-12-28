@@ -170,6 +170,7 @@ class Lifecycle:
             self.away = {"id": secrets.token_hex(8), "seen": False}
             self.connector._changed()
             self.connector._attention(True)
+            self._note("away")
         if self.question:
             if state != "recording":
                 self.question = None  # paused by the person: nothing is piling up
@@ -192,12 +193,18 @@ class Lifecycle:
         from .pipeline import pipeline
         self.connector._tell("ask-" + localization.language() + ("-off" if pipeline.room_stop else ""))
 
+    def _note(self, what: str):
+        """Where no window comes, a quiet notification says it, in the app's language."""
+        if self.connector.windowless():
+            self.connector._tell(what + "-" + localization.language())
+
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None
         self.ended_off = bool(pipeline.room_stop)  # gone once the meeting is: its card says what was kept
         before, self.connector.notice = self.connector.notice, "unattended_ended"  # first: the window stays for it
         if pipeline.end_meeting(expected_mid=mid):
             log.info("meeting %s ended: nobody answered", mid)
+            self._note("ended")
         else:
             self.connector.notice = before
         self.connector._changed()
@@ -295,6 +302,7 @@ class Lifecycle:
         self.said_held = True
         self.connector.notice = "recording_waiting"
         self.connector._attention(True)
+        self._note("held")
         self.connector._changed()
 
     def _watch_held(self, pipeline):

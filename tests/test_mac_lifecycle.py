@@ -93,6 +93,38 @@ func marked(_ arguments: [String], _ words: String) -> [String: Any] {
 for (name, arguments) in [("plugin", plugin), ("person", ["Deban"])] {
     out["marked, " + name] = marked(arguments, "@deban recording\\n@deban began-ja\\n@deban idle\\n@deban recording\\n@deban began-en\\n")
 }
+// The copy the plugin downloaded: nothing at launch, no Dock, and its questions are notifications.
+func quiet(_ steps: (Orca) -> Void) -> [String: Any] {
+    let orca = Orca(arguments: plugin)
+    var notes: [[String]] = [], policies: [String] = [], asked = 0
+    orca.keptByPlugin = true
+    orca.policy = { policies.append($0 == .regular ? "in" : "out") }
+    orca.notify = { notes.append([$0, $1]) }
+    orca.tell = { _ in }
+    orca.showMark = { _ in }
+    orca.questionPending = { asked += 1 }
+    let window = Probe(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.titled, .closable],
+                       backing: .buffered, defer: true)
+    let atLaunch = orca.showsWindow(screenAllowed: false, micAsked: false)
+    orca.attach(window, NSView(), showing: false)
+    steps(orca)
+    return ["atLaunch": atLaunch, "onScreen": window.up, "policies": policies, "asked": asked,
+            "titles": notes.map { $0[0] }, "windowless": orca.windowless]
+}
+out["kept, launched"] = quiet { $0.indicate(true); $0.obey(.setupNeeded); $0.indicate(false) }
+out["kept, asked"] = quiet { orca in
+    for word in orca.words(in: Data("@deban ask-en\\n@deban away-zh\\n@deban ended-ja\\n@deban held-en\\n".utf8)) { orca.obey(word) }
+}
+out["kept, opened"] = quiet { $0.opened() }
+out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
+                     "Library/Application Support/Deban-Orca-Trial/app/Deban Trial.app",
+                     "Applications/Deban.app", "Library/Application Support/Deban-Orca/Deban.app",
+                     "Library/Application Support/Other/app/Deban.app"]
+    .map { Orca.keptByThePlugin(bundle: "/Users/u/" + $0, home: "/Users/u") }
+out["menu"] = ["en", "zh", "zh-Hant", "ja"].map { language -> [String] in
+    let words = RecordingMark.words(language)
+    return [words.meeting, words.end, words.still]
+}
 out["gone"] = look(plugin) { $0.obey(.gone) }
 out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
 out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
@@ -365,6 +397,19 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.showMark = ", shell)       # the real one is given by the app alone
         self.assertIn("orca.serviceGone()", shell)
+
+    def test_the_copy_the_plugin_downloaded_shows_nothing_of_its_own(self):
+        out = self.results["release"]
+        self.assertEqual(out["where kept"], [True, True, False, False, False])
+        launched = out["kept, launched"]
+        self.assertEqual((launched["atLaunch"], launched["onScreen"], "in" in launched["policies"]), (False, False, False))
+        asked = out["kept, asked"]
+        self.assertEqual((asked["onScreen"], asked["asked"], len(asked["titles"])), (False, 1, 4))
+        self.assertTrue(out["kept, launched"]["windowless"])
+        self.assertFalse(out["kept, opened"]["windowless"])   # opened by the person: an ordinary app
+        self.assertEqual([len(set(row)) for row in out["menu"]], [3, 3, 3, 3])
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("if orca.windowless {", shell)   # no alert box either
 
     def test_the_one_time_file_named_at_the_start_reaches_the_service(self):
         out = self.results["release"]
