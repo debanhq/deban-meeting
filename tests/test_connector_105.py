@@ -156,7 +156,8 @@ db.execute("DELETE FROM audio_segments")
 path = sound_file(mine)
 it.revealed = float("-inf")
 seen = view(me, mine)[1]
-out["there"] = [seen["has_audio"], reveal(mine), shown == [str(path.resolve())]]
+out["there"] = [seen["has_audio"], reveal(mine),      # Windows may spell a folder two ways
+                [pathlib.Path(s).resolve() for s in shown] == [path.resolve()]]
 out["again"] = reveal(mine)
 out["leaks"] = [str(config.DATA_DIR) in json.dumps(seen), path.name in json.dumps(seen)]
 it.revealed = float("-inf")

@@ -119,7 +119,7 @@ try {
     return link
   }
   const download = async (item, path) => {
-    await through('Save Deban file', `${path}{ENTER}`, await downloadLink(item))
+    await through('Save Deban Meeting file', `${path}{ENTER}`, await downloadLink(item))
     await saved(path)
     await stillDeban()
   }
@@ -133,7 +133,7 @@ try {
   assert.equal(readFileSync(join(out, 'meeting.wav')).subarray(0, 4).toString(), 'RIFF')
   step('History → Audio is saved where chosen')
 
-  await through('Save Deban file', '{ESC}', await downloadLink('Markdown'))
+  await through('Save Deban Meeting file', '{ESC}', await downloadLink('Markdown'))
   await stillDeban()
   step('cancelling the save window leaves the app as it was')
 
@@ -148,7 +148,7 @@ try {
   const settings = page.locator('.settings-dialog')
   await settings.getByText('Data & backup').click()
   const archive = join(out, 'all.deban')
-  await through('Save Deban archive', `${archive}{ENTER}`, settings.getByRole('button', { name: 'Download .deban archive' }))
+  await through('Save Deban Meeting archive', `${archive}{ENTER}`, settings.getByRole('button', { name: 'Download .deban archive' }))
   await saved(archive)
   assert.equal(readFileSync(archive).subarray(0, 2).toString(), 'PK')
   step('Settings → Download .deban archive is saved where chosen')

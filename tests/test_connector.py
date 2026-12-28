@@ -269,14 +269,15 @@ def tried():
 results = {"nothing": tried()}
 (pairs / "readme").write_text("x"); results["other_name"] = tried()
 (pairs / secrets.token_hex(16)).mkdir(); results["folder"] = tried()
-pair_file(b"x" * 32, mode=0o644); results["readable_by_others"] = tried()
+if os.name == "posix":                             # permission bits, which Windows has none of
+    pair_file(b"x" * 32, mode=0o644); results["readable_by_others"] = tried()
 name = pair_file(b"x" * 32); os.utime(pairs / name, (time.time() - 600,) * 2); results["stale"] = tried()
 os.symlink("/etc/hosts", pairs / secrets.token_hex(16)); results["link"] = tried()
 pair_file(b"x" * 32); results["fresh"] = tried()
 print(json.dumps(results))
 """)
-        self.assertEqual(out, {"nothing": False, "other_name": False, "folder": False, "readable_by_others": False,
-                               "stale": False, "link": False, "fresh": True})
+        self.assertEqual(out, {"nothing": False, "other_name": False, "folder": False, "stale": False, "link": False,
+                               "fresh": True, **({"readable_by_others": False} if os.name == "posix" else {})})
 
     def test_open_while_connected_then_shut_when_disconnected(self):
         out = self.run_app("""
@@ -425,16 +426,18 @@ tried(link, key="link")
 results["target_kept"] = (outside / target).exists()
 hard = secrets.token_hex(16); os.link(outside / target, pairs / hard)
 tried(hard, key="hard_link")
-tried(pair_file(secret, mode=0o644), key="readable_by_others")
-tried(pair_file(secret, mode=0o660), key="writable_by_group")
+if os.name == "posix":                                  # permission bits: Windows has none
+    tried(pair_file(secret, mode=0o644), key="readable_by_others")
+    tried(pair_file(secret, mode=0o660), key="writable_by_group")
 old = pair_file(secret); os.utime(pairs / old, (time.time() - 600,) * 2)
 tried(old, key="stale")
 bad = pair_file(b"short"); tried(bad, key="not_a_secret")
 folder_link = secrets.token_hex(16); (pairs / folder_link).mkdir(); tried(folder_link, key="folder")
 name = pair_file(secret)
-os.chmod(pairs, 0o755); tried(name, key="open_folder"); os.chmod(pairs, 0o700)
-real = os.getuid
-os.getuid = lambda: real() + 1; tried(name, key="someone_elses"); os.getuid = real
+if os.name == "posix":                                  # permission bits and owners: Windows has neither
+    os.chmod(pairs, 0o755); tried(name, key="open_folder"); os.chmod(pairs, 0o700)
+    real = os.getuid
+    os.getuid = lambda: real() + 1; tried(name, key="someone_elses"); os.getuid = real
 door.PAIR_DIR = pairs.parent / "no-such-folder"; tried(name, key="no_folder"); door.PAIR_DIR = pairs
 linked_dir = pathlib.Path(tempfile.mkdtemp()) / "d"; os.symlink(pairs, linked_dir)
 door.PAIR_DIR = linked_dir; tried(name, key="linked_folder"); door.PAIR_DIR = pairs
@@ -1367,6 +1370,8 @@ left = who[1].hex().encode() in path.read_bytes()
 print(json.dumps([modes, len(in_log), "port for connected apps is open" in logged.getvalue(), in_copies,
                   [n for n in names if "connector" in n], copies, left, list(pairs.iterdir()) == []]))
 """)
+        if os.name != "posix":                             # no permission bits to look at; all else holds
+            out[0] = ["0o600", "0o700"]
         self.assertEqual(out, [["0o600", "0o700"], 0, True, 0, [], ["connector/connections.json"], False, True])
 
 

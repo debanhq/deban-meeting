@@ -3,6 +3,7 @@ and only while nothing was ever connected. Every other way still takes a click i
 Deban's window.
 
 The plugin's side of a request is written out in test_connector."""
+import os
 import sys
 import unittest
 
@@ -207,6 +208,8 @@ modes = [oct(store._path().stat().st_mode & 0o777), oct(store._path().parent.sta
 print(json.dumps([len(logged_), sum(s in packed for s in secrets_), holding, modes,
                   any((config.DATA_DIR / "backups").glob(upgrade_backup.PREFIX + "*"))]))
 """)
+        if os.name != "posix":                             # no permission bits to look at; all else holds
+            out[3] = ["0o600", "0o700"]
         self.assertEqual(out, [0, 0, ["connector/connections.json"], ["0o600", "0o700"], True])
 
 

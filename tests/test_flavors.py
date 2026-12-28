@@ -195,6 +195,7 @@ print(json.dumps([str(config.DATA_DIR), identity.CONNECTOR_PORT, connector.PORT,
             # Whatever the environment says, and the models with it (DATA_DIR/models).
             self.assertEqual(pathlib.Path(data), home / ".local/share/deban-trial2")
             self.assertEqual((port, served), (47654, 47654))
+            pairs = pathlib.Path(pairs).as_posix()
             self.assertTrue(pairs.endswith("Deban-Orca-Trial2/pair") or pairs.endswith("deban-orca-trial2/pair"), pairs)
 
     @unittest.skipIf(sys.platform == "win32", "the Mac app")
@@ -419,6 +420,7 @@ print(json.dumps([[getattr(Lifecycle, n) for n in blind.WAITS.values()], type(de
             finally:
                 process.stdin.close()
                 self.assertEqual(process.wait(60), 0)
+                errors.close()                             # Windows removes no folder with an open file in it
 
 
 if __name__ == "__main__":
