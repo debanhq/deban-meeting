@@ -512,7 +512,7 @@ print(json.dumps([status, after - before > 10, s["pair"] is not None, s["notice"
         out = self.run_app("""
 it.open()
 told = []
-it._attention = told.append
+it._attention = lambda wanted, card=False: told.append(wanted)
 def proved_twice():
     it.quiet_until = 0
     secret = secrets.token_bytes(32)
@@ -849,7 +849,7 @@ print(json.dumps(results))
         out = self.run_app("""
 who = pair()
 told = []
-it._attention = told.append
+it._attention = lambda wanted, card=False: told.append(wanted)
 real = store.tempfile.mkstemp
 def full(*a, **k): raise OSError(28, "No space left on device")
 store.tempfile.mkstemp = full
@@ -872,7 +872,7 @@ print(json.dumps([reads, status, gone, said, back, s["unsaved"], store.key(who[0
         out = self.run_app("""
 it.open()
 told = []
-it._attention = told.append
+it._attention = lambda wanted, card=False: told.append(wanted)
 secret = secrets.token_bytes(32)
 _, body, nonce = hello(secret, pair_file(secret))
 real = store.tempfile.mkstemp
@@ -894,7 +894,7 @@ print(json.dumps(results))
     def test_a_port_taken_by_something_else_is_said_and_asks_nothing(self):
         out = self.run_app("""
 told = []
-it._attention = told.append
+it._attention = lambda wanted, card=False: told.append(wanted)
 squatter = socket.socket()
 squatter.bind(("127.0.0.1", PORT)); squatter.listen()
 opened = it.open()

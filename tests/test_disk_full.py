@@ -691,7 +691,7 @@ class ConnectedAppTests(DiskCase):
         out = self.run_disk("""
 from app.connector import connector
 shown = []
-connector._attention = lambda wanted: shown.append(wanted)
+connector._attention = lambda wanted, card=False: shown.append(wanted)
 pipeline.sound_trouble = connector.sound_trouble
 mid = begin()
 connector.plugin_meeting = connector.called = mid
