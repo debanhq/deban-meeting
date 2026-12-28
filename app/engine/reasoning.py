@@ -118,10 +118,10 @@ def reply_system_prompt(instructions):
 # to be positive about a question of fact, a model makes the fact up.
 KINDS_WITH_ATTITUDES = ("opinion", "request")
 REPLY_KIND = {
-    "en": 'After "reply_src" add "reply_kind": "opinion" (a view, a choice between options), "request" (the user is asked to do, give or attend something later, to help, or is invited) or "fact" (all else: progress, time, cause, whether done, experience, whether they can hear, in doubt). Any part asking for a fact makes it "fact", "why do you think" too. "してもらえましたか" is "fact". Being asked to explain something now is "fact" ("説明してもらえますか"); being asked to speak or take part later is "request" ("話してもらうことはできますか", "出てもらえますか").',
-    "zh": 'reply_src 后加 "reply_kind"：opinion（问看法、在几个做法里选）、request（请用户以后去做、去讲、去参加，帮忙或邀约）、fact（其余：进展、时间、原因、做没做、经验、能否听清、拿不准）。有一处问事实就是 fact（含“你觉得为什么”）。“してもらえましたか”是 fact。请人现在当场说明、告知是 fact（“説明してもらえますか”）；请人以后去讲、去出席是 request（“話してもらうことはできますか”“出てもらえますか”）。',
-    "zh-Hant": 'reply_src 後加 "reply_kind"：opinion（問看法、在幾個做法裡選）、request（請使用者以後去做、去講、去參加，幫忙或邀約）、fact（其餘：進度、時間、原因、做沒做、經驗、能否聽清、拿不準）。有一處問事實就是 fact（含「你覺得為什麼」）。「してもらえましたか」是 fact。請人現在當場說明、告知是 fact（「説明してもらえますか」）；請人以後去講、去出席是 request（「話してもらうことはできますか」「出てもらえますか」）。',
-    "ja": 'reply_src の後に "reply_kind" を追加：opinion（意見、案の選択）、request（あとで何かをする、話す、参加することの依頼、手伝い、誘い）、fact（その他：進み具合、時期、理由、済否、経験、聞こえるか、迷う場合）。一部でも事実を聞いていれば fact（「なぜだと思いますか」も）。「してもらえましたか」は fact。今ここで説明や報告を求められたら fact（「説明してもらえますか」）。あとで話す、出席することを頼まれたら request（「話してもらうことはできますか」「出てもらえますか」）。',
+    "en": 'After "reply_src" add "reply_kind": "opinion" (a view, a choice between options, whether to go ahead), "request" (the user is asked to do, give or attend something later, to help, or is invited) or "fact" (all else: progress, time, cause, whether done, experience, whether they can hear, in doubt). Any part asking for a fact makes it "fact", "why do you think" too. "してもらえましたか" is "fact". Being asked to explain something now is "fact" ("説明してもらえますか"); being asked to speak or take part later is "request" ("話してもらうことはできますか", "出てもらえますか").',
+    "zh": 'reply_src 后加 "reply_kind"：opinion（问看法、在几个做法里选、可否进行）、request（请用户以后去做、去讲、去参加，帮忙或邀约）、fact（其余：进展、时间、原因、做没做、经验、能否听清、拿不准）。有一处问事实就是 fact（含“你觉得为什么”）。“してもらえましたか”是 fact。请人现在当场说明、告知是 fact（“説明してもらえますか”）；请人以后去讲、去出席是 request（“話してもらうことはできますか”“出てもらえますか”）。',
+    "zh-Hant": 'reply_src 後加 "reply_kind"：opinion（問看法、在幾個做法裡選、可否進行）、request（請使用者以後去做、去講、去參加，幫忙或邀約）、fact（其餘：進度、時間、原因、做沒做、經驗、能否聽清、拿不準）。有一處問事實就是 fact（含「你覺得為什麼」）。「してもらえましたか」是 fact。請人現在當場說明、告知是 fact（「説明してもらえますか」）；請人以後去講、去出席是 request（「話してもらうことはできますか」「出てもらえますか」）。',
+    "ja": 'reply_src の後に "reply_kind" を追加：opinion（意見、案の選択、進めてよいか）、request（あとで何かをする、話す、参加することの依頼、手伝い、誘い）、fact（その他：進み具合、時期、理由、済否、経験、聞こえるか、迷う場合）。一部でも事実を聞いていれば fact（「なぜだと思いますか」も）。「してもらえましたか」は fact。今ここで説明や報告を求められたら fact（「説明してもらえますか」）。あとで話す、出席することを頼まれたら request（「話してもらうことはできますか」「出てもらえますか」）。',
 }
 
 # A to-do noted from an earlier meeting was read as the user having agreed already.
@@ -132,11 +132,11 @@ EARLIER_IS_BACKGROUND = {
     "ja": '以前の会議の TODO・約束・発言（User statements and commitments、前回の要約）は背景にすぎません。三つの情報源ではなく、今回引き受けたことにもなりません。引き受け済みといえるのは、この会議で利用者本人が述べた場合か、利用者の資料やプロフィールに書かれている場合だけです。',
 }
 
-# For a request or an invitation the main reply is this sentence, not the model's:
-# whatever they were told, models accepted on the user's behalf.
+# The main reply is this sentence, not the model's, unless the question is clearly one
+# of fact or opinion: whatever they were told, models accepted requests for the user.
 HOLD_LINE = {"ja": "確認してから、あらためてお返事します。", "en": "Let me check and get back to you.",
              "zh": "我确认一下再回复您。", "zh-Hant": "我確認一下再回覆您。"}
-HOLD_LINE_RUBY = [["確認", "かくにん"], "してから、あらためてお", ["返事", "へんじ"], "します。"]
+HOLD_LINE_RUBY = [["確認", "かくにん"], ["してから、あらためてお"], ["返事", "へんじ"], ["します。"]]
 
 
 def hold_line():
@@ -157,15 +157,17 @@ def hold_line_explained():
     return {"meaning": HOLD_LINE.get(native, HOLD_LINE["en"]), **ruby}
 
 
-def is_request(data):
-    return isinstance(data, dict) and str(data.get("reply_kind") or "").strip().lower() == "request"
+# A request, and a question whose label is missing or unknown and so may be one.
+KINDS_KEEPING_THE_MODELS_REPLY = ("fact", "opinion")
 
 
-def hold_request(data):
-    """The answer to a request with everything the model wrote as its main reply thrown
-    away: what is kept from here on cannot be shown, stored, sent on or logged."""
-    if not is_request(data):
-        return data
+def reply_kind(data):
+    return str(data.get("reply_kind") or "").strip().lower()
+
+
+def hold_reply(data):
+    """The answer with everything the model wrote as its main reply thrown away: what is
+    kept from here on cannot be shown, stored, sent on or logged."""
     kept = {k: v for k, v in data.items() if k == "reply_kind" or not k.startswith("reply_")}
     return {**kept, "reply_src": hold_line(), "stance": "neutral"}
 
@@ -180,7 +182,7 @@ def reply_kind_field():
 def offers_attitudes(data):
     """Whether the answer says it is to an opinion or a request. Anything else, a missing
     or unknown label included, gets the one reply."""
-    return str(data.get("reply_kind") or "").strip().lower() in KINDS_WITH_ATTITUDES
+    return reply_kind(data) in KINDS_WITH_ATTITUDES
 
 
 def alert_limits():
@@ -441,7 +443,7 @@ class ReasoningEngine:
 
     def _add_explanation(self, ev, data):
         ask, fields = self._explanation(data, ev["reply_src"])
-        if is_request(data):
+        if ev["replies"][ev["stance"]].get("fixed"):
             fields = hold_line_explained()  # not the model's account of the reply thrown away
         # The published alert is not edited: another thread may be sending it.
         if ask or fields:
@@ -503,7 +505,6 @@ class ReasoningEngine:
 
         `stored` receives the alert as soon as it is written and `published` is
         marked once it has gone out, so a caller can tell how far a failure got."""
-        data = hold_request(data)
         typ = answers.text(data, "type").strip().upper()
         said = answers.number(data, "confidence")
         addressed = lane in self.ADDRESSED_LANES
@@ -594,6 +595,10 @@ class ReasoningEngine:
             return None
         if isinstance(data.get("reply_guide"), list) and not answers.text(data, "reply_guide") and not answers.text(data, "reply_src"):
             raise LLMUnavailable("no_usable_answer")  # an alert with an empty list and nothing to say
+        # Only now: an answer with nothing usable in it is a failure, not a fixed sentence.
+        held = reply_kind(data) not in KINDS_KEEPING_THE_MODELS_REPLY
+        if held:
+            data = hold_reply(data)
         caps = {"CONTRIBUTE": int(config.get("contribute_max_per_meeting")),
                 "ASK": int(config.get("ask_max_per_meeting"))}
         if typ in caps and self.meeting_counts.get(typ, 0) >= caps[typ]:
@@ -624,7 +629,7 @@ class ReasoningEngine:
         if not offers_attitudes(data):
             replies[stance]["only"] = True  # stored with the reply: the card shows no attitude to choose
         ask_native, explained = self._explanation(data, replies[stance]["src"])
-        if is_request(data):
+        if held:
             explained = hold_line_explained()
             replies[stance]["fixed"] = True  # written by the program; refining does not replace it
             if not replies[stance]["src"]:
