@@ -951,7 +951,8 @@ os.environ["MC_SHELL_WINDOW"] = "1"
 shell.from_app = lambda: True
 shell.tell_app = words.append
 def heard():
-    said = list(words)
+    # "began-<language>" goes with the first word of each meeting: see test_panel_start.
+    said = [w for w in words if not w.startswith("began-")]
     del words[:]
     return said
 def own_start():
