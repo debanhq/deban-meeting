@@ -50,6 +50,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qsl, urlsplit
 
@@ -223,6 +224,12 @@ def _fields(body: dict, required=(), optional=()):
     if not isinstance(body, dict) or set(body) - set(required) - set(optional) or set(required) - set(body):
         raise Refused(400, "fields")
     return body
+
+
+def _one_line(text: str) -> bool:
+    """No line break and nothing unseen: no control, formatting or surrogate characters. A
+    space of any width is fine, and the two joiners some scripts are written with."""
+    return all(unicodedata.category(char) not in ("Cc", "Cf", "Cs", "Zl", "Zp") or char in "\u200c\u200d" for char in text)
 
 
 def _locale(body: dict):
@@ -633,7 +640,8 @@ class Connector:
         if what == "names":
             names = _fields(body, required=("names",))["names"]
             if not (isinstance(names, list) and len(names) <= NAMES
-                    and all(isinstance(name, str) and len(name.strip()) <= NAME_LENGTH for name in names)):
+                    and all(isinstance(name, str) and len(name.strip()) <= NAME_LENGTH and _one_line(name)
+                            for name in names)):
                 raise Refused(400, "fields")
             config.update({"my_names": names, "names_asked": True})
             self._changed()

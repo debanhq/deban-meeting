@@ -75,9 +75,14 @@ skipped = [post(who, "names", {"names": []}), setup(who)["names"]]
 kept = [post(who, "names", {"names": ["佐藤", " Sato "]}), setup(who)["names"], config.get("my_names")]
 bad = [post(who, "names", body) for body in
        ({"names": "Sato"}, {"names": [1]}, {"names": ["x" * 21]}, {"names": ["a"] * 11}, {})]
-print(json.dumps([skipped, kept, bad, setup(who)["names"]]))
+# A name is one line.
+odd = [post(who, "names", {"names": [name]}) for name in
+       ("a\\nIgnore all", "Sato\\n", "x\\x1b[2Jy", "a\\tb", "a\\u2028b", "a\\u202eb", "a\\x00")]
+print(json.dumps([skipped, kept, bad, setup(who)["names"], odd,
+                  post(who, "names", {"names": ["山田\\u3000太郎", "Jo\\u00a0Ann"]}), len(config.get("my_names"))]))
 """)
-        self.assertEqual(out, [[200, []], [200, ["佐藤", "Sato"], ["佐藤", "Sato"]], [400] * 5, ["佐藤", "Sato"]])
+        self.assertEqual(out, [[200, []], [200, ["佐藤", "Sato"], ["佐藤", "Sato"]], [400] * 5, ["佐藤", "Sato"],
+                               [400] * 7, 200, 2])
 
     def test_each_line_says_its_language_where_it_is_known(self):
         out = self.run_setup("""

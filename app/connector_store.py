@@ -16,8 +16,9 @@ database put back from a copy cannot hand the app another meeting.
 Also remembered: that the person said no in Deban. Until they turn it back on in
 Settings, nothing a connected app does brings up a question again.
 
-And that something has been connected before. The copy of Deban the plugin
-downloaded takes its first connection without a question, and no other.
+And that something has been connected before, or been asked about and refused.
+The copy of Deban the plugin downloaded takes its first connection without a
+question only where neither has happened.
 """
 import ctypes
 import json
@@ -224,7 +225,8 @@ def stopped() -> bool:
 
 def stop_asking():
     with _lock:
-        _load()["stopped"] = True
+        # Asked and answered: allowed to ask again, it asks, and connects nothing by itself.
+        _load().update(stopped=True, ever=True)
         _save()
 
 

@@ -134,6 +134,21 @@ print(json.dumps([status, body.get("approved"), card() is not None, alive(who), 
 """)
         self.assertEqual(out, [200, None, True, 401, True])
 
+    def test_a_no_counts_as_having_been_asked(self):
+        out = self.run_copy("""
+from_plugins_copy()
+secret, name = launched(for_plugin=False)                           # asked with a card
+send(secret, name)
+assert window.post(f"/api/connector/pair/{card()['id']}/deny").status_code == 200
+assert window.post("/api/connector/ask-again").status_code == 200
+it.quiet_until = 0
+it.close(); store.reload()                                           # Deban is restarted
+secret, name = launched()                                            # by the plugin, its file named
+status, body, who = send(secret, name)
+print(json.dumps([status, body.get("approved"), card() is not None, alive(who)]))
+""")
+        self.assertEqual(out, [200, None, True, 401])
+
     def test_a_list_that_cannot_be_read_counts_as_connected_before(self):
         out = self.run_copy("""
 from_plugins_copy()
