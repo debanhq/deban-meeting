@@ -98,12 +98,17 @@ def envelope(data, notes):
 # --- the switch -----------------------------------------------------------------
 
 def settings(data):
-    try:
-        with open(data / "config.json", "rb") as handle:
-            stored = json.loads(handle.read(1_000_000))
-        return stored if isinstance(stored, dict) else {}
-    except (OSError, ValueError, RecursionError):
-        return {}
+    for left in reversed(range(10)):
+        try:
+            with open(data / "config.json", "rb") as handle:
+                stored = json.loads(handle.read(1_000_000))
+            return stored if isinstance(stored, dict) else {}
+        except PermissionError:  # Windows: Deban is putting a new one in its place
+            if left:
+                time.sleep(0.02)
+        except (OSError, ValueError, RecursionError):
+            break
+    return {}  # not read is off
 
 
 def _plugin_copy():
@@ -118,6 +123,9 @@ def _plugin_copy():
 
 def _system_lang():
     said = (locale.getlocale()[0] or "").lower()
+    if sys.platform == "win32":  # getlocale() says "Chinese (Simplified)_China" there
+        import ctypes
+        said = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "").lower()
     if said.startswith("zh"):
         return "zh-Hant" if any(t in said for t in ("tw", "hk", "mo", "hant")) else "zh"
     return said[:2] if said.startswith(("ja", "en")) else None
@@ -776,17 +784,18 @@ def serve(data, source, sink):
 
 
 def main(argv):
-    if len(argv) == 2 and argv[0] == "--data":
-        data = pathlib.Path(argv[1])
-    elif not argv:
-        data = pathlib.Path.home() / ".local" / "share" / "deban"
-    else:
-        print("usage: agent_mcp [--data <Deban Meeting's data folder>]", file=sys.stderr)
+    if len(argv) != 2 or argv[0] != "--data" or not argv[1]:
+        # No folder is guessed: what may be read is only what was named.
+        print("usage: agent_mcp --data <Deban Meeting's data folder>", file=sys.stderr)
         return 2
+    data = pathlib.Path(argv[1])
     try:
         serve(data, sys.stdin.buffer, sys.stdout.buffer)
-    except (BrokenPipeError, KeyboardInterrupt):
-        pass
+    except (OSError, KeyboardInterrupt):  # the agent has gone (Windows says so with another OSError)
+        try:  # or the last flush at exit fails too, aloud
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError):
+            pass
     return 0
 
 

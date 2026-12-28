@@ -1,7 +1,9 @@
 import json
 import os
 import pathlib
+import sys
 import threading
+import time
 
 from . import identity
 
@@ -144,6 +146,9 @@ def load():
 def _system_lang():
     import locale
     language = (locale.getlocale()[0] or "").lower()
+    if sys.platform == "win32":  # getlocale() says "Chinese (Simplified)_China" there
+        import ctypes
+        language = locale.windows_locale.get(ctypes.windll.kernel32.GetUserDefaultUILanguage(), "").lower()
     if language.startswith("zh"):
         return "zh-Hant" if any(t in language for t in ("tw", "hk", "mo", "hant")) else "zh"
     if language.startswith(("ja", "en")):
@@ -213,7 +218,14 @@ def _write(path, settings):
     temp = path.with_suffix(".tmp")
     try:
         temp.write_text(json.dumps(settings, ensure_ascii=True, indent=2), encoding="utf-8")
-        temp.replace(path)
+        for left in reversed(range(10)):
+            try:
+                temp.replace(path)
+                break
+            except PermissionError:  # Windows: somebody is reading it at this instant
+                if not left:
+                    raise
+                time.sleep(0.02)
     finally:
         temp.unlink(missing_ok=True)
 

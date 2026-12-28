@@ -531,6 +531,49 @@ class ProtocolTests(Base):
         self.assertEqual([r["error"]["code"] for r in replies[-4:-1]], [-32602] * 3)
         self.assertTrue(all("error" in r for r in replies[:-1]))
 
+    def test_without_the_data_folder_named_nothing_is_read(self):
+        with tempfile.TemporaryDirectory() as home:
+            where = pathlib.Path(home) / ".local" / "share" / "deban"
+            where.mkdir(parents=True)
+            for name in ("config.json", "database.sqlite"):
+                (where / name).write_bytes((self.data / name).read_bytes())
+            sent = json.dumps(call(1, "list_meetings", {})).encode() + b"\n"
+            for args in ([], ["--data"], ["--data", ""], ["--dir", str(where)], [str(where)]):
+                before = snapshot(where)
+                done = subprocess.run([sys.executable, "-I", "-S", "-B", str(PROGRAM), *args], input=sent,
+                                      capture_output=True, timeout=60, env={"HOME": home, "USERPROFILE": home})
+                self.assertEqual((done.returncode, done.stdout), (2, b""), args)
+                self.assertIn(b"usage", done.stderr)
+                self.assertEqual(snapshot(where), before)
+
+    def test_the_agent_closing_first_ends_it_quietly(self):
+        process = subprocess.Popen([sys.executable, "-I", "-S", "-B", str(PROGRAM), "--data", str(self.data)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process.stdout.close()  # nobody will read
+        try:
+            process.stdin.write((json.dumps(call(1, "get_transcript", {"meeting_id": self.ids["main"]})) + "\n").encode() * 50)
+            process.stdin.close()
+        except OSError:
+            pass
+        self.assertEqual((process.wait(timeout=60), process.stderr.read()), (0, b""))
+        process.stderr.close()
+
+    def test_a_settings_file_held_for_an_instant_is_read_again(self):
+        real, held = open, [3]
+
+        def holding(path, *args, **kwargs):
+            if str(path).endswith("config.json") and held[0]:
+                held[0] -= 1
+                raise PermissionError(13, "in use")
+            return real(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", holding):
+            self.assertTrue(agent_mcp.switched_on(self.data))
+        held[0] = 1000
+        with mock.patch("builtins.open", holding):
+            self.assertFalse(agent_mcp.switched_on(self.data))  # not read is off
+        self.assertEqual(held[0], 990)
+
     def test_many_requests_at_once_from_several_processes(self):
         requests = [call(n, *EVERY[n % len(EVERY)]) for n in range(200)]
         sent = b"".join(json.dumps(m).encode() + b"\n" for m in requests)
@@ -624,6 +667,26 @@ class LanguageTests(unittest.TestCase):
         with mock.patch.object(agent_mcp, "_plugin_copy", return_value=True):
             self.assertEqual(agent_mcp.language({"plugin_lang": "ja", "ui_lang": "zh"}), "ja")
             self.assertEqual(agent_mcp.language({"plugin_lang": "", "ui_lang": "zh"}), "zh")
+
+
+class WindowsLanguageTests(unittest.TestCase):
+    def test_the_systems_language_is_asked_as_windows_numbers_it(self):
+        for number, expected in ((0x0804, "zh"), (0x0404, "zh-Hant"), (0x0411, "ja"), (0x0409, "en"), (0x040C, None)):
+            windows = mock.Mock()
+            windows.windll.kernel32.GetUserDefaultUILanguage.return_value = number
+            with mock.patch.dict(sys.modules, {"ctypes": windows}), mock.patch.object(agent_mcp.sys, "platform", "win32"):
+                self.assertEqual(agent_mcp._system_lang(), expected, hex(number))
+            out = subprocess.run(
+                [sys.executable, "-B", "-c",
+                 "import sys, types\n"
+                 "from app import config\n"
+                 f"windows = types.SimpleNamespace(windll=types.SimpleNamespace(kernel32=types.SimpleNamespace("
+                 f"GetUserDefaultUILanguage=lambda: {number})))\n"
+                 "sys.modules['ctypes'] = windows\n"
+                 "sys.platform = 'win32'\n"
+                 "print(config._system_lang())"],
+                cwd=ROOT, capture_output=True, text=True, timeout=60)
+            self.assertEqual(out.stdout.strip(), str(expected), out.stderr)
 
 
 class AgreementTests(unittest.TestCase):

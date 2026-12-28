@@ -31,7 +31,8 @@ export default function AgentAccess() {
   const turn = async (event) => {
     const next = event.target.checked
     setAsked(next); setCopied('')
-    const answer = await post('/agent-access', { on: next })
+    // Where it could not be saved, what holds is asked for and shown.
+    const answer = await post('/agent-access', { on: next }) || await api('/agent-access', { quiet: true })
     if (answer) setState(answer)
     setAsked(null)
   }
@@ -56,6 +57,7 @@ export default function AgentAccess() {
       {on && state.problem === 'move' && <div className="hint warn agent-note" role="alert">{words.move}</div>}
       {on && state.commands?.claude && (
         <div className="agent-copies">
+          {state.shell && <span className="agent-shell">{state.shell}</span>}
           {AGENTS.map(([key, name]) => {
             const label = words.copy.replace('{name}', name)
             return (
