@@ -120,6 +120,9 @@ SOUND = ("microphone", "computer")
 ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
 LINE_LANGUAGES = ("zh", "ja", "en")
 NAMES, NAME_LENGTH = 10, 20
+# How long after the port opens the one-time file named at the start is still taken without
+# asking. The plugin that started Deban asks within seconds.
+LAUNCH_SECONDS = 60
 
 
 def own_copy() -> bool:
@@ -127,8 +130,10 @@ def own_copy() -> bool:
     app the plugin keeps beside its pairing files. An app put anywhere else, as one
     installed by hand is, never counts."""
     try:
-        kept = (pair_dir().parent / "app").resolve()
-        return kept in pathlib.Path(__file__).resolve().parents
+        kept = pair_dir().parent / "app"
+        if kept.is_symlink():  # pointing at wherever another Deban lies
+            return False
+        return kept.resolve() in pathlib.Path(__file__).resolve().parents
     except (OSError, KeyError):
         return False
 
@@ -218,6 +223,7 @@ class Connector:
         # The one-time file the plugin named when it started Deban: see pair_request.
         named = os.environ.get("MC_ORCA_PAIR", "")
         self.launch_pair = named if HEX32.fullmatch(named) else None
+        self.launch_until = None  # set when the port opens
         self.replace_denials = 0  # "don't allow" to another connection while one is kept
         self.sound_access = dict.fromkeys(SOUND, "unknown")  # as the Mac app last said
         self._reset()
@@ -269,6 +275,8 @@ class Connector:
             server.connector = self
             self.server = server
             self.opened_at = time.time()
+            if self.launch_pair and self.launch_until is None:
+                self.launch_until = self.opened_at + LAUNCH_SECONDS
             threading.Thread(target=server.serve_forever, daemon=True, name="connector").start()
             log.info("the port for connected apps is open")
         self.lifecycle.start()
@@ -393,6 +401,7 @@ class Connector:
             pair = self.waiting
             self._end_pair(pair, "expired")
             if pair["replaces"]:
+                self.replace_denials += 1                # or it could be put up again and again
                 self.quiet_until = now + QUIET_SECONDS  # the connection there is stays as it was
             else:
                 self._not_agreed()
@@ -544,22 +553,22 @@ class Connector:
     def disconnect_by_app(self, connection_id: str) -> dict:
         """The person, on the app's own page: the key stops working at once. Unlike a
         disconnect in Deban's window the app may ask again, which takes a click in that
-        window. A meeting of the app's goes on, as one left behind."""
+        window. A meeting of the app's goes on, as one left behind. Where it cannot be
+        written nothing changes, and the app is told that."""
         from .pipeline import pipeline
         with self.lock:
+            if not store.give_up_connection():
+                return {"state": "connected", "saved": False, "recording": False}
+            starting = bool(self.request and self.request["status"] == "starting")
             if self.request and self.request["status"] == "waiting":
                 self.request["status"] = "cancelled"
             mid = pipeline.meeting_id
-            if mid is not None and mid == self.plugin_meeting and pipeline.state != "idle":
+            goes_on = mid is not None and mid == self.plugin_meeting and pipeline.state != "idle"
+            if goes_on:
                 self.lifecycle.cut_off = mid
-            saved = store.forget_connection()  # gone for this run either way
-            if not saved:
-                self.notice = "revoke_unsaved"
             log.info("the connected app disconnected itself")
         self._changed()
-        if not saved:
-            self._attention(True)
-        return {"state": "disconnected", "saved": saved}
+        return {"state": "disconnected", "saved": True, "recording": goes_on or starting}
 
     def ask_again(self) -> bool:
         with self.lock:
@@ -587,6 +596,10 @@ class Connector:
         """Starts the meeting the person agreed to, in Deban's window or, "panel",
         in the connected app's."""
         self._watch_ends()
+        with self.lock:
+            if store.key(request["connection"]) is None:  # disconnected meanwhile: that wins
+                request["status"] = "cancelled"
+                return
         try:
             result = self._start_meeting()
         except Exception:
@@ -603,13 +616,18 @@ class Connector:
                 request.update(status="failed", reason=str(result.get("error") or "failed"))
         if mid:
             try:  # who said consent was obtained, and when: a full disk must not cost the meeting
+                # Said by the app's page, it is put down as that connection's, not as though
+                # the person had clicked in Deban.
                 db.update("meetings", mid, {"consent_at": time.time(), "consent_via": via,
-                                            "consent_by": config.get("self_name") or ""})
+                                            "consent_by": (config.get("self_name") or "") if via == "window" else "",
+                                            "consent_app": request["connection"]})
             except Exception as error:
                 log.warning("meeting %s: the agreement could not be noted: %s", mid, describe(error))
         self._changed()
         if mid:
             self.plugin_meeting = mid
+            if store.key(request["connection"]) is None:
+                self.lifecycle.cut_off = mid  # disconnected while capture came up: left behind
             from .pipeline import pipeline
             if pipeline.room_stop:  # not recorded for lack of room: that is said in the window
                 self.sound_trouble(mid, "no-room")
@@ -914,6 +932,8 @@ class Connector:
         from .pipeline import pipeline
         with self.lock:
             self._expire()
+            if store.key(connection_id) is None:  # disconnected since the signature was checked
+                raise Refused(401, "not_authorised")
             if not server.DESKTOP_NATIVE_AUDIO:
                 raise Refused(409, "unsupported")  # a browser would have to be asked to share its sound
             if store.stopped():
@@ -1008,6 +1028,8 @@ class Connector:
                     raise Refused(429, "asking")  # its question is on the screen
                 if time.time() < self.quiet_until:
                     raise Refused(429, "not_now")
+                if self.launch_until is not None and time.time() > self.launch_until:
+                    self.launch_pair = None
                 secret, path = read_pair_file(name)
                 if not proves(secret):
                     raise Refused(403, "proof")

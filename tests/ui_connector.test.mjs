@@ -119,6 +119,17 @@ for (const [name, flow, kind, seen] of [
   })
 }
 
+test('the pairing card says that a yes there lets the plugin start recording by itself', () => {
+  const asksEachTime = { zh: '每次都要您确认', 'zh-Hant': '每次都要您確認', ja: 'その都度', en: 'each time' }
+  const said = { zh: ['直接开始录音', '菜单栏', '断开'], 'zh-Hant': ['直接開始錄音', '選單列', '中斷'],
+    ja: ['録音を開始', 'メニューバー', '切断'], en: ['starts recording', 'menu bar', 'disconnect'] }
+  for (const [language, phrase] of Object.entries(asksEachTime)) {
+    const words = CONNECTOR_STRINGS[language].conPairAllows
+    assert.ok(!words.includes(phrase), `${language} still says it asks each time: ${words}`)
+    for (const part of said[language]) assert.ok(words.includes(part), `${language}: ${part}`)
+  }
+})
+
 test('a card that would replace the connection there is says so', () => {
   const host = readFileSync(new URL('../ui/src/components/ConnectorHost.jsx', import.meta.url), 'utf8')
   // Refused, nothing is turned off: the sentence that says it will not be asked again is left out.

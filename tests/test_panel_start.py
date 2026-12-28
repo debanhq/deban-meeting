@@ -13,8 +13,9 @@ def start_from_panel(who, body={"consent": True}):
     return status, answer
 
 def kept(uuid):
-    row = db.query_one("SELECT consent_at, consent_via, consent_by FROM meetings WHERE uuid=?", (uuid,))
-    return [row["consent_at"] is not None and abs(row["consent_at"] - time.time()) < 30, row["consent_via"], row["consent_by"]]
+    row = db.query_one("SELECT consent_at, consent_via, consent_by, consent_app FROM meetings WHERE uuid=?", (uuid,))
+    return [row["consent_at"] is not None and abs(row["consent_at"] - time.time()) < 30, row["consent_via"], row["consent_by"],
+            row["consent_app"]]
 """
 
 
@@ -29,9 +30,10 @@ who = pair(); told.clear()
 status, answer = start_from_panel(who)
 seen = ask(who, "GET", "/v1/request/" + answer["request"])[1]
 print(json.dumps([status, answer["status"], seen["status"], pipeline.state, state()["start"], told.count("show"),
-                  kept(seen["meeting"])]))
+                  kept(seen["meeting"])[:3], kept(seen["meeting"])[3] == who[0]]))
 """)
-        self.assertEqual(out, [200, "started", "started", "recording", None, 0, [True, "panel", "Sato"]])
+        # Said by that connection's page: not put down as though the owner had clicked in Deban.
+        self.assertEqual(out, [200, "started", "started", "recording", None, 0, [True, "panel", ""], True])
 
     def test_without_it_the_window_asks_as_before_and_that_is_noted_too(self):
         out = self.run_panel("""
@@ -40,9 +42,9 @@ status, answer = start_from_panel(who, {})
 before = [status, answer["status"], pipeline.state, state()["start"] is not None, told.count("show")]
 window.post(f"/api/connector/start/{answer['request']}/confirm")
 meeting = ask(who, "GET", "/v1/request/" + answer["request"])[1]["meeting"]
-print(json.dumps([before, kept(meeting)]))
+print(json.dumps([before, kept(meeting)[:3], kept(meeting)[3] == who[0]]))
 """)
-        self.assertEqual(out, [[200, "waiting", "idle", True, 1], [True, "window", ""]])
+        self.assertEqual(out, [[200, "waiting", "idle", True, 1], [True, "window", ""], True])
 
     def test_only_a_plain_yes_counts(self):
         out = self.run_panel("""
@@ -111,6 +113,59 @@ print(json.dumps(["disconnect" in features, pipeline.state, pipeline.meeting_id 
                   away is not None, window.post("/api/connector/end").status_code, pipeline.state]))
 """)
         self.assertEqual(out, [True, "recording", True, "live", True, 200, "idle"])
+
+
+class DisconnectAndStartTogetherTests(Case):
+    def run_panel(self, code):
+        return self.run_app(SETUP + code)
+
+    def test_disconnected_while_the_meeting_was_starting_it_is_left_behind(self):
+        out = self.run_panel("""
+who = pair()
+it.lifecycle.tick()
+real = it._start_meeting
+def start_and_lose_the_app():
+    it.disconnect_by_app(who[0])                     # pressed while capture was coming up
+    return real()
+it._start_meeting = start_and_lose_the_app
+start_from_panel(who)
+it.lifecycle.tick()
+print(json.dumps([pipeline.state, state().get("away") is not None]))
+""")
+        self.assertEqual(out, ["recording", True])
+
+    def test_a_start_let_in_just_before_the_disconnect_does_not_begin(self):
+        out = self.run_panel("""
+who = pair()
+it.disconnect_by_app(who[0])                          # after the signature was checked
+try:
+    it.ask_to_start(who[0], agreed=True); refused = None
+except door.Refused as error:
+    refused = error.reason
+print(json.dumps([refused, pipeline.state, db.query_one("SELECT COUNT(*) c FROM meetings")["c"]]))
+""")
+        self.assertEqual(out, ["not_authorised", "idle", 0])
+
+    def test_a_disconnect_that_cannot_be_written_is_not_done_and_says_so(self):
+        out = self.run_panel("""
+who = pair()
+real = store.tempfile.mkstemp
+def full(*a, **k): raise OSError(28, "No space left on device")
+store.tempfile.mkstemp = full
+status, answer = ask(who, "POST", "/v1/disconnect", {})
+still = [ask(who, "GET", "/v1/status")[0], store.connected()]
+store.tempfile.mkstemp = real
+print(json.dumps([status, answer, still, ask(who, "POST", "/v1/disconnect", {})[1], ask(who, "GET", "/v1/status")[0]]))
+""")
+        self.assertEqual(out, [200, {"state": "connected", "saved": False, "recording": False}, [200, True],
+                               {"state": "disconnected", "saved": True, "recording": False}, 401])
+
+    def test_the_answer_says_whether_a_meeting_goes_on(self):
+        out = self.run_panel("""
+who = pair(); start(who)
+print(json.dumps(ask(who, "POST", "/v1/disconnect", {})[1]["recording"]))
+""")
+        self.assertEqual(out, True)
 
 
 class EveryStartIsSaidTests(Case):

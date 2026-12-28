@@ -318,7 +318,9 @@ def _open():
                 # was obtained, where ("panel" or "window"), and the name they go by.
                 "ALTER TABLE meetings ADD COLUMN consent_at REAL",
                 "ALTER TABLE meetings ADD COLUMN consent_via TEXT DEFAULT ''",
-                "ALTER TABLE meetings ADD COLUMN consent_by TEXT DEFAULT ''"):
+                "ALTER TABLE meetings ADD COLUMN consent_by TEXT DEFAULT ''",
+                # Which connection asked: with "panel", its page said the person had agreed.
+                "ALTER TABLE meetings ADD COLUMN consent_app TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception as error:

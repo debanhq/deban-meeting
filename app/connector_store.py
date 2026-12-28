@@ -19,10 +19,13 @@ Settings, nothing a connected app does brings up a question again.
 And that something has been connected before. The copy of Deban the plugin
 downloaded takes its first connection without a question, and no other.
 """
+import ctypes
 import json
 import logging
 import os
+import plistlib
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -45,6 +48,18 @@ def _path():
     return _folder() / "connections.json"
 
 
+def _leave_out_of_backups(path):
+    """Marks the file so that Time Machine does not copy the key in it. The mark is on the
+    file itself and needs no leave of anyone."""
+    if sys.platform != "darwin":
+        return
+    value = plistlib.dumps("com.apple.backupd", fmt=plistlib.FMT_BINARY)
+    setxattr = ctypes.CDLL(None, use_errno=True).setxattr
+    setxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_int]
+    if setxattr(os.fsencode(path), b"com.apple.metadata:com_apple_backup_excludeItem", value, len(value), 0, 0):
+        log.warning("the list of connections could not be left out of backups: error %d", ctypes.get_errno())
+
+
 def _ensure_folder():
     config.ensure_dirs()
     folder = _folder()
@@ -62,6 +77,7 @@ def _load():
     if _state is None:
         try:
             data = json.loads(_path().read_text(encoding="utf-8"))
+            _leave_out_of_backups(_path())  # one written by a version from before the mark
         except FileNotFoundError:
             data = {}
         except (OSError, ValueError):
@@ -96,6 +112,7 @@ def _write(state) -> bool:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(state, handle)
+            _leave_out_of_backups(temp)  # each write makes a new file, and the mark goes with it
             os.replace(temp, _path())
         finally:
             if os.path.exists(temp):
@@ -157,6 +174,13 @@ def connect(connection_id: str, secret: bytes) -> bool:
 def ever_connected() -> bool:
     with _lock:
         return _load()["ever"]
+
+
+def give_up_connection() -> bool:
+    """The app's own disconnect: done only where it can be written, or a restart would
+    bring back a key the app has by then thrown away."""
+    with _lock:
+        return _save_first(connection=None, meetings={})
 
 
 def forget_connection() -> bool:

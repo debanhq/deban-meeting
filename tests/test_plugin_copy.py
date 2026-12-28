@@ -3,6 +3,7 @@ and only while nothing was ever connected. Every other way still takes a click i
 Deban's window.
 
 The plugin's side of a request is written out in test_connector."""
+import sys
 import unittest
 
 from test_connector import Case
@@ -26,7 +27,7 @@ def launched(for_plugin=True):
     # One start of Deban with the plugin's one-time file named to it.
     secret = secrets.token_bytes(32)
     name = pair_file(secret, folder=pairs)
-    life.for_plugin, it.launch_pair = for_plugin, name
+    life.for_plugin, it.launch_pair, it.launch_until = for_plugin, name, None
     it.open()
     return secret, name
 
@@ -161,13 +162,10 @@ first = [status, alive(old), state()["stopped"]]
 status, body = another()
 it.waiting["expires"] = 0; state(); it.quiet_until = 0                # nobody answered
 second = [status, alive(old), state()["stopped"], card()]
-status, body = another()
-window.post(f"/api/connector/pair/{body['pair_id']}/deny"); it.quiet_until = 0
-third = [status, alive(old), state()["stopped"]]
-status, body = another()                                              # refused twice: not asked again
-print(json.dumps([first, second, third, [status, body.get("error"), card()]]))
+status, body = another()                                              # refused once and ignored once
+print(json.dumps([first, second, [status, body.get("error"), card(), alive(old)]]))
 """)
-        self.assertEqual(out, [[200, 200, False], [200, 200, False, None], [200, 200, False], [409, "already_connected", None]])
+        self.assertEqual(out, [[200, 200, False], [200, 200, False, None], [409, "already_connected", None, 200]])
 
     def test_the_key_is_in_no_log_copy_made_before_an_upgrade_backup_or_export(self):
         out = self.run_copy("""
@@ -194,6 +192,64 @@ print(json.dumps([len(logged_), sum(s in packed for s in secrets_), holding, mod
                   any((config.DATA_DIR / "backups").glob(upgrade_backup.PREFIX + "*"))]))
 """)
         self.assertEqual(out, [0, 0, ["connector/connections.json"], ["0o600", "0o700"], True])
+
+
+    def test_the_named_file_is_good_only_just_after_the_start(self):
+        out = self.run_copy("""
+from_plugins_copy()
+secret, name = launched()
+it.launch_until = 0                                   # the plugin did not come in time
+status, body, _ = send(secret, name)
+print(json.dumps([body.get("approved"), card() is not None, store.connected(), it.launch_pair]))
+""")
+        self.assertEqual(out, [None, True, False, None])
+
+    def test_an_unanswered_replacement_card_counts_like_a_refusal(self):
+        out = self.run_copy("""
+from_plugins_copy()
+secret, name = launched()
+send(secret, name)
+def another():
+    s = secrets.token_bytes(32)
+    status, body, _ = send(s, pair_file(s, folder=pairs))
+    return [status, body.get("error")]
+seen = []
+for _ in range(3):
+    seen.append(another())
+    if it.waiting:
+        it.waiting["expires"] = 0; state()
+    it.quiet_until = 0
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [[200, None], [200, None], [409, "already_connected"]])
+
+    def test_a_linked_app_folder_is_not_the_plugins(self):
+        out = self.run_copy("""
+elsewhere = pathlib.Path(tempfile.mkdtemp())
+(elsewhere / "Deban.app/Contents/Resources/backend/approot/app").mkdir(parents=True)
+os.symlink(elsewhere, kept / "app")
+door.__file__ = str(kept / "app/Deban.app/Contents/Resources/backend/approot/app/connector.pyc")
+linked = door.own_copy()
+door.__file__ = str(elsewhere / "Deban.app/Contents/Resources/backend/approot/app/connector.pyc")
+print(json.dumps([linked, door.own_copy()]))
+""")
+        self.assertEqual(out, [False, False])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Time Machine is macOS's")
+    def test_the_key_file_is_left_out_of_time_machine(self):
+        out = self.run_copy("""
+import subprocess
+from_plugins_copy()
+secret, name = launched()
+_, _, who = send(secret, name)
+def excluded():
+    return subprocess.run(["/usr/bin/tmutil", "isexcluded", str(store._path())],
+                          capture_output=True, text=True).stdout.strip().startswith("[Excluded]")
+first = excluded()
+store.used(); store.agreed(); store.own("u" * 32, who[0])   # written again, a new file each time
+print(json.dumps([first, excluded()]))
+""")
+        self.assertEqual(out, [True, True])
 
 
 if __name__ == "__main__":
