@@ -105,7 +105,7 @@ uv run --frozen python main.py
 
 Open the link printed in the terminal, which looks like `http://127.0.0.1:8765/open?code=…`. The first launch downloads the speech model from Hugging Face, and the speaker model is downloaded once you turn speaker recognition on; allow about 600 MB for models and additional space for dependencies and recordings. The server listens on loopback.
 
-**Who can use it.** Each start makes a new access token, and the server refuses every request without it, so other programs and other accounts on your computer cannot read or change your meetings through it. The printed link gives one browser that access and works once; press Enter in the terminal for another. Without a terminal the link is written to `open-link.txt` in the data directory, readable only by you (on Windows, administrators of the computer can read it too). After a restart, open the new link. There is no option to turn this off. It does not protect against a program that runs under your own account without a sandbox: such a program can read the data directory itself.
+**Who can use it.** Each start makes a new access token, and the server refuses requests to read or change your meetings without it, except for time-limited download links that the server itself issues. This keeps web pages, other computers and accounts on this computer without administrator rights from reading or changing your meetings through it. The printed link gives one browser that access and works once; press Enter in the terminal for another. Without a terminal the link is written to `open-link.txt` in the data directory, readable only by you (on Windows, administrators of the computer can read it too). After a restart, open the new link. There is no option to turn this off. It does not protect against a program that runs under your own account without a sandbox: such a program can read and change your meetings.
 
 ### Try it in a minute
 
@@ -171,7 +171,7 @@ In the web app, capture uses browser tab sharing; desktop apps capture system au
 
 Open **Settings → AI connection** and choose OpenAI, Anthropic, Google Gemini, Grok, Kimi, DeepSeek, OpenRouter, OpenCode Zen or an OpenAI-compatible provider. Enter the model ID and API key, test the connection and save. For an OpenAI-compatible connection, enter the service's API base URL, such as `http://127.0.0.1:11434/v1` for a local service. Remote URLs use HTTPS. For an OpenAI-compatible service elsewhere, **Think less, answer sooner** is on by default so that alerts are more likely to arrive in time; for a server on this computer or your network it is off. A connection saved by an earlier version gets the same default.
 
-The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
+The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. On either system, a program that runs under your own account without a sandbox can read the file as well. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
 
 [Privacy](#privacy) lists what is sent to the provider. Recording, transcription and history work without an AI connection.
 
