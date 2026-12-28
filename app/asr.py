@@ -1,5 +1,6 @@
 import os
 import re
+import unicodedata
 import zlib
 
 import numpy as np
@@ -18,8 +19,32 @@ STOCK_RE = re.compile(
     _LEAD + r"(どうも)?(ありがとう(ございま(す|した))?|お疲れ様?でした|おつかれさまでした|よろしくお願い(致|いた)?します|"
     r"ご視聴ありがとうございました|失礼します|お願いします|thank ?you( ?very ?much)?|thanks( ?for ?watching)?|"
     r"おはよう(ございます)?|こんにちは|こんばんは|はじめまして|おやすみ(なさい)?)$", re.I)
+# Credits of subtitled videos, which the model writes for silence and noise. Each is
+# the form of a credit: a sentence that only talks about subtitles is not one.
+CREDIT_RE = re.compile("|".join((
+    # "字幕by周五给我" is someone saying when: a day, a question or a task is not a name.
+    r"(?:(?:cc|中文) ?)*字幕 ?by(?![a-z])"
+    r"(?!.*(?:[周週谁誰吗嗎呢吧交给給做天月号號]|星期|礼拜|禮拜|day|tomorrow|next|end of))[^,。.!?、]{0,30}",
+    r"(?:中文)?字幕(?:製作|制作)(?:人|者)? ?:? ?[a-z][a-z .&-]{1,30}",
+    r"(?:中文)?字幕(?:志愿者|志願者)(?: ?: ?| )[王李张張刘劉陈陳杨楊黄黃赵趙吴吳周徐孙孫马馬朱胡郭何林罗羅高][^ ,。!?了吗嗎呢吧的]{1,2}",
+    r"中文字幕 ?[—–:-]+ ?[a-z]{2,20}",
+    r"zither harp",
+    r"(?:请|請)?不吝(?:点|點)(?:赞|贊|讚)[ ,、]*(?:订阅|訂閱)[ ,、]*(?:转发|轉發)[ ,、]*打(?:赏|賞).{0,20}",
+    r"(?:支持)?明(?:镜|鏡)(?:与|與)(?:点点|點點)(?:栏目|欄目)?",
+    r"(?:优优|優優)(?:独|獨)播(?:剧场|劇場)(?:[ —–-]*yoyo television series exclusive)?",
+    r"yoyo television series exclusive",
+    r"(?:(?:中文)?字幕)?由 ?amara\.org ?(?:社区|社區|社群)(?:提供)?(?:的)?(?:字幕)?(?:提供)?",
+    r"(?:subtitles?|captions?) (?:by|from) (?:the )?amara\.org(?: community)?",
+    r"(?:词曲|詞曲) ?:? ?李宗盛",
+)))
 STOCK_NO_SPEECH = 0.3
 STOCK_LOGPROB = -0.8
+
+
+def is_credit(text):
+    """Whether the whole line is such a credit and nothing else."""
+    line = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    return bool(CREDIT_RE.fullmatch(line.strip(" .。!?,、…~〜♪♫※()[]【】《》「」『』-—–:")))
 
 
 class ASR:
@@ -75,6 +100,8 @@ class ASR:
         }
         self.last_drop = ("empty" if not text else "stock_hallucination" if text in HALLUCINATIONS
                           else "no_speech" if self.last_conf["no_speech"] > 0.6 else None)
+        if not self.last_drop and is_credit(text):
+            self.last_drop = "subtitle_credit"
         if self.last_drop:
             return None, None
         raw = text.encode()
