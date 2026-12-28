@@ -518,7 +518,8 @@ def meeting_detail(mid: int):
         return {"error": "not found"}
     result = pipeline.recording_result(mid)
     return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid),
-            "recording_saved": result["saved"], "recording_stopped_at": result["stopped_at"]}
+            "recording_saved": result["saved"], "recording_stopped_at": result["stopped_at"],
+            "recording_from_copy": result.get("from_copy", False), "recording_held": pipeline.recording_held(mid)}
 
 
 @app.post("/api/meeting/{mid}/recording-notice/seen")

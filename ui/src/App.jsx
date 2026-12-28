@@ -206,6 +206,7 @@ export default function App() {
   const [toast, setToast] = useState('')
   const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
   const [notSaved, setNotSaved] = useState('')  // a recording that was not saved: held by the service until closed
+  const [savedUpTo, setSavedUpTo] = useState(null)  // how far one goes that was made from its copy
   const [archiving, setArchiving] = useState(false)  // an ended meeting is still being worked on
   const [unsaved, setUnsaved] = useState(0)  // captions the database has not taken yet
   const [recLost, setRecLost] = useState([])  // meetings whose recording was not saved
@@ -308,6 +309,7 @@ export default function App() {
           if ('undeleted' in ev) setUndeleted(ev.undeleted || 0)
           if ('copy_stopped' in ev) setCopyStopped(!!ev.copy_stopped)
           if ('not_saved' in ev) setNotSaved(ev.not_saved || '')
+          if ('saved_up_to' in ev) setSavedUpTo(ev.saved_up_to || null)
           if ('sound' in ev) setSound(ev.sound || { computer: '', microphone: '' })
           if ('unrecovered' in ev) setUnrecovered(ev.unrecovered || 0)
           if ('disk_low' in ev) setDiskLow(!!ev.disk_low)
@@ -680,7 +682,7 @@ export default function App() {
           </div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>
-            {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : notSaved === 'in_copy_part' ? T('copyPartBanner') : T(`ended_${notSaved}`)}
+            {notSaved === 'in_copy' ? T('unrecoveredBanner', 1) : notSaved === 'in_copy_part' ? T('copyPartBanner') : notSaved === 'held' ? T('recordingHeldBanner') : notSaved === 'saved_up_to' ? T('recordingSavedUpTo', clock(savedUpTo)) : T(`ended_${notSaved}`)}
             {' '}<button className="ghost" onClick={() => { setNotSaved(''); void post('/recording-warning/seen', {}) }} aria-label={T('close')}><IcX size={13} /></button>
           </div>}
           {warning && <div className="live-notice warn" role="alert" data-notice="ended-early" data-reason={warning}>
@@ -714,7 +716,7 @@ export default function App() {
           </div>}
           {recLost.map((m) => (
             <div key={m.id} className="live-notice warn" role="alert" data-notice="recording-lost">
-              {m.title && <strong>{m.title} · </strong>}{T(m.text ? 'recordingLostTextKept' : 'recordingLost')}
+              {m.title && <strong>{m.title} · </strong>}{T(m.held ? 'recordingHeldBanner' : m.text ? 'recordingLostTextKept' : 'recordingLost')}
               {' '}<button className="ghost" onClick={() => dismissRecLost(m.id)} aria-label={T('close')}><IcX size={13} /></button>
             </div>
           ))}

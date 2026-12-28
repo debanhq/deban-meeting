@@ -312,6 +312,8 @@ def _open():
                 "ALTER TABLE meetings ADD COLUMN record_on INTEGER",
                 # When the recording stopped for lack of room: what there is of it is the first part.
                 "ALTER TABLE meetings ADD COLUMN recording_stopped_at REAL",
+                # How far a recording made from the running copy goes, where the meeting's had gone further.
+                "ALTER TABLE meetings ADD COLUMN recording_saved_to REAL",
                 # A meeting a connected app asked for: when the person said that consent to record
                 # was obtained, where ("panel" or "window"), and the name they go by.
                 "ALTER TABLE meetings ADD COLUMN consent_at REAL",

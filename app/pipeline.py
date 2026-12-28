@@ -610,7 +610,7 @@ class Pipeline:
                 "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
-                "recording_lost": list(self.recording_notices.values()),
+                "recording_lost": self._lost_notices(),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -1349,7 +1349,8 @@ class Pipeline:
         """What there is of a meeting's recording, for History and for a connected
         app alike. "saved": "full"; "part", only what came before it stopped; "none",
         asked for and not there; or None while that is not settled, and where no
-        recording was asked for. "stopped_at": when it stopped, or None."""
+        recording was asked for. "stopped_at": when it stopped, or how far what is
+        saved goes, or None. "from_copy": the part was made from the running copy."""
         row = row or db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
         if not row:
             return {"saved": None, "stopped_at": None}
@@ -1358,7 +1359,8 @@ class Pipeline:
             stop = dict(self.room_stop) if running and self.room_stop else None
         part = self.halted.get(mid)
         unlisted = any(entry["meeting_id"] == mid for entry in list(self.unlisted))
-        stopped = row.get("recording_stopped_at") or self.stops_to_note.get(mid)
+        reached = row.get("recording_saved_to")  # made from the copy: less than until the stop
+        stopped = reached or row.get("recording_stopped_at") or self.stops_to_note.get(mid)
         if running:
             saved = None
             if stop and stop["at"] is None:  # not recorded at all
@@ -1382,7 +1384,17 @@ class Pipeline:
             saved = "none"
         else:
             saved = None
-        return {"saved": saved, "stopped_at": stopped}
+        return {"saved": saved, "stopped_at": stopped, "from_copy": saved == "part" and bool(reached)}
+
+    def recording_held(self, mid) -> bool:
+        """The recording of an ended meeting is still only in memory: it can be saved
+        once there is room, and quitting before then may lose it."""
+        part = self.halted.get(mid)
+        return bool(part and part["ended"] and part["snap"] is not None and mid not in self.held_deleted)
+
+    def _lost_notices(self):
+        return [{**notice, "held": True} if self.recording_held(mid) else notice
+                for mid, notice in list(self.recording_notices.items())]
 
     def recordings_waiting(self) -> int:
         """Recordings of ended meetings that are still only in memory, which quitting
@@ -1783,7 +1795,12 @@ class Pipeline:
         there = db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,))
         whole = not note.get("partial") and db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,))
         copies = partial_audio.with_sound()
-        if there and mid in self.unrecovered_ids and mid in copies:
+        row = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
+        if there and note["warning"] == "not_recorded" and row.get("recording_saved_to") \
+                and db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,)):
+            # Its first part is a recording now: not "unsaved", but how far it goes.
+            self.unsaved_recording = {**note, "reached": row["recording_saved_to"]}
+        elif there and mid in self.unrecovered_ids and mid in copies:
             # Its copy could not be made into the recording yet. All of it there, the
             # count of those (unrecovered) says so; only the first part, this does.
             if note.get("partial") or copies[mid]:
@@ -1809,7 +1826,12 @@ class Pipeline:
         copy = self.copy_of(ours["meeting_id"]) if warning else ""
         if copy:  # not to be called unsaved while the copy is there
             warning = "in_copy_part" if copy == "part" or ours.get("partial") else "in_copy"
-        return {"not_saved": warning,
+        if warning not in ("", "in_copy") and self.recording_held(ours["meeting_id"]):
+            warning = "held"  # said instead: free up room, and do not quit until it is saved
+        reached = ours.get("reached") if warning == "not_recorded" else None
+        if reached:
+            warning = "saved_up_to"
+        return {"not_saved": warning, "saved_up_to": reached,
                 "sound": dict(self.sound_now) if running else {"computer": "", "microphone": ""},
                 "copy_stopped": bool(running and self.cur_record and not self.room_stop and self.recorder.unprotected),
                 "disk_low": self.room_low, "room_stop": self._room_stop_now() if running else None,
@@ -1869,7 +1891,7 @@ class Pipeline:
                      "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                      "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available,
                      **self._sound_at_risk(), "llm_error": self.llm.check_error,
-                     "recording_lost": list(self.recording_notices.values()),
+                     "recording_lost": self._lost_notices(),
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,

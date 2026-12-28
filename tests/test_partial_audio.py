@@ -467,7 +467,7 @@ print(json.dumps(said()))
 boot()
 print(json.dumps(said()))
 """, data)
-            self.assertEqual(later, ["not_recorded", [], 0, "saved"])
+            self.assertEqual(later, ["saved_up_to", [], 0, "saved"])   # not "unsaved": how far it goes
 
     def test_a_copy_that_stopped_says_so_after_a_crash_too(self):
         # Stopped, and ended before anything but the copy itself could note it.

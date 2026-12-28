@@ -357,6 +357,19 @@ def recover(db, recorder) -> int:
     return made
 
 
+def _last_written(folder):
+    """When the last sound reached a copy, or None where it holds none."""
+    times = []
+    for channel in CHANNELS:
+        try:
+            found = (folder / f"{channel}.s16").stat()
+        except OSError:
+            continue
+        if found.st_size:
+            times.append(found.st_mtime)
+    return max(times, default=None)
+
+
 def _recover_one(folder, meta, db, recorder) -> int:
     if meta is None:
         # Stopped before it could say what it was. Without sound there is nothing to keep.
@@ -379,6 +392,13 @@ def _recover_one(folder, meta, db, recorder) -> int:
             return 0
         path, duration = str(written), max(0, written.stat().st_size - 44) / 2 / recorder.SAMPLE_RATE
     else:
+        # Where the copy had stopped early, or the recording had been stopped, it may
+        # hold less than was recorded. How far it goes is when it was last written
+        # to; noted before the file is made, so that a later start that finds it knows.
+        if meta.get("partial") or db.query_one("SELECT * FROM meetings WHERE id=?", (mid,)).get("recording_stopped_at"):
+            reached = _last_written(folder)
+            if reached:
+                db.update("meetings", mid, {"recording_saved_to": reached})
         recorder.ended[mid] = Left(folder, meta)  # so that the name is noted here too
         try:
             saved = recorder.save_segment(mid, (_samples(folder / "sys.s16"), _samples(folder / "mic.s16")),

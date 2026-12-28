@@ -444,17 +444,17 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             </div>
             {(d.recording === 'copy' || d.recording === 'copy_part') && (
               <div className="card summary-failed" role="alert" data-notice="recording-in-copy">
-                <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T('copyPartBanner')}</strong>
+                <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T(d.recording_held ? 'recordingHeldBanner' : 'copyPartBanner')}</strong>
               </div>
             )}
             {d.recording_saved === 'part' && d.recording_stopped_at && (
               <div className="card summary-failed" role="status" data-notice="recording-first-part">
-                <strong>{T('recordingFirstPartOnly', clock(d.recording_stopped_at))}</strong>
+                <strong>{T(d.recording_from_copy ? 'recordingSavedUpTo' : 'recordingFirstPartOnly', clock(d.recording_stopped_at))}</strong>
               </div>
             )}
             {d.recording === 'lost' && (
               <div className="card summary-failed" role="alert" data-notice="recording-lost">
-                <strong>{T(d.text_kept ? 'recordingLostTextKept' : 'recordingLost')}</strong>
+                <strong>{T(d.recording_held ? 'recordingHeldBanner' : d.text_kept ? 'recordingLostTextKept' : 'recordingLost')}</strong>
               </div>
             )}
             {d.meeting.summary_error && (() => {
