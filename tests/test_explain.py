@@ -727,13 +727,13 @@ print(json.dumps(out))
                 self.assertIn(word, text, f"{ui}: {word}")
         # Explaining something now is a question of fact; speaking or attending later is a request.
         for ui, words in {
-            "zh": ["有一处问事实就是 fact", "拿不准", "请人现在当场说明、告知是 fact（“説明してもらえますか”）",
+            "zh": ["可否进行", "有一处问事实就是 fact", "拿不准", "请人现在当场说明、告知是 fact（“説明してもらえますか”）",
                    "请人以后去讲、去出席是 request（“話してもらうことはできますか”“出てもらえますか”）"],
-            "zh-Hant": ["有一處問事實就是 fact", "拿不準", "請人現在當場說明、告知是 fact（「説明してもらえますか」）",
+            "zh-Hant": ["可否進行", "有一處問事實就是 fact", "拿不準", "請人現在當場說明、告知是 fact（「説明してもらえますか」）",
                         "請人以後去講、去出席是 request（「話してもらうことはできますか」「出てもらえますか」）"],
-            "ja": ["一部でも事実を聞いていれば fact", "迷う場合", "今ここで説明や報告を求められたら fact（「説明してもらえますか」）",
+            "ja": ["進めてよいか", "一部でも事実を聞いていれば fact", "迷う場合", "今ここで説明や報告を求められたら fact（「説明してもらえますか」）",
                    "あとで話す、出席することを頼まれたら request（「話してもらうことはできますか」「出てもらえますか」）"],
-            "en": ['Any part asking for a fact makes it "fact"', "in doubt",
+            "en": ["whether to go ahead", 'Any part asking for a fact makes it "fact"', "in doubt",
                    'Being asked to explain something now is "fact" ("説明してもらえますか")',
                    'being asked to speak or take part later is "request" ("話してもらうことはできますか", "出てもらえますか")'],
         }.items():
@@ -850,7 +850,7 @@ print(json.dumps({"thrown_found": [word for word in THROWN if word in seen], "ro
         self.assertEqual(out["row"], ["neutral", line, "", ""])
         self.assertEqual(out["main"], {"guide": "", "guide_src": "", "src": line, "out": "", "fixed": True,
                                        "meaning": "我确认一下再回复您。",
-                                       "ruby": [["確認", "かくにん"], "してから、あらためてお", ["返事", "へんじ"], "します。"]})
+                                       "ruby": [["確認", "かくにん"], ["してから、あらためてお"], ["返事", "へんじ"], ["します。"]]})
         self.assertEqual(out["stances"], ["negative", "neutral", "positive"])  # accepting is there to choose
         self.assertEqual(out["event"], ["neutral", line, ""])
         self.assertTrue(out["exported"])
@@ -926,18 +926,40 @@ for name, content in (("in_time", {**base, **ACCEPTS}), ("late", {**base, **late
     del told[:]
     ev = ask(content, others=False)
     first = json.loads([e for e in told if json.loads(e)["type"] == "intervention"][0])
-    out[name] = [first["reply_src"], "MODELACCEPTS" in "".join(told)]
-    if name != "missing":
-        # The streamed path adds the explanation afterwards, from the whole answer.
-        out[name].append([word for word in THROWN if word in everywhere()])
-        out[name].append(kept(ev)[1]["neutral"].get("meaning"))
-print(json.dumps(out, ensure_ascii=False))
+    # The streamed path adds the explanation afterwards, from the whole answer.
+    out[name] = [first["reply_src"], "MODELACCEPTS" in "".join(told),
+                 [word for word in THROWN if word in everywhere()], kept(ev)[1]["neutral"].get("meaning")]
+print(json.dumps(out))
 """)
         line = "確認してから、あらためてお返事します。"
-        self.assertEqual(out["in_time"], [line, False, [], "我确认一下再回复您。"])
-        self.assertEqual(out["late"], [line, False, [], "我确认一下再回复您。"])
-        # With no label it is not known to be a request: one reply, the model's.
-        self.assertTrue(out["missing"][0].startswith("MODELACCEPTS"))
+        for name in ("in_time", "late", "missing"):
+            self.assertEqual(out[name], [line, False, [], "我确认一下再回复您。"], name)
+
+    def test_without_a_known_label_the_sentence_stands_alone(self):
+        out = self.run_app(self.CODE + """
+config.update({"ui_lang": "zh"})
+base = {k: v for k, v in ORIGINAL.items() if k != "reply_kind"}
+accepts = {k: v for k, v in ACCEPTS.items() if k != "reply_kind"}
+out = {}
+for name, label in (("missing", {}), ("unknown", {"reply_kind": "confirm"}), ("empty", {"reply_kind": ""}),
+                    ("not_text", {"reply_kind": 1}), ("list", {"reply_kind": ["fact"]})):
+    ev = ask({**base, **accepts, **label})
+    row, replies = kept(ev)
+    out[name] = [row["stance"], row["suggested_answer"], sorted(replies), replies["neutral"].get("only"),
+                 len(requests), [word for word in THROWN if word in everywhere()]]
+# An answer with nothing in it stays a failure: the sentence does not stand in for one.
+reply["content"] = {"note": "nothing"}
+try:
+    pipeline.reasoning.evaluate(mid, uid, QUESTION, 0, [QUESTION], [], lane="name")
+    out["nothing_usable"] = "alert"
+except Exception as error:
+    out["nothing_usable"] = str(error)
+print(json.dumps(out))
+""")
+        alone = ["neutral", "確認してから、あらためてお返事します。", ["neutral"], True, 1, []]  # one request: not asked again
+        for name in ("missing", "unknown", "empty", "not_text", "list"):
+            self.assertEqual(out[name], alone, name)
+        self.assertEqual(out["nothing_usable"], "no_usable_answer")
 
     def test_other_kinds_keep_the_models_reply(self):
         out = self.run_app(self.CODE + """
@@ -947,7 +969,7 @@ for kind in ("opinion", "fact", " Request "):
     ev = ask({**ORIGINAL, **ACCEPTS, "reply_kind": kind}, others=False)
     row, replies = kept(ev)
     out[kind.strip()] = [row["stance"], row["suggested_answer"].split()[0], bool(replies[row["stance"]].get("fixed"))]
-print(json.dumps(out, ensure_ascii=False))
+print(json.dumps(out))
 """)
         self.assertEqual(out, {"opinion": ["positive", "MODELACCEPTS", False], "fact": ["positive", "MODELACCEPTS", False],
                                "Request": ["neutral", "確認してから、あらためてお返事します。", True]})
