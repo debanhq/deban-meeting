@@ -24,6 +24,7 @@
 
 **Fixes**
 
+- Turning the microphone off in Settings now also turns it off on a start screen that is already open. Before, the next meeting still recorded the microphone.
 - The sound button before a meeting now applies to that meeting only. Before, it also changed what later meetings do; that is now set in Settings. The switch on the Orca plugin’s page works as before.
 - Deleting a meeting, person or document now says that it goes to Recently deleted and can be restored for 30 days. Where something is deleted for good, such as a single line of a transcript, it says that it cannot be undone.
 - A paused meeting keeps showing its time when you leave its page and come back, instead of 00:00:00.

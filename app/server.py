@@ -1543,7 +1543,7 @@ def settings_post(patch: dict):
 
 def _tell_settings(cfg):
     bus.publish({"type": "settings", **{k: cfg[k] for k in
-                 ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
+                 ("src_lang", "out_lang", "max_spk", "record_audio", "mic_enabled")}}, store=False)
 
 
 @app.get("/api/agent-access")
@@ -1604,7 +1604,7 @@ def events():
                     "ui_lang": config.get("ui_lang")}  # the person's choice, "" for none: the window keeps none
         yield f"data: {json.dumps(snapshot, ensure_ascii=False)}\n\n"
         cfg = config.load()
-        yield f"data: {json.dumps({'type': 'settings', 'src_lang': cfg['src_lang'], 'out_lang': cfg['out_lang'], 'max_spk': cfg['max_spk'], 'record_audio': cfg['record_audio'], 'id': -1}, ensure_ascii=False)}\n\n"
+        yield f"data: {json.dumps({'type': 'settings', 'src_lang': cfg['src_lang'], 'out_lang': cfg['out_lang'], 'max_spk': cfg['max_spk'], 'record_audio': cfg['record_audio'], 'mic_enabled': cfg['mic_enabled'], 'id': -1}, ensure_ascii=False)}\n\n"
         for ev in history:
             if ev["type"] == "topic":
                 continue

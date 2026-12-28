@@ -139,7 +139,7 @@ export default function Settings({ mode, llmOn, initialTab }) {
         <Switch checked={!!cfg.record_audio} onChange={(e) => saveCfg({ record_audio: e.target.checked })} />
         {T('record')}<InfoTip>{T('perMeetingHint')}</InfoTip>
       </div>
-      <div className="toggle-row">
+      <div className="toggle-row" data-setting="mic">
         <Switch checked={!!cfg.mic_enabled} onChange={(e) => saveCfg({ mic_enabled: e.target.checked })} />
         {T('micEnabled')}<InfoTip>{T('micHint')}</InfoTip>
       </div>

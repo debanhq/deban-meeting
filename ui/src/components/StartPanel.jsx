@@ -35,7 +35,6 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     if (!c) return
     setTranslate(c.translate_default !== false)
     showLanguages(c)
-    setMic(c.mic_enabled !== false)
   }) }, [])
   const saveLanguage = (patch) => {
     if (patch.src_lang) setSrcLang(patch.src_lang)
@@ -62,6 +61,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
   // anew after it, with the setting's choice again. The setting itself is changed in Settings
   // (and by the Orca plugin), and a change there shows here too.
   const setting = useRef(false)
+  const micSetting = useRef(null)  // the microphone's button goes the same way: off in Settings is off here
   useEffect(() => {
     const follow = (value) => {
       // The service repeats the setting whenever any setting is saved: only a change counts.
@@ -69,10 +69,20 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
       setting.current = !!value
       setRecord(!!value)
     }
-    api('/settings').then((c) => follow((c || {}).record_audio))
+    const followMic = (value) => {
+      const on = value !== false
+      if (on === micSetting.current) return
+      micSetting.current = on
+      setMic(on)
+    }
+    api('/settings').then((c) => {
+      follow((c || {}).record_audio)
+      if (c) followMic(c.mic_enabled)
+    })
     api('/speakers').then((l) => setPeople(l || []))
     const changed = ({ detail }) => {
       if ('record_audio' in detail) follow(detail.record_audio)
+      if ('mic_enabled' in detail) followMic(detail.mic_enabled)
       if ('src_lang' in detail) api('/settings').then(showLanguages)
     }
     window.addEventListener('deban-settings', changed)

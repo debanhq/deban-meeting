@@ -146,6 +146,23 @@ try {
   assert.equal((await get('/settings')).record_audio, false)
   step('after the meeting is saved the sound button is back at the setting')
 
+  // --- the microphone turned off in Settings, with the start page open ----------
+  const mic = page.locator('.opt-pop .pop-row:not(.meeting-record-row) input')
+  assert.equal(await mic.isChecked(), true)
+  await page.locator('.nav-foot .navlink').click()
+  const off = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'POST')
+  await page.locator('.settings-dialog [data-setting="mic"] input').evaluate((el) => el.click())
+  await off
+  await page.mouse.click(5, 5)  // beside Settings: closes it
+  await page.locator('.settings-dialog').waitFor({ state: 'detached' })
+  await until(() => mic.isChecked(), (on) => !on, 'the start page still has the microphone on')
+  const without = page.waitForRequest((r) => r.url().endsWith('/api/meeting/start'))
+  await page.locator('.start-btn').click()
+  assert.equal((await without).postDataJSON().mic, false)
+  await page.locator('.live').waitFor()
+  assert.equal((await get('/status')).mic, false, 'the meeting records the microphone')
+  step('a microphone turned off in Settings is off on the open start page, and in the meeting')
+
   assert.deepEqual(errors, [])
   console.log('all passed')
 } finally {
