@@ -344,6 +344,12 @@ from app import db
 for i in range(120):
     db.insert("meetings", {{"title": "m%03d" % i, "started_at": 1.7e9 + i * 60, "duration": 60, "status": "done",
                             "created_at": 1.0}})
+for i in (1, 2):
+    two = db.insert("meetings", {{"title": "two%d" % i, "started_at": 1.6e9 + i, "duration": 60, "status": "done",
+                                 "created_at": 1.0}})
+    for n in range(7):
+        db.insert("utterances", {{"meeting_id": two, "speaker_id": -1, "start_time": float(n), "ts": 1.0,
+                                  "text": "common twice %d" % n}})
 long = db.insert("meetings", {{"title": {hostile!r}, "started_at": 1.8e9, "duration": 60, "status": "done",
                               "created_at": 1.0}})
 for n in range(450):
@@ -378,11 +384,11 @@ print(json.dumps({{"long": long, "huge": huge}}))
 
     def test_fifty_meetings_a_page(self):
         pages = [self.found("list_meetings", page=p) for p in (1, 2, 3, 4)]
-        self.assertEqual([len(p[0]["meetings"]) for p in pages], [50, 50, 22, 0])
+        self.assertEqual([len(p[0]["meetings"]) for p in pages], [50, 50, 24, 0])
         self.assertIn("ask for page 2", pages[0][1][0])
         self.assertIn("no more", pages[2][1][0])
         ids = [m["meeting_id"] for p in pages for m in p[0]["meetings"]]
-        self.assertEqual(len(set(ids)), 122)
+        self.assertEqual(len(set(ids)), 124)
 
     def test_many_names_are_capped_and_cleaned_like_anything_else(self):
         data, _, _ = self.found("list_meetings")
@@ -406,7 +412,7 @@ print(json.dumps({{"long": long, "huge": huge}}))
 
     def test_a_talkative_meeting_takes_five_hits_and_all_of_them_by_its_id(self):
         data, notes, _ = self.found("search_meetings", query="common")
-        self.assertEqual([(len(m["hits"]), m["more_hits"]) for m in data["meetings"]], [(5, 445)])
+        self.assertEqual([(len(m["hits"]), m["more_hits"]) for m in data["meetings"]], [(5, 445), (5, 2), (5, 2)])
         self.assertIn("meeting_id", notes[-1])
         data, notes, _ = self.found("search_meetings", query="common", meeting_id=self.ids["long"])
         self.assertEqual((len(data["meetings"][0]["hits"]), data["meetings"][0]["more_hits"]), (50, 400))
@@ -415,6 +421,22 @@ print(json.dumps({{"long": long, "huge": huge}}))
         self.assertEqual(data["meetings"][0]["hits"][-1]["text"], "line 449 common")
         self.assertNotIn("more_hits", data["meetings"][0])
         self.assertIn("no more", notes[0])
+
+    def test_the_full_text_table_is_gone_through_once_to_count_and_once_to_read(self):
+        ran, real = [], agent_mcp.sqlite3.connect
+
+        def watched(*args, **kwargs):
+            db = real(*args, **kwargs)
+            db.set_trace_callback(ran.append)
+            return db
+
+        with mock.patch.object(agent_mcp.sqlite3, "connect", watched):
+            data, _, _ = self.found("search_meetings", query="common twice")
+            self.assertEqual(len(data["meetings"]), 2)
+            self.assertEqual(sum("utterances_fts MATCH" in sql for sql in ran), 2, ran)
+        for m in data["meetings"]:
+            self.assertEqual([h["text"] for h in m["hits"]], ["common twice %d" % n for n in range(5)])
+            self.assertEqual(m["more_hits"], 2)
 
     def test_twenty_meetings_a_page_of_a_search(self):
         first, notes, _ = self.found("search_meetings", query="m0")
@@ -582,7 +604,33 @@ class DatabaseTests(unittest.TestCase):
         self.assertNotIn(str(self.data), text)
 
 
+class LanguageTests(unittest.TestCase):
+    def test_the_same_words_as_the_app_would_use(self):
+        cases = [({}, "ja_JP.UTF-8"), ({}, "zh_CN.UTF-8"), ({}, "zh_TW.UTF-8"), ({}, "fr_FR.UTF-8"), ({}, "C"),
+                 ({"ui_lang": ""}, "ja_JP.UTF-8"), ({"ui_lang": "zh-Hant"}, "ja_JP.UTF-8"),
+                 ({"plugin_lang": "ja", "ui_lang": "zh"}, "en_US.UTF-8")]  # not the plugin's copy here
+        for stored, system in cases:
+            with self.subTest(stored=stored, system=system), tempfile.TemporaryDirectory() as d:
+                data = pathlib.Path(d) / "data"
+                data.mkdir()
+                (data / "config.json").write_text(json.dumps(stored))
+                env = {"LANG": system, "LC_ALL": system, "LC_CTYPE": system}
+                app = run("import json\nfrom app import config\nprint(json.dumps(config.language()))", data, env)
+                program = run("import json, pathlib\nfrom app import agent_mcp, config\n"
+                              "print(json.dumps(agent_mcp.language(agent_mcp.settings(config.DATA_DIR))))", data, env)
+                self.assertEqual(program, app)
+
+    def test_the_plugins_copy_follows_the_panel(self):
+        with mock.patch.object(agent_mcp, "_plugin_copy", return_value=True):
+            self.assertEqual(agent_mcp.language({"plugin_lang": "ja", "ui_lang": "zh"}), "ja")
+            self.assertEqual(agent_mcp.language({"plugin_lang": "", "ui_lang": "zh"}), "zh")
+
+
 class AgreementTests(unittest.TestCase):
+    def test_the_plugin_copy_is_looked_for_where_the_app_looks(self):
+        from app import identity
+        self.assertEqual(agent_mcp.PLUGIN_FOLDER, identity.PAIR_FOLDER)
+
     def test_the_program_and_the_app_agree(self):
         with tempfile.TemporaryDirectory() as d:
             out = run('''

@@ -7,7 +7,9 @@ not open the database at all.
 """
 import datetime
 import json
+import locale
 import math
+import os
 import pathlib
 import re
 import secrets
@@ -18,6 +20,7 @@ import unicodedata
 
 SCHEMA_VERSION = 2  # db.SCHEMA_VERSION; a test holds the two equal
 SWITCH = "agent_access"
+PLUGIN_FOLDER = "Deban-Orca"  # identity.PAIR_FOLDER of the released app; a test holds them equal
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 REQUEST_BYTES = 256 * 1024
@@ -98,6 +101,33 @@ def settings(data):
         return stored if isinstance(stored, dict) else {}
     except (OSError, ValueError, RecursionError):
         return {}
+
+
+def _plugin_copy():
+    """Whether this runs from inside the app the Orca plugin downloaded (connector.own_copy)."""
+    try:
+        import pwd
+        kept = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Application Support" / PLUGIN_FOLDER / "app"
+        return not kept.is_symlink() and kept.resolve() in pathlib.Path(__file__).resolve().parents
+    except (ImportError, AttributeError, KeyError, OSError):
+        return False
+
+
+def _system_lang():
+    said = (locale.getlocale()[0] or "").lower()
+    if said.startswith("zh"):
+        return "zh-Hant" if any(t in said for t in ("tw", "hk", "mo", "hant")) else "zh"
+    return said[:2] if said.startswith(("ja", "en")) else None
+
+
+def language(stored):
+    """The panel's language in the plugin's copy, else the one chosen, else the system's."""
+    panel, chosen = stored.get("plugin_lang"), stored.get("ui_lang")
+    if isinstance(panel, str) and panel in ANON_LABEL and _plugin_copy():
+        return panel
+    if isinstance(chosen, str) and chosen in ANON_LABEL:
+        return chosen
+    return _system_lang() or "en"
 
 
 def switched_on(data):
@@ -469,15 +499,24 @@ def search_meetings(records, args):
             first, limit = 0, HITS_PER_MEETING
         else:
             shown, first, limit = matched, (page - 1) * HITS_PER_PAGE, HITS_PER_PAGE
+        # The lines of all the meetings shown, in one statement: what the full-text table
+        # finds is then found once, not again for every meeting.
+        lines_shown = {}
+        ids = [row["id"] for row, _, _, count in shown if count]
+        if ids:
+            skipped = max(0, first - len(shown[0][2])) if only is not None else 0
+            for r in records.all(
+                    "SELECT * FROM (SELECT " + records.line_columns() +
+                    ", row_number() OVER (PARTITION BY u.meeting_id ORDER BY u.start_time, u.id) AS place "
+                    f"FROM utterances u WHERE u.meeting_id IN ({','.join('?' * len(ids))}){match}) "
+                    "WHERE place > ? AND place <= ? ORDER BY meeting_id, place",
+                    *ids, *extra, skipped, skipped + limit):
+                lines_shown.setdefault(r["meeting_id"], []).append(r)
         for row, places, notes, count in shown:
             labels = records.labels(row["id"])
             hits = notes[first:first + limit]
-            wanted = limit - len(hits)
-            if wanted and count:
-                rows = records.all(f"SELECT {records.line_columns()} FROM utterances u WHERE u.meeting_id=?{match} "
-                                   "ORDER BY u.start_time, u.id LIMIT ? OFFSET ?",
-                                   row["id"], *extra, wanted, max(0, first - len(notes)))
-                hits += [_line_hit(records, r, labels, words, named) for r in rows]
+            hits += [_line_hit(records, r, labels, words, named)
+                     for r in lines_shown.get(row["id"], [])[:limit - len(hits)]]
             total = len(notes) + count
             if page > 1 and only is not None and not hits:
                 continue
@@ -639,15 +678,14 @@ def call(data, tool, args):
     if stored.get(SWITCH) is not True:
         return OFF, True
     try:
-        language = stored.get("ui_lang")
-        with Records(data, language if isinstance(language, str) else "en") as records:
+        with Records(data, language(stored)) as records:
             found, notes = tool(records, args)
         return envelope(found, notes), False
     except Refusal as refusal:
         return str(refusal), True
     except sqlite3.OperationalError as error:
         if "interrupted" in str(error):
-            return "That took too long. Use a longer word or give a range of dates.", True
+            return "That took too long. Give a range of dates, or try another word.", True
         return "The meetings could not be read just now. Try again in a moment.", True
     except Exception as error:  # nothing of it is passed on: it can hold a path or a line
         print(f"deban: a request failed ({type(error).__name__})", file=sys.stderr)
