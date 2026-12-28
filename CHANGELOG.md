@@ -9,6 +9,8 @@
 
 **Agents**
 
+- Mac app: when meetings cannot be looked up because the database is missing, or a meeting’s summary cannot be read, the agent is now told that it failed. Before, it was told there were no meetings, or no summary.
+
 ## 1.0.6
 
 **One page for your meetings**
