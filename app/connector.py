@@ -7,7 +7,10 @@ file; disconnecting shuts it.
 
 What the connected app can do: ask for a meeting to start, and pause, end and read
 the meetings it started. It has no way to reach other meetings, recordings,
-exports, settings or stored keys.
+exports, settings or stored keys, with these exceptions: it may set whether sound
+files are kept, have Deban select one of its meetings' sound files in Finder, and,
+the copy the plugin downloaded only, read the ended meetings an earlier connection
+of the plugin started in that copy.
 
 Consent to record. A meeting starts once the person has said that everyone agreed:
 in Deban's window, or in the app's own page, in which case its request says so.
@@ -43,6 +46,7 @@ import secrets
 import socket
 import socketserver
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -69,6 +73,9 @@ MAX_CONNECTIONS = 16
 DEADLINE_SECONDS = 5.0  # for a whole request to arrive, however it trickles
 MAX_NONCES = 2000
 PAGE_LINES = 500
+PAST_MEETINGS = 100     # as many as the list of earlier meetings gives
+REVEAL_GAP_SECONDS = 1  # between two files selected in Finder
+LOCALES = ("zh", "ja", "en")
 MAYBE_SILENT = ("silent", "reconnecting", "still_silent")  # the computer's sound may not be recorded
 ALERT_KINDS = ("RESPOND", "CONSIDER", "ASK", "CONTRIBUTE")
 
@@ -114,9 +121,13 @@ def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
     return mac(key, "deban1-response", nonce, str(status), hashlib.sha256(body).hexdigest())
 
 
-FEATURES = ("consent",     # a meeting may be started with the person's agreement in the request
-            "disconnect",  # the app may give up its own connection
-            "setup")       # its page can show and ask for what a first meeting needs
+FEATURES = ("consent",        # a meeting may be started with the person's agreement in the request
+            "disconnect",     # the app may give up its own connection
+            "setup",          # its page can show and ask for what a first meeting needs
+            "locale",         # it may say which language its page is in
+            "saved_audio",    # it may set whether sound files are kept, and have one shown
+            "past_meetings",  # it may list what earlier connections started in the plugin's copy
+            "pauses")         # a meeting says when it was paused
 SOUND = ("microphone", "computer")
 ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
 SOUND_GAP_SECONDS = 3   # between two of: asking macOS about sound, opening its settings
@@ -138,6 +149,16 @@ def own_copy() -> bool:
             return False
         return kept.resolve() in pathlib.Path(__file__).resolve().parents
     except (OSError, KeyError):
+        return False
+
+
+def show_in_finder(path: pathlib.Path) -> bool:
+    """Deban itself selects the file in Finder. Nothing of it goes to the app."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        return subprocess.run(["/usr/bin/open", "-R", str(path)], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -202,6 +223,13 @@ def _fields(body: dict, required=(), optional=()):
     return body
 
 
+def _locale(body: dict):
+    """The language the app's page is in, or None where it does not say."""
+    if "locale" in body and body["locale"] not in LOCALES:
+        raise Refused(400, "fields")
+    return body.get("locale")
+
+
 def _text(body: dict, name: str, pattern) -> str:
     value = body.get(name)
     if not isinstance(value, str) or not pattern.fullmatch(value):
@@ -231,6 +259,7 @@ class Connector:
         self.sound_access = dict.fromkeys(SOUND, "unknown")  # as the Mac app last said
         self.sound_asked = None              # (which, until when): the question macOS is putting
         self.sound_acted = float("-inf")     # the last time it was asked, or its settings opened
+        self.revealed = float("-inf")        # the last time a file was selected in Finder
         self._reset()
         self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
@@ -529,6 +558,41 @@ class Connector:
         self._attention(not saved)
         return True
 
+    # --- the language of the app's page, and whether sound files are kept ---
+
+    def speak(self, locale) -> bool:
+        """The plugin's page is in this language. Taken by the copy the plugin
+        downloaded only; an installed Deban stays in the person's choice."""
+        if not locale or not own_copy():
+            return False
+        if config.get("plugin_lang") != locale:
+            try:
+                config.update({"plugin_lang": locale})
+            except OSError as error:  # it holds for this run
+                log.warning("the panel's language could not be saved: %s", describe(error))
+            from .pipeline import pipeline
+            pipeline._pub_state()
+        return True
+
+    def keep_sound(self, body: dict) -> dict:
+        """The person moved the switch on the app's page: the same setting as in
+        Deban's window. A meeting already running goes on as it was started."""
+        from .pipeline import pipeline
+        on = _fields(body, required=("on",))["on"]
+        if not isinstance(on, bool):
+            raise Refused(400, "fields")
+        with pipeline.lock:  # not between a meeting's start and its reading of the setting
+            before = config.get("record_audio")
+            try:
+                cfg = config.update({"record_audio": on})
+            except OSError as error:
+                config.load()["record_audio"] = before
+                log.warning("whether to keep sound files could not be saved: %s", describe(error))
+                raise Refused(507, "not_saved") from None
+        bus.publish({"type": "settings", **{name: cfg[name] for name in
+                     ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
+        return {"saves_audio": on}
+
     # --- what a first meeting needs, shown on the app's page ---
 
     def sound_is(self, line: str):
@@ -649,7 +713,8 @@ class Connector:
                 # the person had clicked in Deban.
                 db.update("meetings", mid, {"consent_at": time.time(), "consent_via": via,
                                             "consent_by": (config.get("self_name") or "") if via == "window" else "",
-                                            "consent_app": request["connection"]})
+                                            "consent_app": request["connection"],
+                                            "consent_copy": int(own_copy())})
             except Exception as error:
                 log.warning("meeting %s: the agreement could not be noted: %s", mid, describe(error))
         self._changed()
@@ -724,8 +789,8 @@ class Connector:
                 uuid = None
                 try:
                     current = pipeline.meeting_id
-                    row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (current,)) if current else None
-                    if row and store.owner_exists(row["uuid"]):
+                    row = db.query_one("SELECT * FROM meetings WHERE id=?", (current,)) if current else None
+                    if row and (store.owner_exists(row["uuid"]) or row.get("consent_copy") == 1):
                         uuid = row["uuid"]
                 except Exception:
                     log.exception("could not tell whose meeting is ending")
@@ -774,18 +839,18 @@ class Connector:
             row = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))  # a column may be missing
             # A meeting that could not be saved properly is reported without a title.
             if not title or not heard or not row or row["status"] != "done" or mid in pipeline.lines_dropped:
-                store.set_verdict(uuid, False, "error", recording_lost=lost)
+                self._note_verdict(uuid, mid, False, "error", lost)
                 return
             reason = cut_off or ("quit" if quitting else "")
             if not reason and row.get("missing_audio"):  # written down to the last line, of the sound there was
                 reason = "no_computer_sound" if "computer" in row["missing_audio"] else "no_microphone"
             if pipeline._unsaved_of(mid):
                 # Not whole while a line waits. Kept, to be judged again when all are in.
-                store.set_verdict(uuid, False, "error", recording_lost=lost)
+                self._note_verdict(uuid, mid, False, "error", lost)
                 self.held_back[mid] = (uuid, reason, lost)
                 self.lines_written()  # they may have gone in meanwhile
             else:
-                store.set_verdict(uuid, not reason, reason, recording_lost=lost)
+                self._note_verdict(uuid, mid, not reason, reason, lost)
         except Exception as error:
             log.warning("could not note how meeting %s ended: %s", mid, describe(error))
         finally:
@@ -794,12 +859,31 @@ class Connector:
             self._changed()
             self.put_away_if_done()  # all of it done: at once, not at the watch's next look
 
+    def _note_verdict(self, uuid, mid, complete, reason, lost):
+        """How a meeting ended, with its connection and, for one a later connection
+        may read, in its own row."""
+        store.set_verdict(uuid, complete, reason, recording_lost=lost)
+        noted = {"complete": bool(complete), "reason": reason}
+        if lost is not None:
+            noted["recording"] = "partial" if lost else "copy"
+        self._keep_verdict(mid, noted)
+
+    @staticmethod
+    def _keep_verdict(mid, noted):
+        try:
+            db.execute("UPDATE meetings SET consent_verdict=? WHERE id=? AND consent_copy=1", (json.dumps(noted), mid))
+        except Exception as error:
+            log.warning("could not keep how meeting %s ended: %s", mid, describe(error))
+
     def recording_written(self, meeting_id):
         """A recording held for lack of room has been written: what was noted of it as
         not there goes, so that it is not said for good."""
-        row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (meeting_id,))
+        row = db.query_one("SELECT * FROM meetings WHERE id=?", (meeting_id,))
         if row:
             store.forget_recording(row["uuid"])
+            noted = store.verdict_of({**row, "uuid": None})  # what the row itself keeps
+            if noted and noted.pop("recording", None) is not None:
+                self._keep_verdict(meeting_id, noted)
         if meeting_id in self.held_back:
             uuid, reason, _ = self.held_back[meeting_id]
             self.held_back[meeting_id] = (uuid, reason, None)
@@ -817,7 +901,7 @@ class Connector:
                 continue
             uuid, reason, lost = held
             try:
-                store.set_verdict(uuid, not reason, reason, recording_lost=lost)
+                self._note_verdict(uuid, mid, not reason, reason, lost)
             except Exception as error:  # told from the thread that writes the lines
                 log.warning("could not note that meeting %s is whole: %s", mid, describe(error))
             self._changed()
@@ -834,17 +918,65 @@ class Connector:
             return "finishing", None
         if row["id"] in self.held_back:
             self.lines_written()  # one may have left the queue without being written: an echo
-        verdict = store.verdict(row["uuid"])
+        verdict = store.verdict_of(row)
         if verdict and verdict["complete"] and row["status"] == "done":
             return "final", None
         # Deban stopped in the middle, or before it could say: never taken as whole.
         return "incomplete", (verdict or {}).get("reason") or "unknown"
 
-    def _own_row(self, connection_id: str, uuid: str):
-        row = db.query_one("SELECT * FROM meetings WHERE uuid=?", (uuid,)) if store.owns(connection_id, uuid) else None
-        if not row:
-            raise Refused(404, "not_found")  # another's meeting looks like none at all
-        return row
+    def _own_row(self, connection_id: str, uuid: str, past: bool = False):
+        """The row of a meeting of this connection's; "past": or of one that may
+        still be read though an earlier connection started it."""
+        row = db.query_one("SELECT * FROM meetings WHERE uuid=?", (uuid,))
+        if row and (store.owns(connection_id, uuid) or (past and self._past(connection_id, row))):
+            return row
+        raise Refused(404, "not_found")  # another's meeting looks like none at all
+
+    @staticmethod
+    def _past(connection_id: str, row) -> bool:
+        """An ended meeting that the plugin's copy started for the plugin, asked for
+        in that copy by whatever is connected to it now. A connection is only ever
+        made by the plugin's first start or by a click in Deban's window. Meetings
+        the person started themselves, or an installed Deban started, never."""
+        from .pipeline import pipeline
+        return (own_copy() and store.key(connection_id) is not None and row.get("consent_copy") == 1
+                and row["status"] != "live" and row["id"] != pipeline.meeting_id)
+
+    def past_meetings(self, connection_id: str) -> dict:
+        """The meetings above, newest first. An installed Deban gives none."""
+        if not own_copy():
+            return {"available": False, "meetings": [], "more": False}
+        rows = []
+        if db.present("meetings", {"consent_copy": 1}):  # adding the column can fail: a full disk
+            rows = db.query("SELECT * FROM meetings WHERE consent_copy=1 AND status!='live' "
+                            "ORDER BY started_at DESC, id DESC LIMIT ?", (PAST_MEETINGS + 1,))
+        found = [{"id": row["uuid"], "title": row["title"], "started_at": row["started_at"],
+                  "duration": row["duration"], "state": self._state_of(row)[0],
+                  "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (row["id"],))["c"]}
+                 for row in rows[:PAST_MEETINGS] if self._past(connection_id, row)]
+        return {"available": True, "meetings": found, "more": len(rows) > PAST_MEETINGS}
+
+    @staticmethod
+    def _sound_files(mid) -> list:
+        """The sound files of a meeting that are there now, in the data folder."""
+        from .exporter import _recordings_here
+        folder = (config.DATA_DIR / "audio").resolve()
+        return [found for _, found in _recordings_here(mid) if found and found.resolve().parent == folder]
+
+    def reveal(self, connection_id: str, uuid: str) -> dict:
+        row = self._own_row(connection_id, uuid, past=True)
+        if self._state_of(row)[0] in ("recording", "paused", "finishing"):
+            raise Refused(409, "not_yet")
+        files = self._sound_files(row["id"])
+        if not files:
+            raise Refused(409, "no_audio")
+        with self.lock:
+            if time.monotonic() - self.revealed < REVEAL_GAP_SECONDS:
+                raise Refused(429, "not_now")
+            self.revealed = time.monotonic()
+        if not show_in_finder(files[0]):
+            raise Refused(500, "failed")
+        return {"revealed": True}
 
     @staticmethod
     def _problem(error: dict) -> dict:
@@ -895,6 +1027,8 @@ class Connector:
                 # A connected AI service whose notice was never answered: nothing is sent to it.
                 "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
+                # Whether the next meeting's sound is kept in a file.
+                "saves_audio": bool(config.get("record_audio")),
                 # For the app to say, before a meeting, that it has not been given.
                 "microphone": self.sound_access["microphone"],
                 **self._fault(),
@@ -954,14 +1088,14 @@ class Connector:
 
     def meeting_view(self, connection_id: str, uuid: str, after: int) -> dict:
         from .pipeline import pipeline
-        row = self._own_row(connection_id, uuid)
+        row = self._own_row(connection_id, uuid, past=True)
         state, reason = self._state_of(row)  # before the lines: "final" must not be ahead of them
         mid = row["id"]
         running = state in ("recording", "paused")
         lines = db.query("""SELECT id, speaker_id, unsure, start_time, text, corrected_text, translation, lang FROM utterances
                             WHERE meeting_id=? AND id>? ORDER BY id LIMIT ?""", (mid, after, PAGE_LINES + 1))
         names = None if running else meetings.speaker_labels(mid)
-        own_name = config.get("self_name") or ""
+        own_name = config.own_label()
 
         def speaker(number, unsure=False):
             if unsure:
@@ -993,6 +1127,10 @@ class Connector:
             "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] in MAYBE_SILENT,
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
+            "pauses": pipeline.pauses_of(mid, row),
+            # As this meeting was started, whatever the setting is now; null for one of an earlier version.
+            "saves_audio": None if row.get("record_on") is None else bool(row["record_on"]),
+            "has_audio": state not in ("recording", "paused", "finishing") and bool(self._sound_files(mid)),
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],
             "lines": [{"id": u["id"], "at": round(u["start_time"], 2), "speaker": speaker(u["speaker_id"], u["unsure"]),
                        **({"unsure": True} if u["unsure"] else {}),
@@ -1094,7 +1232,8 @@ class Connector:
         copy the plugin downloaded, started by it with this very file named, while
         nothing has ever been connected. With a connection there already, the
         question is whether to replace it."""
-        _fields(body, required=("nonce", "file", "proof"))
+        _fields(body, required=("nonce", "file", "proof"), optional=("locale",))
+        locale = _locale(body)
         client_nonce, name = _text(body, "nonce", HEX32), _text(body, "file", HEX32)
         proof = _text(body, "proof", HEX64)
 
@@ -1144,6 +1283,8 @@ class Connector:
                                     "code": pair_code(secret, pair_id, client_nonce, server_nonce),
                                     "replaces": replaces}
                 self.lifecycle.heard()
+        if not taken:
+            self.speak(locale)  # before the question, which is put in it
         self._changed()
         if not auto:
             self._attention(True, card=True)
@@ -1227,12 +1368,20 @@ class Connector:
                 return self.request_view(connection_id, parts[1])
             if parts == ["setup"]:
                 return self.setup()
+            if parts == ["meetings"]:
+                return self.past_meetings(connection_id)
         elif method == "POST":
             if parts == ["meeting", "start"]:
                 # Nothing but the person's "consent obtained — start", and only as a plain yes.
-                if "consent" in _fields(body, optional=("consent",)) and body["consent"] is not True:
+                if "consent" in _fields(body, optional=("consent", "locale")) and body["consent"] is not True:
                     raise Refused(400, "fields")
+                self.speak(_locale(body))  # before the meeting gets its name
                 return self.ask_to_start(connection_id, agreed=body.get("consent") is True)
+            if parts == ["locale"]:
+                locale = _locale(_fields(body, required=("locale",)))
+                return {"applied": self.speak(locale)}
+            if parts == ["setup", "saves_audio"]:
+                return self.keep_sound(body)
             if len(parts) == 2 and parts[0] == "setup":
                 return self.setup_change(parts[1], body)
             _fields(body)  # these take nothing: no setting, no claim
@@ -1242,6 +1391,8 @@ class Connector:
                 return self.quit_for_plugin(connection_id)
             if parts == ["disconnect"]:
                 return self.disconnect_by_app(connection_id)
+            if len(parts) == 3 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]) and parts[2] == "reveal":
+                return self.reveal(connection_id, parts[1])
             if len(parts) == 3 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]) \
                     and parts[2] in ("pause", "resume", "end"):
                 return self.control(connection_id, parts[1], parts[2])

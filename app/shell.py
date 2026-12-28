@@ -74,9 +74,14 @@ def tell_app(word):
 def _language():
     # Not config.load(): that can write, and nothing here holds the data yet.
     try:
-        chosen = json.loads((config.DATA_DIR / "config.json").read_bytes()).get("ui_lang")
+        kept = json.loads((config.DATA_DIR / "config.json").read_bytes())
+        chosen, panel = kept.get("ui_lang"), kept.get("plugin_lang")
     except (OSError, ValueError, AttributeError):
-        chosen = None
+        chosen = panel = None
+    if panel in ("zh", "ja", "en"):
+        from .connector import own_copy
+        if own_copy():
+            return panel
     return chosen or config._system_lang() or "en"
 
 

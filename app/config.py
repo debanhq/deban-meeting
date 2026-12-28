@@ -41,6 +41,7 @@ DEFAULTS = {
     "spk_threshold": 0.45,
     "self_name": "",
     "ui_lang": "",
+    "plugin_lang": "",  # the language of the plugin's panel: see panel_language
     "my_names": [],
     "names_asked": False,  # whether the question of them has been answered, "skip" included
     "mic_left_told": False,  # a meeting without a microphone not given has been said once
@@ -161,7 +162,7 @@ def get(key):
 
 
 _ENUMS = {"src_lang": {"ja", "en", "zh"}, "out_lang": {"zh", "zh-Hant", "ja", "en"},
-          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"}}
+          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh"}}
 
 
 def _validate(k, v):
@@ -222,10 +223,39 @@ _ANON_LABEL = {"ja": "話者{}", "zh": "发言人{}", "zh-Hant": "發言人{}", 
 _UNSURE = {"ja": "話者不明", "zh": "不确定是谁", "zh-Hant": "不確定是誰", "en": "Speaker unsure"}
 
 
+_OWN = {"ja": "自分", "zh": "我", "zh-Hant": "我", "en": "Me"}
+
+
+def panel_language():
+    """The language of the plugin's panel, for the copy of Deban the plugin downloaded;
+    "" for every other copy, whatever a plugin has said: there the person's choice holds.
+    The two share their settings, so this is decided when read, not when written."""
+    said = get("plugin_lang")
+    if not said:
+        return ""
+    from .connector import own_copy
+    return said if own_copy() else ""
+
+
+def language():
+    """What Deban's own words are said in."""
+    return panel_language() or get("ui_lang") or _system_lang() or "en"
+
+
+def title_language():
+    """What a meeting with no name of its own is called in."""
+    return panel_language() or str(get("src_lang") or "ja")
+
+
+def own_label():
+    """What the person's own lines are put down to."""
+    return get("self_name") or _OWN.get(language(), _OWN["en"])
+
+
 def unsure_label():
     """Who said a line that may or may not be the person's."""
-    return _UNSURE.get(get("ui_lang") or _system_lang() or "en", _UNSURE["en"])
+    return _UNSURE.get(language(), _UNSURE["en"])
 
 
 def anon_label(n):
-    return _ANON_LABEL.get(get("ui_lang") or _system_lang() or "en", _ANON_LABEL["en"]).format(n)
+    return _ANON_LABEL.get(language(), _ANON_LABEL["en"]).format(n)

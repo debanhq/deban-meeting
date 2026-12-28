@@ -46,7 +46,7 @@ MESSAGES = {
 
 
 def language():
-    return config.get("ui_lang") or config._system_lang() or "en"
+    return config.language()
 
 
 def message(key, chosen=None):
