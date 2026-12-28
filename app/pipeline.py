@@ -646,6 +646,7 @@ class Pipeline:
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                 "recording_lost": self._lost_notices(),
+                "plugin_lang": config.panel_language(),
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -694,6 +695,8 @@ class Pipeline:
             self.meeting_started = db.now()
             self._pauses = []
             self.live_since = db.now()
+            self.pause_spans = []
+            self.title_lang = config.title_language()  # one name for the meeting, whatever is chosen meanwhile
             voiced = {s["id"] for s in self.speakers.list_named() if s["has_voice"]}
             self.roster = {p for p in participants if p in voiced}
             self.recent = []
@@ -1034,7 +1037,7 @@ class Pipeline:
         if spk == UNSURE:
             return config.unsure_label()
         if spk == SELF:
-            return config.get("self_name") or {"zh": "我", "zh-Hant": "我", "ja": "自分"}.get(localization.language(), "Me")
+            return config.own_label()
         number = self.labels_of.get(mid, {}).get(spk)
         if number is not None and not self.speakers.is_named(spk):
             return config.anon_label(number)  # as on screen, whether or not it could be written
@@ -1044,6 +1047,30 @@ class Pipeline:
     # ends only one it made itself. The window's press on a pause already there
     # makes it the window's.
     paused_by_app = False
+    pause_spans = ()   # of the running meeting, as kept in its row
+    title_lang = None  # what the running meeting is called in until it has a name
+
+    def _keep_pauses(self, mid):
+        try:  # a full disk or a failing database never stops a pause or an end
+            db.update("meetings", mid, {"pauses": json.dumps(self.pause_spans)})
+        except Exception as error:
+            log.warning("meeting %s: its pauses could not be noted: %s", mid, describe(error))
+
+    def _end_pause(self):
+        """Puts down when the pause there is came to its end."""
+        if self.pause_spans and self.pause_spans[-1]["to"] is None:
+            self.pause_spans[-1]["to"] = round(time.time(), 3)
+
+    def pauses_of(self, mid, row) -> list:
+        """When a meeting was paused, oldest first; [] for one of an earlier version."""
+        with self.lock:
+            if mid == self.meeting_id:
+                return [dict(span) for span in self.pause_spans]
+        try:
+            kept = json.loads(row.get("pauses") or "[]")
+        except ValueError:
+            return []
+        return kept if isinstance(kept, list) else []
 
     def pause(self, by_app=False):
         with self.lock:
@@ -1056,6 +1083,10 @@ class Pipeline:
             self.state = "paused"
             self.paused_by_app = by_app
             self._pause_started = time.time()
+            at = max(0.0, self._pause_started - (self.meeting_started or self._pause_started))
+            self.pause_spans = [*self.pause_spans,  # "at" is on the time line of the captions
+                                {"at": round(at, 2), "from": round(self._pause_started, 3), "to": None}]
+            self._keep_pauses(self.meeting_id)
             self.sound.pause()
             self._pause_mark(True)
             levels_log.info("meeting %s paused", self.meeting_id)
@@ -1073,6 +1104,8 @@ class Pipeline:
             if self.live_since:
                 self.live_since += gap
             self._pause_started = None
+            self._end_pause()
+            self._keep_pauses(self.meeting_id)
             self.last_activity = time.time()
             self.mic_since = time.monotonic()
             self.state = "recording"
@@ -1102,6 +1135,9 @@ class Pipeline:
             self.sound.pause()
             self._pause_mark(False)
             self._after_pause_left = {}
+            if self.pause_spans:  # ended while paused: the pause ends with the meeting
+                self._end_pause()
+                self._keep_pauses(mid)
             transcription_done = threading.Event()
             self.transcribe_q.put((None, None, None, transcription_done))
             snap = self.recorder.stop_snapshot()
@@ -1113,7 +1149,7 @@ class Pipeline:
             ctx = {"copy_partial": self.cur_record and self.recorder.unprotected,
                    "pauses": list(self._pauses),
                    "live_since": self.live_since, "started": self.meeting_started,
-                   "brief": self.cur_brief, "last_topic": self.last_topic,
+                   "brief": self.cur_brief, "last_topic": self.last_topic, "title_lang": self.title_lang,
                    "roster": set(self.roster), "cap": self.cur_max_spk,
                    "by_user": by_user, "cut_off": cut_off, "ended": db.now(),
                    "never_recorded": bool(self.room_stop) and self.room_stop["at"] is None}
@@ -1207,7 +1243,8 @@ class Pipeline:
                         continue
                     if ctx:
                         # Or the next start would call it a meeting that did not end normally.
-                        title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]))
+                        title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]),
+                                                     lang=ctx.get("title_lang"))
                         db.execute("UPDATE meetings SET title=? WHERE id=? AND (title='' OR title IS NULL)",
                                    (title, mid))
                 except Exception:
@@ -1341,7 +1378,8 @@ class Pipeline:
             if not auto:
                 title = old_title
             else:
-                title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]))
+                title = self._fallback_title(datetime.datetime.fromtimestamp(ctx["started"]),
+                                             lang=ctx.get("title_lang"))
             summary, todos, decisions, summary_error = self._summary_or_reason(mid, ctx["brief"])
             if lines_missing and not summary_error and self.llm.available:
                 summary_error = "lines_unsaved"  # can be made again once they are written
@@ -1455,7 +1493,7 @@ class Pipeline:
             or bool(db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,)))
         # What was noted for a connected app when the meeting ended, which outlasts a quit.
         from . import connector_store
-        noted = (connector_store.verdict(row.get("uuid")) or {}).get("recording")
+        noted = (connector_store.verdict_of(row) or {}).get("recording")
         if listed:
             saved = "part" if stopped or noted == "partial" else "full"
         elif mid in self.recordings_lost or noted or self.recording_of(mid) in ("lost", "copy", "copy_part"):
@@ -2165,6 +2203,7 @@ class Pipeline:
                      "translate": self.cur_translate, "mic": self.cur_mic,
                      "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                      "auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
+                     "plugin_lang": config.panel_language(),
                      "started_at": self.meeting_started, "title": self.live_title()}, store=False)
 
     def live_title(self):
@@ -2175,15 +2214,15 @@ class Pipeline:
         except Exception as e:  # the state still has to be told, above all when the database is failing
             log.warning("title of meeting %s not read: %s", self.meeting_id, describe(e))
             cur = ""
-        return cur or self._fallback_title(datetime.datetime.fromtimestamp(self.meeting_started))
+        return cur or self._fallback_title(datetime.datetime.fromtimestamp(self.meeting_started), lang=self.title_lang)
 
     def src_lang_name(self, mid):
         code = str(config.get("src_lang") or "ja")
         return LANG_NAMES.get(code[:2], "the meeting language")
 
     @staticmethod
-    def _fallback_title(dt, orphan=False):
-        lang = str(config.get("src_lang") or "ja")
+    def _fallback_title(dt, orphan=False, lang=None):
+        lang = lang or config.title_language()
         stamp = f"{dt:%Y-%m-%d %H:%M}"
         if lang == "ja":
             return f"会議 {stamp}" + ("（正常終了せず）" if orphan else "")

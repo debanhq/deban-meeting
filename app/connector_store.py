@@ -288,3 +288,16 @@ def verdict(uuid: str):
     with _lock:
         found = _load()["meetings"].get(uuid)
         return dict(found["verdict"]) if found and found.get("verdict") else None
+
+
+def verdict_of(row: dict):
+    """The same, or else what the meeting's own row keeps of it, for a meeting whose
+    connection is gone."""
+    noted = verdict(row.get("uuid"))
+    if noted:
+        return noted
+    try:
+        kept = json.loads(row.get("consent_verdict") or "null")
+    except ValueError:
+        return None
+    return kept if isinstance(kept, dict) else None

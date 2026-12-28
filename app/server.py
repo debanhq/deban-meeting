@@ -263,7 +263,8 @@ def models_prepare():
 
 @app.get("/api/status")
 def status():
-    return {"app": APP_NAME, "version": APP_VERSION, "ui_lang": config.get("ui_lang"), **pipeline.snapshot()}
+    return {"app": APP_NAME, "version": APP_VERSION, "ui_lang": config.panel_language() or config.get("ui_lang"),
+            **pipeline.snapshot()}
 
 
 @app.get("/api/shell/status")
@@ -272,7 +273,7 @@ async def shell_status():
     From memory only, and not queued behind requests that wait for the database:
     a database that is failing is when the answer matters."""
     return {"state": pipeline.state, "archiving": sorted(pipeline.archiving_ids.copy()),
-            "ui_lang": config.get("ui_lang"), "unfinished": pipeline.unfinished(),
+            "ui_lang": config.panel_language() or config.get("ui_lang"), "unfinished": pipeline.unfinished(),
             "held": pipeline.recordings_waiting(), "only_in_memory": pipeline.only_in_memory()}
 
 

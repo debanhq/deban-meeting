@@ -321,7 +321,13 @@ def _open():
                 "ALTER TABLE meetings ADD COLUMN consent_via TEXT DEFAULT ''",
                 "ALTER TABLE meetings ADD COLUMN consent_by TEXT DEFAULT ''",
                 # Which connection asked: with "panel", its page said the person had agreed.
-                "ALTER TABLE meetings ADD COLUMN consent_app TEXT DEFAULT ''"):
+                "ALTER TABLE meetings ADD COLUMN consent_app TEXT DEFAULT ''",
+                # 1: asked for by the plugin of the copy it downloaded. A later connection may read it.
+                "ALTER TABLE meetings ADD COLUMN consent_copy INTEGER",
+                # How such a meeting ended, kept beyond the connection that asked for it.
+                "ALTER TABLE meetings ADD COLUMN consent_verdict TEXT",
+                # [{"at", "from", "to"}]: when it was paused. "to" is null where that is not known.
+                "ALTER TABLE meetings ADD COLUMN pauses TEXT DEFAULT ''"):
         try:
             _conn.execute(mig)
         except Exception as error:

@@ -353,7 +353,7 @@ big = [raw("POST", "/v1/pair", b"x" * (17 * 1024))[0],
 elsewhere = [raw(m, p, headers=signed())[0] for m, p in
              (("GET", "/api/status"), ("GET", "/api/history"), ("GET", "/"), ("POST", "/api/meeting/start"),
               ("GET", "http://127.0.0.1/v1/status"))]
-gone = [ask(who, "GET", "/v1/meetings")[0], ask(who, "POST", "/v1/request/" + "0" * 32 + "/cancel", {})[0],
+gone = [ask(who, "GET", "/v1/history")[0], ask(who, "POST", "/v1/request/" + "0" * 32 + "/cancel", {})[0],
         raw("DELETE", "/v1/connection", headers=sign(cid, key, "DELETE", "/v1/connection"))[0]]
 print(json.dumps([web, hosts, preflight[0], plain_preflight[0], cors, big, elsewhere, raw("GET", "/v1/status", headers=signed())[0],
                   gone, state()["connection"] is not None]))
@@ -796,7 +796,8 @@ numbers = ask(mine, "GET", "/v1/meeting/1")[0]
 print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
         status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False,
-                  "features": ["consent", "disconnect", "setup"], "ai_pending": False, "microphone": "unknown"}
+                  "features": ["consent", "disconnect", "setup", "locale", "saved_audio", "past_meetings", "pauses"],
+                  "saves_audio": False, "ai_pending": False, "microphone": "unknown"}
         self.assertEqual(out, [status, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
 
     def test_a_pause_made_in_deban_is_ended_only_there(self):

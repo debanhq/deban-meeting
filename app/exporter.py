@@ -352,6 +352,8 @@ def import_archive(src: pathlib.Path, restore_voiceprints=False) -> dict:
                 row["audio_path"] = None
                 # What happened to a recording on that computer cannot be told from here.
                 row["record_on"] = None
+                # A meeting brought in from a file is never one a connected app may come back for.
+                row["consent_copy"] = row["consent_verdict"] = None
                 new_mid = _insert_row("meetings", row)
                 mtg_map[m["id"]] = new_mid
                 umap = {}
