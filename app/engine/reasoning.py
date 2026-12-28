@@ -1,4 +1,5 @@
 import json
+import re
 import logging
 import threading
 import time
@@ -110,9 +111,29 @@ def user_name_rule():
     return USER_NAME.get(localization.language(), USER_NAME["en"]).format(names=names)
 
 
-def reply_system_prompt(instructions):
-    """Instructions of a request whose answer the user may say aloud."""
-    return "\n\n".join(part for part in (instructions, user_name_rule(), no_commitment_rule()) if part)
+# A line marked unsure was said in the meeting, by nobody knows whom: the other side out
+# of the speakers, or the user. What is promised in it is not the user's promise.
+UNSURE_LINES = {
+    "en": 'Lines marked {label} were picked up by the microphone while it could not be told whether they are the user\'s or the other side coming out of the speakers. They are part of what has been said in the meeting, but never as the user\'s words, agreement or promise: a deadline, number or demand in them is not one the user has confirmed or agreed to.',
+    "zh": '标为“{label}”的发言，是麦克风收到时无法判断是用户本人说的、还是扬声器里传出的对方声音。它们算会议里说过的话，但不能当成用户说的、答应的或承诺的：里面的期限、数字、要求，不算用户已经确认或答应。',
+    "zh-Hant": '標為「{label}」的發言，是麥克風收到時無法判斷是使用者本人說的、還是揚聲器裡傳出的對方聲音。它們算會議中說過的話，但不能當成使用者說的、答應的或承諾的：裡面的期限、數字、要求，不算使用者已經確認或答應。',
+    "ja": '「{label}」と付いた発言は、マイクが拾ったものの、利用者本人の声か、スピーカーから出た相手の声か判断できなかったものです。会議で発言されたことではありますが、利用者が述べた・引き受けた・約束したことにはしないでください。そこに出てくる期限・数値・要望は、利用者が確認した、または引き受けたことにはなりません。',
+}
+
+
+def unsure_rule(said):
+    """What to make of the lines marked unsure in `said`; empty when it has none."""
+    label = config.unsure_label()
+    if not re.search(rf"^(#-?\d+ )?{re.escape(label)}: ", said, re.MULTILINE):
+        return ""
+    return UNSURE_LINES.get(localization.language(), UNSURE_LINES["en"]).format(label=label)
+
+
+def reply_system_prompt(instructions, said=""):
+    """Instructions of a request whose answer the user may say aloud. `said` is what
+    goes with them, where it quotes the meeting."""
+    parts = (instructions, user_name_rule(), no_commitment_rule(), unsure_rule(said))
+    return "\n\n".join(part for part in parts if part)
 
 
 # Replies in other attitudes are made only where the user has a choice to make. Asked
@@ -350,7 +371,7 @@ class ReasoningEngine:
             prompt += ("\n\nA name before an honorific may be a transcription error resembling the user's name. "
                        "Use context to determine whether the user is addressed.")
         src = src_name()
-        system = reply_system_prompt(localization.localized_prompt("opportunity", _system_prompt(src), src=src))
+        system = reply_system_prompt(localization.localized_prompt("opportunity", _system_prompt(src), src=src), prompt)
         system = f"{system}\n\n{reply_kind_field()}"
         native = explain.native_language()
         limits = alert_limits()
@@ -736,7 +757,7 @@ class ReasoningEngine:
                  f"Attitudes: {spec}. Return only JSON: {{"
                  + ", ".join(f'"{style}": {{"guide": "one or two points in {out_name()}", '
                              f'"src": "spoken example in {src}, at most two sentences"}}' for style in missing) + "}")
-        sys_p = reply_system_prompt(sys_p)
+        sys_p = reply_system_prompt(sys_p, grounds)
         user_p = (f"Question: {iv['question_src'] or iv['question']}\n"
                   f"Existing ({have}) guidance: {cur.get('guide', '')}\nExisting example: {cur.get('src', '')}")
         # Without them the rule about where facts may come from would have nothing to point at.

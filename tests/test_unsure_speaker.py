@@ -11,7 +11,7 @@ PRELUDE = r"""
 import time
 import app.pipeline as module
 from app import consent, config, meetings
-from app.speakers import SELF
+from app.speakers import SELF, UNSURE
 pipeline._capture_says_whether_confirmed = lambda: True
 
 def capture(word): pipeline.sound_note(pipeline.meeting_id, word)
@@ -176,6 +176,94 @@ print(json.dumps([new.get("unsure"), new["name"], new["named"], rows(), len(made
         unsure, name, named, lines, made, label = out
         self.assertEqual((unsure, name, named, made), (True, label, False, 0))
         self.assertEqual(lines, [["これは分ける前の", 0, 1], ["長い発言になります", 0, 1]])
+
+    def test_a_suggested_reply_is_told_that_an_unsure_line_is_not_the_users(self):
+        out = self.run_app("""
+def model(system, user, **kw):
+    if kw.get("role") in ("opportunity", "answer"):     # an explanation in another language is asked for apart
+        asked.append(system)
+    return dict(answer)
+pipeline.llm.chat_json = model
+type(pipeline.llm).available = property(lambda self: True)
+answer = {"type": "RESPOND", "confidence": 0.95, "question": "q", "reply_src": "はい。", "why": "w", "reply_kind": "opinion",
+          "stance": "positive", "positive": {"src": "a"}, "neutral": {"src": "b"}, "negative": {"src": "c"}}
+asked = []
+begin()
+mid = pipeline.meeting_id
+def alert(tail, spk):
+    asked.clear()
+    pipeline.reasoning.reset_meeting()
+    ev = pipeline.reasoning.evaluate(mid, 1, "金曜までに出せますか", spk, tail, [], lane="name")
+    pipeline.reasoning.expand_stances(ev["iv_id"])
+    return list(asked)
+out = {}
+for ui in ("ja", "zh", "zh-Hant", "en"):
+    config.update({"ui_lang": ui})
+    label = config.unsure_label()
+    other = "#1 " + pipeline.disp(5) + ": よろしくお願いします"
+    out[ui] = {"label": label,
+               "tail": alert(["#2 " + label + ": 金曜までに出します", other], 5),
+               "trigger": alert([other], UNSURE),
+               "temporary": alert(["#-3 " + label + ": 金曜までに出します"], 5),
+               "none": alert([other, "#4 " + pipeline.disp(5) + ": " + label + ": と書いてあります"], 5)}
+print(json.dumps(out))
+""")
+        must = {"ja": "引き受けた・約束したことにはしないでください", "zh": "不能当成用户说的、答应的或承诺的",
+                "zh-Hant": "不能當成使用者說的、答應的或承諾的", "en": "never as the user's words, agreement or promise"}
+        for ui, got in out.items():
+            for case in ("tail", "trigger", "temporary"):
+                self.assertEqual(len(got[case]), 2, (ui, case))     # the alert, then the other attitudes
+                for system in got[case]:
+                    self.assertIn(must[ui], system, (ui, case))
+                    self.assertIn(got["label"], system, (ui, case))
+            for system in got["none"]:
+                self.assertNotIn(must[ui], system, ui)
+
+    def test_a_question_about_the_meeting_is_told_too(self):
+        out = self.run_app("""
+config.update({"ui_lang": "ja"})
+asked = []
+pipeline.llm.chat = lambda system, user, *a, **kw: (asked.append(system), "答え")[1]
+type(pipeline.llm).available = property(lambda self: True)
+begin()
+mid = pipeline.meeting_id
+confirmed()
+time.sleep(0.02)
+mine("私は議事録を送ります")
+client.post(f"/api/meeting/{mid}/ask", json={"question": "何を約束しましたか"})
+confirmed(False)
+mine("金曜までに資料を出します")
+client.post(f"/api/meeting/{mid}/ask", json={"question": "何を約束しましたか"})
+print(json.dumps(asked))
+""")
+        self.assertNotIn("話者不明", out[0])
+        self.assertIn("話者不明", out[1])
+        self.assertIn("Never take them as what the user said, decided or promised", out[1])
+
+    def test_no_memory_of_the_users_is_made_from_an_unsure_line(self):
+        out = self.run_app("""
+from app import memory
+config.update({"ui_lang": "ja", "my_names": ["花子"]})
+begin()
+mine("花子さん、見積もりは金曜までにお願いします")
+confirmed()
+time.sleep(0.02)
+mine("私が議事録を金曜までに送ります")
+mid = pipeline.meeting_id
+ids = [r["id"] for r in db.query("SELECT id FROM utterances WHERE meeting_id=? ORDER BY id", (mid,))]
+read = []
+class Model:
+    available = True
+    def chat_json(self, system, user, **kw):
+        read.append(user)
+        return {"facts": [{"uid": i, "kind": "commit", "text": "約束 %d" % i} for i in ids]}
+memory.extract_from_meeting(mid, Model(), "Japanese", self_names=["花子"], todos=[
+    {"text": "花子さんが見積もりを出す", "uid": ids[0]},
+    {"text": "花子さんが会場を予約する", "uid": ids[1]}])
+kept = [[r["utterance_id"] == ids[0], r["kind"]] for r in db.query("SELECT utterance_id, kind FROM my_facts ORDER BY id")]
+print(json.dumps([kept, "見積もり" in read[0]]))
+""")
+        self.assertEqual(out, [[[False, "commit"], [False, "todo"]], False])
 
 
 if __name__ == "__main__":

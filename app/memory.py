@@ -91,8 +91,10 @@ def extract_from_meeting(mid, llm, src_name, todos=None, self_names=()):
                                    "created_at": _now(), "expires_at": exp, "people": people})
             n += 1
     names = [s for s in (self_names or []) if s]
+    # Nobody knows who said these, so what came of them is not put down as the user's.
+    unsure = {r["id"] for r in db.query("SELECT id FROM utterances WHERE meeting_id=? AND unsure=1", (mid,))}
     for t in (todos or []):
-        if not isinstance(t, dict) or t.get("bare"):  # a memory needs a source
+        if not isinstance(t, dict) or t.get("bare") or t.get("uid") in unsure:  # a memory needs a source
             continue
         owner = str(t.get("owner", "") or "").lower()
         text = str(t.get("text", "")).strip()
