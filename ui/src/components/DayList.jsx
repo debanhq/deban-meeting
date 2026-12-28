@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import { isImeKey } from '../keyboard.js'
 import { T } from '../i18n.js'
 import { IcEdit, IcWave, IcX } from './Icons.jsx'
-import { byDay, dateLocale, dayGroups, dayLabel, listTitle, onDay, sortMeetings } from '../days.js'
+import { byDay, dateLocale, dayGroups, dayLabel, listTitle, onDay, shortDate, sortMeetings } from '../days.js'
 
 export function fmtDur(sec) {
   const m = Math.round((sec || 0) / 60)
@@ -69,8 +69,7 @@ export default function DayList({ meetings, sort = 'newest', day = null, month =
   const row = (m, when) => <MeetingRow key={m.id} m={m} when={when} on={selectedId === m.id} onOpen={onOpen}
                                        onStar={onStar} onRename={onRename} onDelete={onDelete} />
   if (!byDay(sort)) {
-    const date = new Intl.DateTimeFormat(dateLocale(lang), { month: 'numeric', day: 'numeric' })
-    return <>{sorted.map((m) => row(m, `${date.format(new Date(m.started_at * 1000))} ${clockOf(m.started_at, lang)}`))}</>
+    return <>{sorted.map((m) => row(m, `${shortDate(m.started_at, lang)} ${clockOf(m.started_at, lang)}`))}</>
   }
   return <>{dayGroups(sorted).map((g) => (
     <Fragment key={g.day}><DayHead day={g.day} lang={lang} month={month} />{g.meetings.map((m) => row(m, clockOf(m.started_at, lang)))}</Fragment>

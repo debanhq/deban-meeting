@@ -6,9 +6,9 @@ export const thisMonth = () => { const now = new Date(); return new Date(now.get
 
 // A month with a dot under each day that has a meeting. `selected` is the one day
 // chosen, or null; choosing it again, or the small icon, goes back to null, which shows
-// as today. Everything, the month shown too (its first day), comes in as props, so any
-// page can hold it.
-export default function MonthCalendar({ lang, meetings, month: first, onMonth, selected, onSelect }) {
+// as today, or as no day at all while a search is on. Everything, the month shown too
+// (its first day), comes in as props, so any page can hold it.
+export default function MonthCalendar({ lang, meetings, month: first, onMonth, selected, onSelect, searching }) {
   const locale = dateLocale(lang)
   const year = first.getFullYear()
   const month = first.getMonth()
@@ -17,7 +17,7 @@ export default function MonthCalendar({ lang, meetings, month: first, onMonth, s
   const length = new Date(year, month + 1, 0).getDate()
   const weeks = Math.ceil((blanks + length) / 7)
   const today = dayKey(new Date())
-  const chosen = selected || today
+  const chosen = searching ? null : selected || today
   const sunday = new Date(2023, 0, 1)  // any Sunday, for the names of the days of the week
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'narrow' })
   const full = new Intl.DateTimeFormat(locale, { dateStyle: 'full' })

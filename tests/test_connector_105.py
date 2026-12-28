@@ -104,6 +104,31 @@ print(json.dumps([got["state"], got["pauses"], rows]))
 
 
 class KeptSoundTests(Test105):
+    def test_the_windows_choice_for_one_meeting_leaves_the_setting_the_plugin_reads(self):
+        out = self.run_copy("""
+me = pair()
+kept = lambda: [config.get("record_audio"), ask(me, "GET", "/v1/status")[1]["saves_audio"]]
+def in_window(record):
+    mid = window.post("/api/meeting/start", json={"record": record, "consent": True}).json()["meeting_id"]
+    chosen = pipeline.cur_record
+    window.post("/api/meeting/end")
+    while pipeline.archiving_ids: time.sleep(.05)
+    return chosen
+def by_plugin():
+    one = start(me)
+    saved = view(me, one)[1]["saves_audio"]
+    end(me, one)
+    return saved
+out = {"on_once": in_window(True), "after": kept(), "plugin": by_plugin()}
+ask(me, "POST", "/v1/setup/saves_audio", {"on": True})
+out["off_once"] = in_window(False)
+out["remembered"] = kept()
+out["plugin_again"] = by_plugin()
+print(json.dumps(out))
+""")
+        self.assertEqual(out, {"on_once": True, "after": [False, False], "plugin": False,
+                               "off_once": False, "remembered": [True, True], "plugin_again": True})
+
     def test_the_switch_is_decks_own_setting_and_changes_the_next_meeting_only(self):
         out = self.run_copy("""
 me = pair()

@@ -3,7 +3,7 @@
 process.env.TZ = 'America/New_York'  // a zone with clock changes
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { byDay, dayGroups, dayKey, dayLabel, dayOf, dayRange, listTitle, onDay, searchRange, sortMeetings, tally } from '../ui/src/days.js'
+import { byDay, dayGroups, dayKey, dayLabel, dayOf, listTitle, onDay, shortDate, sortMeetings, tally } from '../ui/src/days.js'
 
 const at = (...parts) => new Date(...parts).getTime() / 1000
 const meeting = (id, started_at, more = {}) => ({ id, started_at, duration: 60, utterances: 1, ...more })
@@ -16,22 +16,10 @@ test('a meeting belongs to the local day it began', () => {
   assert.deepEqual(tally(list, (day) => day.startsWith('2026-01')), [3, 3])
 })
 
-test('a day with a clock change is asked for whole', () => {
-  for (const [key, hours] of [['2026-03-08', 23], ['2026-11-01', 25], ['2026-12-31', 24]]) {
-    const [from, to] = dayRange(key)
-    assert.equal((to - from) / 3600, hours, key)
-    assert.equal(dayKey(new Date(from * 1000)), key)
-    assert.equal(dayOf(to - 1), key)
-    assert.notEqual(dayOf(to), key)
-  }
-})
-
-test('a chosen day lists that day alone, and a search looks at the same', () => {
+test('a chosen day lists that day alone', () => {
   const list = [meeting(1, at(2026, 0, 4, 9)), meeting(2, at(2026, 0, 5, 23, 59)), meeting(3, at(2026, 0, 6, 0, 0))]
   assert.deepEqual(onDay(list, null).map((m) => m.id), [1, 2, 3])
   assert.deepEqual(onDay(list, '2026-01-05').map((m) => m.id), [2])
-  assert.deepEqual(searchRange(null), [null, null])
-  assert.deepEqual(searchRange('2026-01-05'), [at(2026, 0, 5), at(2026, 0, 6)])
 })
 
 test('a day is headed by its day alone, with the month when the calendar shows another', () => {
@@ -40,7 +28,21 @@ test('a day is headed by its day alone, with the month when the calendar shows a
     ['29日 周二', '29日 週二', '29日(火)', 'Tue 29'])
   assert.deepEqual(['zh', 'ja', 'en'].map((lang) => dayLabel('2026-11-30', lang, '2026-12', now)),
     ['11月30日 周一', '11月30日(月)', 'Mon, Nov 30'])
-  assert.match(dayLabel('2025-12-31', 'zh', '2026-12', now), /^2025年12月31日/)
+})
+
+test('a day of another year is a whole date, the month with it even where the calendar shows it', () => {
+  const now = new Date(2026, 11, 29)
+  for (const shown of ['2025-12', '2026-12', null]) {
+    assert.deepEqual(['zh', 'zh-Hant', 'ja', 'en'].map((lang) => dayLabel('2025-12-22', lang, shown, now)),
+      ['2025年12月22日 周一', '2025年12月22日 週一', '2025年12月22日(月)', 'Mon, Dec 22, 2025'], String(shown))
+  }
+})
+
+test('a row without a day heading says the year of an earlier one', () => {
+  const now = new Date(2026, 11, 29)
+  const langs = ['zh', 'zh-Hant', 'ja', 'en']
+  assert.deepEqual(langs.map((lang) => shortDate(at(2025, 11, 22, 10), lang, now)), ['2025/12/22', '2025/12/22', '2025/12/22', '12/22/2025'])
+  assert.deepEqual(langs.map((lang) => shortDate(at(2026, 11, 22, 10), lang, now)), ['12/22', '12/22', '12/22', '12/22'])
 })
 
 test('within days a starred meeting keeps its place; the other orders put it first', () => {

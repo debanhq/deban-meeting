@@ -13,6 +13,7 @@ import { pick } from '../components/InterventionCard.jsx'
 import { micMessage, needsProxyNote, openAiSettings } from '../liveStatus.js'
 import { macBridge } from '../macShell.js'
 import { isDefaultTitle } from '../days.js'
+import { meetingSeconds } from '../pauseLines.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
@@ -61,7 +62,8 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
   useTranslateEnabled()
   const [, tick] = useState(0)
   const elapsedRef = useRef(0)
-  if (mode === 'recording' && startedAt) elapsedRef.current = Date.now() / 1000 - startedAt
+  const seconds = meetingSeconds(mode, startedAt, pauses, Date.now() / 1000)
+  if (seconds !== null) elapsedRef.current = seconds
   const [attached, setAttached] = useState([])
   const [docView, setDocView] = useState(null)
   const [roster, setRoster] = useState({ participants: [], anons: [], unknown: 0 })

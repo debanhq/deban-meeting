@@ -4,7 +4,7 @@
 
 **One page for your meetings**
 
-- The home screen and History are now one page: a calendar and the **Record** button on the left, your meetings on the right, grouped by day. Days with a meeting have a dot. Press a day to see only that day, and press it again to see everything; a search then looks only in that day.
+- The home screen and History are now one page: a calendar and the **Record** button on the left, your meetings on the right, grouped by day. Days with a meeting have a dot. Press a day to see only that day, and press it again to see everything. A search always looks through all meetings; clear it to come back to the day you had chosen.
 - In the lists by date, starred meetings keep their place in their day instead of going to the top. The star is still shown.
 - The side bar is a column of icons, and much of the explanatory text is gone. Before a meeting, participants, documents, languages and sound are behind four buttons under **Record**.
 - The window can be made narrow, to sit beside a meeting: the side bar and the topics column are put away and can be opened again, and the captions keep the room.
@@ -24,6 +24,9 @@
 
 **Fixes**
 
+- The sound button before a meeting now applies to that meeting only. Before, it also changed what later meetings do; that is now set in Settings. The switch on the Orca plugin’s page works as before.
+- Deleting a meeting, person or document now says that it goes to Recently deleted and can be restored for 30 days. Where something is deleted for good, such as a single line of a transcript, it says that it cannot be undone.
+- A paused meeting keeps showing its time when you leave its page and come back, instead of 00:00:00.
 - Documents selected for a meeting are now used in Japanese and Chinese meetings, and the excerpt sent is the part that matches what is being said. Matching is still weak when the document and the meeting are in different languages, including Simplified against Traditional Chinese, or use different words for the same thing.
 - Subtitle credits that the speech model made up when nobody was speaking (such as 字幕by…) are no longer shown.
 - The interface language you choose is now kept after you quit the Mac or Windows app. If it was reset before, choose it once more.

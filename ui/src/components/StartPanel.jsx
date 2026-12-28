@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { isImeKey } from '../keyboard.js'
-import { T } from '../i18n.js'
+import { T, getUiLang } from '../i18n.js'
 import { api, post, upload, uploadErrorKey } from '../api.js'
 import { memberTip } from './splitFlow.js'
 import { IcUpload, IcDoc, IcX, IcUsers, IcLanguage, IcWave } from './Icons.jsx'
 import { modal } from './Modal.jsx'
 import PrioBadge from './PrioBadge.jsx'
 import { needsProxyNote } from '../liveStatus.js'
-import { listTitle } from '../days.js'
+import { listTitle, shortDate } from '../days.js'
 
 // A meeting's title on a small label: without the time it may begin with.
 const shortTitle = (title) => listTitle({ title, title_by: /^\d{4}-/.test(title) ? 'auto' : '' })
@@ -36,10 +36,6 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     if (patch.out_lang) setOutLang(patch.out_lang)
     post('/settings', patch)
   }
-  const saveRecordDefault = (value) => {
-    setRecord(value)
-    post('/settings', { record_audio: value })
-  }
   const saveTranslateDefault = (value) => {
     setTranslate(value)
     post('/settings', { translate_default: value })
@@ -56,11 +52,20 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
   const [prev, setPrev] = useState(null)
   const [suggested, setSuggested] = useState(null)
   const fileRef = useRef(null)
+  // Whether sound is kept is chosen here for the next meeting alone; this panel is made
+  // anew after it, with the setting's choice again. The setting itself is changed in Settings
+  // (and by the Orca plugin), and a change there shows here too.
+  const setting = useRef(false)
   useEffect(() => {
-    api('/settings').then((c) => setRecord(!!(c || {}).record_audio))
+    const follow = (value) => {
+      // The service repeats the setting whenever any setting is saved: only a change counts.
+      if (!!value === setting.current) return
+      setting.current = !!value
+      setRecord(!!value)
+    }
+    api('/settings').then((c) => follow((c || {}).record_audio))
     api('/speakers').then((l) => setPeople(l || []))
-    // What it says must be what the meeting will do, whoever changed the setting.
-    const changed = ({ detail }) => { if ('record_audio' in detail) setRecord(!!detail.record_audio) }
+    const changed = ({ detail }) => { if ('record_audio' in detail) follow(detail.record_audio) }
     window.addEventListener('deban-settings', changed)
     return () => window.removeEventListener('deban-settings', changed)
   }, [])
@@ -213,7 +218,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
             ) : suggested ? (
               <button type="button" className="ctx-chip add prev-chip" onClick={() => pickPrev(suggested.id)}
                       aria-label={T('prevSuggest', suggested.title || `#${suggested.id}`, new Date(suggested.started_at * 1000).toLocaleDateString())}>
-                ↩ {suggested.title ? shortTitle(suggested.title) : `#${suggested.id}`} {new Date(suggested.started_at * 1000).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
+                ↩ {suggested.title ? shortTitle(suggested.title) : `#${suggested.id}`} {shortDate(suggested.started_at, getUiLang())}
               </button>
             ) : null}
             {prevId || suggested
@@ -272,7 +277,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
       )}
       {open === 'sound' && (
         <div className="opt-pop" role="group" aria-label={T('recordThis')}>
-          {onOff(T('recordThis'), record, saveRecordDefault, false, 'meeting-record-row')}
+          {onOff(T('recordThis'), record, setRecord, false, 'meeting-record-row')}
           {onOff(T('micEnabled'), mic, setMic)}
         </div>
       )}

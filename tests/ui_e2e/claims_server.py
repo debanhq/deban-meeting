@@ -52,6 +52,13 @@ with wave.open(str(audio), "wb") as w:
 db.insert("audio_segments", {"meeting_id": meeting, "path": str(audio), "start_off": 0, "duration": 30})
 db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (str(audio), meeting))
 
+if os.environ.get("E2E_LAST_YEAR"):  # walkthrough_e2e.mjs: something to find in another year
+    then = db.now() - 370 * 86400
+    old = db.insert("meetings", {"title": "去年の棚卸し", "title_by": "user", "started_at": then, "created_at": then,
+                                 "status": "done", "duration": 60})
+    db.insert("utterances", {"meeting_id": old, "speaker_id": person, "start_time": 1.0, "end_time": 5.0,
+                             "ts": then + 1, "text": "倉庫の鍵は受付にあります"})
+
 pipeline.ready = True
 pipeline.asr.engine = object()
 # An ended meeting is only written once this has run; stopping the server waits for that.
