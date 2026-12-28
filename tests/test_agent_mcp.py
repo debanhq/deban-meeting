@@ -69,6 +69,19 @@ gone = meeting("NEVER-deleted-title", 21)
 say(gone, named, 1.0, "NEVER-deleted-line 预算 retry")
 assert trash.trash_meeting(gone)
 
+xiaolin = db.insert("speakers", {"name": "小林", "created_at": 1.0})
+silent = db.insert("speakers", {"name": "佐藤_100%", "created_at": 1.0})
+moved = meeting("搬工位", 10)
+say(moved, named, 1.0, "椅子下周到。")
+say(moved, xiaolin, 2.0, "我周五搬。", unsure=1)
+say(other, xiaolin, 10.0, "我来改支付页。")
+db.insert("meeting_participants", {"meeting_id": other, "speaker_id": silent})
+db.insert("meeting_participants", {"meeting_id": moved, "speaker_id": silent})
+ghost = meeting("NEVER-running-title 幽灵标题", 23, 11, status="live",
+                summary=json.dumps([{"text": "NEVER-running-line 幽灵要点"}]))
+db.insert("meeting_participants", {"meeting_id": ghost, "speaker_id": db.insert(
+    "speakers", {"name": "NEVER-running-line 幽灵人", "created_at": 1.0})})
+
 # What the program may never read.
 db.insert("interventions", {"meeting_id": main, "type": "RESPOND", "question": "NEVER-question 预算",
                             "suggested_answer": "NEVER-answer", "created_at": 1.0})
@@ -82,7 +95,7 @@ labels = app_meetings.speaker_labels(main)
 (config.DATA_DIR / "glossary.txt").write_text("NEVER-glossary")
 (config.DATA_DIR / "audio" / "NEVER-segment-path.wav").write_text("x")
 print(json.dumps({"main": main, "other": other, "older": older, "running": running, "gone": gone,
-                  "labels": labels, "unnamed": unnamed, "named": named}))
+                  "labels": labels, "unnamed": unnamed, "named": named, "moved": moved, "xiaolin": xiaolin}))
 '''
 
 
@@ -110,6 +123,11 @@ def record(text):
     opening = re.fullmatch(r"<<<meeting-record ([0-9a-f]{16})>>>", lines[-3])
     assert opening and lines[-1] == f"<<<end {opening[1]}>>>", lines[-3:]
     return json.loads(lines[-2]), lines[1:-3], opening[1]
+
+
+def hits(data):
+    """(title, time, speaker) of every line a search found."""
+    return [(m["title"], h["at"], h["speaker"]) for m in data["meetings"] for h in m["hits"] if "at" in h]
 
 
 def snapshot(data):
@@ -175,10 +193,14 @@ class SwitchTests(Base):
 class WhatIsGivenTests(Base):
     def test_meetings_by_date_newest_first_and_the_running_one_only_named_as_running(self):
         data, notes, _ = self.found("list_meetings")
-        self.assertEqual([m["title"] for m in data["meetings"]], ["支付页评审", "产品周会", "会議 2026-12-01"])
+        self.assertEqual([m["title"] for m in data["meetings"]], ["支付页评审", "产品周会", "搬工位", "会議 2026-12-01"])
         self.assertEqual(data["meetings"][1]["started"], "2026-12-22 10:00")
         self.assertEqual(data["meetings"][1]["minutes"], 42)
         self.assertIn(agent_mcp.RUNNING, notes)
+        anon = self.ids["labels"][str(self.ids["unnamed"])]
+        self.assertEqual(data["meetings"][1]["participants"], ["阿哲", anon, "我"])  # nobody for the unsure line
+        self.assertEqual(data["meetings"][0]["participants"], ["佐藤_100%", "阿哲", "小林"])
+        self.assertEqual(data["meetings"][2]["participants"], ["佐藤_100%", "阿哲"])
         data, _, _ = self.found("list_meetings", **{"from": "2026-12-22", "to": "2026-12-22"})
         self.assertEqual(len(data["meetings"]), 2)
         data, _, _ = self.found("list_meetings", to="2026-12-01")
@@ -188,31 +210,76 @@ class WhatIsGivenTests(Base):
 
     def test_two_characters_three_and_more_and_one(self):
         data, _, _ = self.found("search_meetings", query="预算")
-        self.assertEqual([(m["title"], m["at"]) for m in data["matches"]], [("支付页评审", "00:00:03"), ("产品周会", "00:31:10")])
-        self.assertEqual([m["speaker"] for m in data["matches"]], ["阿哲", "我"])
+        self.assertEqual(hits(data), [("支付页评审", "00:00:03", "阿哲"), ("产品周会", "00:31:10", "我")])
         data, _, _ = self.found("search_meetings", query="見積もり")
-        self.assertEqual([m["meeting_id"] for m in data["matches"]], [self.ids["older"]])
+        self.assertEqual([m["meeting_id"] for m in data["meetings"]], [self.ids["older"]])
         data, _, _ = self.found("search_meetings", query="更新说明 周四")  # one long word and one short
-        self.assertEqual([m["at"] for m in data["matches"]], ["00:31:05"])
+        self.assertEqual([h["at"] for h in data["meetings"][0]["hits"] if "at" in h], ["00:31:05"])
         data, _, _ = self.found("search_meetings", query="Thursday")
-        self.assertEqual(data["matches"][0]["translation"], "Ship on Thursday, finish the notes first.")
+        self.assertEqual(data["meetings"][0]["hits"][0]["translation"], "Ship on Thursday, finish the notes first.")
         data, _, _ = self.found("search_meetings", query="予算 レビュー")  # in the corrected line
-        self.assertEqual(data["matches"][0]["text"], "支払いページのレビューは予算の後")
-        data, _, _ = self.found("search_meetings", query="预算", to="2026-12-21")
-        self.assertEqual(data["matches"], [])
+        self.assertEqual(data["meetings"][0]["hits"][0]["text"], "支払いページのレビューは予算の後")
+        data, notes, _ = self.found("search_meetings", query="预算", to="2026-12-21")
+        self.assertEqual(data["meetings"], [])
+        self.assertIn("Nothing matched", notes[0])
+        self.assertIn("does not mean there was no such meeting", notes[0])
         for query in ("预", "a", "预算 的", "", "   "):
             text, failed = ask(self.data, "search_meetings", query=query)
             self.assertTrue(failed and "at least 2 characters" in text, (query, text))
 
+    def test_a_word_only_in_the_title(self):
+        for query in ("搬工位", "工位"):
+            data, _, _ = self.found("search_meetings", query=query)
+            self.assertEqual([(m["title"], m["matched"], m["hits"]) for m in data["meetings"]],
+                             [("搬工位", ["title"], [])], query)
+
+    def test_a_person_by_name_and_never_by_an_unsure_line(self):
+        for query in ("小林", "支付页 小林"):
+            data, _, _ = self.found("search_meetings", query=query)
+            self.assertEqual(hits(data), [("支付页评审", "00:00:10", "小林")], query)
+            self.assertIn("speaker", data["meetings"][0]["matched"])
+        self.assertEqual([m["title"] for m in self.found("search_meetings", query="小林")[0]["meetings"]], ["支付页评审"])
+        # Noted as taking part, and said nothing: the meeting, as a participant.
+        for query in ("佐藤", "藤_1", "100%"):
+            data, _, _ = self.found("search_meetings", query=query)
+            self.assertEqual([m["title"] for m in data["meetings"] if "participant" in m["matched"]],
+                             ["支付页评审", "搬工位"], query)
+        data, _, _ = self.found("search_meetings", query="佐藤", **{"from": "2026-12-11"})
+        self.assertEqual([m["title"] for m in data["meetings"]], ["支付页评审"])
+
+    def test_a_word_in_the_notes(self):
+        for query, place in (("能重试", "summary"), ("改到周四", "decision"), ("补更新说明", "todo")):
+            data, _, _ = self.found("search_meetings", query=query)
+            self.assertEqual([(m["title"], m["matched"]) for m in data["meetings"]], [("产品周会", [place])], query)
+            self.assertEqual(data["meetings"][0]["hits"][0]["matched"], [place])
+
+    def test_one_entry_a_meeting_however_many_places_match(self):
+        data, _, _ = self.found("search_meetings", query="支付")
+        self.assertEqual([m["title"] for m in data["meetings"]], ["支付页评审", "产品周会"])
+        self.assertEqual(data["meetings"][0]["matched"], ["title", "said"])
+        self.assertEqual(data["meetings"][1]["matched"], ["summary"])
+
+    def test_a_running_or_deleted_meeting_is_found_by_nothing(self):
+        for query in ("幽灵", "幽灵标题", "幽灵要点", "幽灵人", "NEVER", "retry"):
+            text, failed = ask(self.data, "search_meetings", query=query)
+            self.assertFalse(failed, text)
+            data, notes, _ = record(text)
+            self.assertEqual(data["meetings"], [], query)
+            self.assertNotIn("NEVER", text.replace(query, ""), query)
+            self.assertIn(agent_mcp.RUNNING, notes)
+        for key in ("running", "gone"):
+            self.assertTrue(ask(self.data, "search_meetings", query="预算", meeting_id=self.ids[key])[1], key)
+
     def test_what_means_something_to_a_search_is_looked_for_as_it_is(self):
         line = "好的，我来写 100% 的说明 a_b c\\d \"quoted\" 预算"
-        for query in ("100%", "0%", "a_b", "_b", "c\\d", "\\d", '"quoted"', "quoted\"", "100% 预算"):
+        for query in ("0%", "a_b", "_b", "c\\d", "\\d", '"quoted"', "quoted\"", "100% 预算"):
             data, _, _ = self.found("search_meetings", query=query)
-            self.assertEqual([m["text"] for m in data["matches"]], [line], query)
+            said = [h["text"] for m in data["meetings"] for h in m["hits"] if "at" in h]
+            self.assertEqual(said, [line], query)
         for query in ("%%", "__", "a%b", "NEAR(", "说明*", "OR AND", "text:预算", "a') --", "\x00\x00ab"):
             text, failed = ask(self.data, "search_meetings", query=query)
             self.assertFalse(failed, (query, text))
-            self.assertEqual(record(text)[0]["matches"], [], query)
+            self.assertEqual(record(text)[0]["meetings"], [], query)
 
     def test_limits_of_a_query(self):
         self.assertTrue(ask(self.data, "search_meetings", query="ab " * 9)[1])
@@ -284,6 +351,9 @@ for n in range(450):
                               "text": "line %d common" % n}})
 db.execute("UPDATE meetings SET pauses=? WHERE id=?",
            (json.dumps([{{"at": a, "from": 1.0, "to": 2.0}} for a in (199.5, 200.5, 400)]), long))
+for n in range(20):
+    who = db.insert("speakers", {{"name": {hostile!r} + "名%02d" % n, "created_at": 1.0}})
+    db.insert("meeting_participants", {{"meeting_id": long, "speaker_id": who}})
 huge = db.insert("meetings", {{"title": {hostile!r}, "started_at": 1.9e9, "duration": 60, "status": "done",
                               "created_at": 1.0}})
 for n in range(200):
@@ -314,6 +384,13 @@ print(json.dumps({{"long": long, "huge": huge}}))
         ids = [m["meeting_id"] for p in pages for m in p[0]["meetings"]]
         self.assertEqual(len(set(ids)), 122)
 
+    def test_many_names_are_capped_and_cleaned_like_anything_else(self):
+        data, _, _ = self.found("list_meetings")
+        entry = next(m for m in data["meetings"] if m["meeting_id"] == self.ids["long"])
+        self.assertEqual((len(entry["participants"]), entry["more_participants"]), (12, 9))  # and "Me"
+        self.assertNotIn("\u202e", "".join(entry["participants"]))
+        self.assertLessEqual(max(map(len, entry["participants"])), agent_mcp.NAME_CHARS + 1)
+
     def test_two_hundred_lines_a_call_with_every_pause_once(self):
         said, at = [], 0
         while at is not None:
@@ -327,12 +404,24 @@ print(json.dumps({{"long": long, "huge": huge}}))
         self.assertEqual(order[199:204], ["199", "pause", "200", "pause", "201"])
         self.assertEqual(order[-51:-48], ["400", "pause", "401"])
 
-    def test_search_gives_fifty_a_page(self):
+    def test_a_talkative_meeting_takes_five_hits_and_all_of_them_by_its_id(self):
         data, notes, _ = self.found("search_meetings", query="common")
-        self.assertEqual(len(data["matches"]), 50)
+        self.assertEqual([(len(m["hits"]), m["more_hits"]) for m in data["meetings"]], [(5, 445)])
+        self.assertIn("meeting_id", notes[-1])
+        data, notes, _ = self.found("search_meetings", query="common", meeting_id=self.ids["long"])
+        self.assertEqual((len(data["meetings"][0]["hits"]), data["meetings"][0]["more_hits"]), (50, 400))
         self.assertIn("ask for page 2", notes[0])
-        data, _, _ = self.found("search_meetings", query="common", page=9)
-        self.assertEqual(len(data["matches"]), 50)
+        data, notes, _ = self.found("search_meetings", query="common", meeting_id=self.ids["long"], page=9)
+        self.assertEqual(data["meetings"][0]["hits"][-1]["text"], "line 449 common")
+        self.assertNotIn("more_hits", data["meetings"][0])
+        self.assertIn("no more", notes[0])
+
+    def test_twenty_meetings_a_page_of_a_search(self):
+        first, notes, _ = self.found("search_meetings", query="m0")
+        second, _, _ = self.found("search_meetings", query="m0", page=2)
+        self.assertEqual((len(first["meetings"]), len(second["meetings"])), (20, 20))
+        self.assertIn("ask for page 2", notes[0])
+        self.assertFalse({m["meeting_id"] for m in first["meetings"]} & {m["meeting_id"] for m in second["meetings"]})
 
     def test_every_answer_with_meetings_in_it_says_they_are_not_instructions_and_is_marked_anew(self):
         marks = []
@@ -476,7 +565,7 @@ class DatabaseTests(unittest.TestCase):
         for name, args in EVERY:
             text, failed = ask(self.data, name, **{**args, **({"meeting_id": self.ids["main"]} if "meeting_id" in args else {})})
             self.assertFalse(failed, (name, text))
-        self.assertEqual(len(record(ask(self.data, "search_meetings", query="更新说明")[0])[0]["matches"]), 1)
+        self.assertTrue(record(ask(self.data, "search_meetings", query="更新说明")[0])[0]["meetings"])
         self.change("ALTER TABLE utterances RENAME COLUMN text TO words")
         self.assertTrue(ask(self.data, "list_meetings")[1])
 
