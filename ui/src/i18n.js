@@ -462,23 +462,37 @@ export function onLangChange(fn) {
   listeners.add(fn)
   return () => listeners.delete(fn)
 }
-export function getUiLang() { return lang }
+// The language of the plugin's panel, in the copy of Deban the plugin downloaded: shown
+// instead of the person's, and never written down as theirs. Empty everywhere else.
+let panel = ''
+let known = false  // whether the service has said which holds
+export function getUiLang() { return panel || lang }
 function syncServerLang(l) {
   try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_lang: l }) }).catch(() => {}) } catch {}
+}
+export function setPanelLang(l) {
+  const next = I18N[l] ? l : ''
+  const was = panel
+  if (known && next === was) return
+  known = true
+  panel = next
+  // Told to the service only where it is the person's own that holds.
+  if (!panel) syncServerLang(lang)
+  if (next !== was) listeners.forEach((fn) => fn(getUiLang()))
 }
 export function setUiLang(l) {
   lang = I18N[l] ? l : 'zh'
   try { localStorage.setItem('mc_ui', lang) } catch {}
   if (lang === 'zh-Hant') ensureTraditionalConverter()
   syncServerLang(lang)
-  listeners.forEach((fn) => fn(lang))
+  listeners.forEach((fn) => fn(getUiLang()))
 }
-syncServerLang(lang)
 export function T(key, ...args) {
+  const shown = getUiLang()
   // Written-out Traditional Chinese wins over character conversion.
-  const own = lang === 'zh-Hant' ? CONSENT_STRINGS['zh-Hant'][key] ?? EXPLAIN_STRINGS['zh-Hant'][key] ?? CAPTURE_STRINGS['zh-Hant'][key] ?? STATUS_STRINGS['zh-Hant'][key] : undefined
+  const own = shown === 'zh-Hant' ? CONSENT_STRINGS['zh-Hant'][key] ?? EXPLAIN_STRINGS['zh-Hant'][key] ?? CAPTURE_STRINGS['zh-Hant'][key] ?? STATUS_STRINGS['zh-Hant'][key] : undefined
   if (own !== undefined) return named(typeof own === 'function' ? own(...args) : own)
-  const v = I18N[lang][key] ?? I18N.zh[key] ?? key
+  const v = I18N[shown][key] ?? I18N.zh[key] ?? key
   const text = typeof v === 'function' ? v(...args) : v
-  return named(lang === 'zh-Hant' && toTraditional && typeof text === 'string' ? toTraditional(text) : text)
+  return named(shown === 'zh-Hant' && toTraditional && typeof text === 'string' ? toTraditional(text) : text)
 }

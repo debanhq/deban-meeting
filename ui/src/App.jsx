@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { appName } from './appName.js'
 import { isImeKey } from './keyboard.js'
-import { T, getUiLang, onLangChange } from './i18n.js'
+import { T, getUiLang, onLangChange, setPanelLang } from './i18n.js'
 import { connectorText } from './connectorStrings.js'
 import { api, post } from './api.js'
 import { authFetch, events, onRefused } from './auth.js'
@@ -283,6 +283,8 @@ export default function App() {
           setModelProg(ev.total ? { done: ev.done, total: ev.total } : null)
           break
         case 'state':
+          // The first word of each connection (id -1) says whose language holds.
+          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '')
           if ('mode' in ev) setMode(ev.mode)
           if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
           if ('meeting_id' in ev) setMeetingId(ev.meeting_id || null)
