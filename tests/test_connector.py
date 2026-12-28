@@ -723,6 +723,55 @@ print(json.dumps([pipeline.state, len(Capture.started), again, busy, used, ask(w
         self.assertEqual(out, ["recording", 1, 409, "not_now", [True, False, False], True])
 
 
+class VoiceprintQuestionTests(Case):
+    def test_a_meeting_from_the_apps_page_does_not_wait_on_the_voiceprint_question(self):
+        out = self.run_app("""
+import datetime
+encoded, raised, said = [], [], []
+def encode(audio):
+    encoded.append(1)
+    return np.eye(192)[len(encoded)]                 # each a voice of its own
+pipeline.speakers._encode = encode
+pipeline.speaker_recognition_ready = True            # as though the speaker model were there
+NoDetector.speech_ratio = lambda self, *a: 0.0
+pipeline.asr.transcribe = lambda audio, language=None: (said.pop(), "ja")
+it._attention = lambda wanted, card=False: raised.append(card)
+
+def prints():
+    return [db.query_one("SELECT COUNT(*) c FROM speakers WHERE embedding IS NOT NULL")["c"],
+            int(pipeline.speakers._self_path().exists()), len(encoded)]
+
+def from_the_page(who):
+    status, asked = ask(who, "POST", "/v1/meeting/start", {"consent": True})
+    waiting = [state()["start"], state()["pair"], request_status(who, asked["request"]), pipeline.state]
+    for channel, text in (("sys", "架空の会議の一つ目の発言です"), ("mic", "こちらは別の内容をお伝えします")):
+        said.append(text)
+        pipeline._process_segment(pipeline.meeting_id, channel, datetime.datetime.now(),
+                                  np.full(16000 * 8, 0.1, dtype="float32"))
+    lines = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (pipeline.meeting_id,))["c"]
+    kept = prints()                                  # unnamed voices are dropped at the end
+    window.post("/api/meeting/end")
+    time.sleep(0.3)
+    return [asked["status"], waiting, lines, kept, consent.voiceprint_status()]
+
+who = pair()
+raised.clear()
+never_asked = from_the_page(who)
+consent.set_voiceprint(False)                        # "not now", said in Deban's window
+declined = from_the_page(who)
+consent.set_voiceprint(True)                         # agreed there: the count below can move
+agreed = from_the_page(who)
+print(json.dumps([never_asked, declined, agreed, any(raised)]))
+""")
+        never_asked, declined, agreed, card = out
+        started = ["started", [None, None, "started", "recording"], 2]
+        self.assertEqual(never_asked, started + [[0, 0, 0], "undecided"])
+        self.assertEqual(declined, started + [[0, 0, 0], "declined"])
+        self.assertEqual(agreed[:3] + [agreed[4]], started + ["granted"])
+        self.assertTrue(all(agreed[3]), agreed)       # a voice, one's own, and the model used
+        self.assertFalse(card)                        # the window was never called up for a question
+
+
 class OwnMeetingsOnlyTests(Case):
     def test_another_meeting_looks_like_no_meeting(self):
         out = self.run_app("""
