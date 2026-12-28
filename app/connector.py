@@ -544,6 +544,7 @@ class Connector:
             original = pipeline.end_meeting
             pipeline.sound_trouble = self.sound_trouble
             pipeline.lines_saved = self.lines_written
+            pipeline.recording_written_late = self.recording_written
 
             def end_meeting(expected_mid=None, by_user=False, cut_off=None):
                 # Ending a meeting, or quitting, never depends on this succeeding.
@@ -614,6 +615,17 @@ class Connector:
             self.watching.discard(uuid)
             self._changed()
             self.put_away_if_done()  # all of it done: at once, not at the watch's next look
+
+    def recording_written(self, meeting_id):
+        """A recording held for lack of room has been written: what was noted of it as
+        not there goes, so that it is not said for good."""
+        row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (meeting_id,))
+        if row:
+            store.forget_recording(row["uuid"])
+        if meeting_id in self.held_back:
+            uuid, reason, _ = self.held_back[meeting_id]
+            self.held_back[meeting_id] = (uuid, reason, None)
+        self._changed()
 
     def lines_written(self):
         """A meeting that was held back only for lines the database would not take
@@ -707,14 +719,6 @@ class Connector:
         self.lifecycle.quit_asked()
         return {"state": "quitting"}
 
-    def _recording_failed(self, row) -> bool:
-        """The finished recording could not be written, and no later start has made
-        all of it from the running copy."""
-        how = (store.verdict(row["uuid"]) or {}).get("recording")
-        if how == "copy":
-            return not db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (row["id"],))
-        return how == "partial"
-
     def meeting_view(self, connection_id: str, uuid: str, after: int) -> dict:
         from .pipeline import pipeline
         row = self._own_row(connection_id, uuid)
@@ -731,11 +735,14 @@ class Connector:
                 return own_name
             return pipeline.disp(number, mid) if running else names.get(number, "")
 
-        failed = self._recording_failed(row)
-        copy = pipeline.copy_of(mid) if failed else ""
+        recording = pipeline.recording_result(mid, row)  # the same judgement History shows
+        failed = recording["saved"] in ("part", "none")
+        copy = pipeline.copy_of(mid) if failed and not running else ""
         out = {
             "id": uuid, "state": state, "reason": reason, "complete": state == "final",
             "recording_failed": failed,  # says nothing about the lines
+            "recording_saved": recording["saved"],  # "full", "part", "none", or null while not settled
+            "recording_stopped_at": recording["stopped_at"],  # when it stopped during the meeting
             # Not there yet, and its running copy is: a later start tries again. The second:
             # the copy stopped before the meeting did, so only the first part can come back.
             "recording_in_copy": bool(copy),

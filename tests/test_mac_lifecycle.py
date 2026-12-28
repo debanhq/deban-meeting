@@ -78,6 +78,9 @@ out["opened, the person's app"] = look(["Deban"]) { $0.opened() }
 out["asked"] = look(plugin) { orca in
     for word in orca.words(in: Data("@deban ask-en\\n@deban ask-zh\\n@deban ask-zh-Hant\\n@deban ask-ja\\n".utf8)) { orca.obey(word) }
 }
+out["off"] = look(plugin) { orca in
+    for word in orca.words(in: Data("@deban ask-en-off\\n@deban ask-zh-off\\n@deban ask-zh-Hant-off\\n@deban ask-ja-off\\n".utf8)) { orca.obey(word) }
+}
 out["words"] = Orca(arguments: plugin).words(in: Data("@deban gone\\n@deban quit\\n".utf8)).map { $0.rawValue }
 
 var windows: [String: Any] = [:]
@@ -372,6 +375,15 @@ class MacLifecycleTests(unittest.TestCase):
         for (title, body), kept in zip(notes, ("Everything recorded up to then is kept", "停之前录到的都会保存",
                                                "停止前錄到的都會儲存", "終了までに録音した内容はすべて保存されます")):
             self.assertTrue(title)
+            self.assertIn(kept, body)
+
+    def test_with_the_recording_off_the_notification_does_not_say_still_recording(self):
+        notes = self.results["release"]["off"]["notes"]
+        self.assertEqual(len(notes), 4)
+        for (title, body), (headed, kept) in zip(notes, (
+                ("Recording has stopped", "The transcript up to then is kept"), ("录音已停", "停之前记下的文字都会保存"),
+                ("錄音已停", "停止前記下的逐字稿都會儲存"), ("録音は停止し", "終了までの文字起こしはすべて保存されます"))):
+            self.assertTrue(title.startswith(headed), title)
             self.assertIn(kept, body)
 
     def test_the_notification_names_the_app_as_its_window_does(self):

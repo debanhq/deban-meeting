@@ -20,6 +20,15 @@ export async function answerStart(io, id) {
   return io.post(`/connector/start/${id}/confirm`, {})
 }
 
+// What a card about a meeting left behind is headed and says. Where the recording is
+// off for lack of room, it does not say "still recording": the words for that.
+export function leftBehind(kind, data) {
+  const off = data?.off ? 'Off' : ''
+  if (kind === 'connector-still') return { title: `conStillTitle${off}`, body: `conStillBody${off}` }
+  if (data?.paused) return { title: 'conAwayPausedTitle', body: 'conAwayPausedBody' }
+  return { title: `conAwayTitle${off}`, body: `conAwayBody${off}` }
+}
+
 // Nobody may be at the computer: only a button answers. Dismissed is no answer.
 export async function answerStill(io, still) {
   const answer = await io.ask('connector-still', still)

@@ -11,14 +11,14 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { api, post } from '../api.js'
 import { T, getUiLang } from '../i18n.js'
 import { isImeKey } from '../keyboard.js'
-import { answerAway, answerPair, answerStart, answerStill } from '../connectorFlow.js'
+import { answerAway, answerPair, answerStart, answerStill, leftBehind } from '../connectorFlow.js'
 import { answerSoundQuestions, macBridge } from '../macShell.js'
 import { connectorText } from '../connectorStrings.js'
 
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
 
 const ARM_MS = 1000
-const NOTICES = ['taken', 'not_saved', 'revoke_unsaved', 'unattended_ended']
+const NOTICES = ['taken', 'not_saved', 'revoke_unsaved', 'unattended_ended', 'recording_waiting']
 const asked = (state) => [state.start?.id, state.pair?.id, state.still?.id, state.away?.id]
 
 // Whether anything of Deban's own lies over the card: its corners and its buttons.
@@ -44,11 +44,14 @@ function words(kind, data) {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), ...(data?.download ? [T('consentVpDownload')] : []), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
   }
   if (kind === 'connector-still') {
-    return { title: CT('conStillTitle'), body: [CT('conStillBody', data.minutes)], no: CT('conStillGo'), ok: CT('conStillEnd') }
+    const said = leftBehind(kind, data)
+    return { title: CT(said.title), body: [CT(said.body, data.minutes)], no: CT('conStillGo'), ok: CT('conStillEnd') }
   }
   if (kind === 'connector-away') {
-    return { title: CT(data.paused ? 'conAwayPausedTitle' : 'conAwayTitle'), body: [CT(data.paused ? 'conAwayPausedBody' : 'conAwayBody')], no: CT('conCompetingOk'), ok: CT('conStillEnd') }
+    const said = leftBehind(kind, data)
+    return { title: CT(said.title), body: [CT(said.body)], no: CT('conCompetingOk'), ok: CT('conStillEnd') }
   }
+  if (kind === 'recording_waiting') return { title: CT('conWaitTitle'), body: [CT('conWaitBody')], ok: CT('conCompetingOk') }
   if (kind === 'unattended_ended') return { title: CT('conEndedTitle'), body: [CT('conEndedBody')], ok: CT('conCompetingOk') }
   if (kind === 'taken') return { title: CT('conCompetingTitle'), body: [CT('conTaken')], ok: CT('conCompetingOk') }
   if (kind === 'not_saved') return { title: CT('conCompetingTitle'), body: [CT('conNotSaved')], ok: CT('conCompetingOk') }
@@ -80,6 +83,9 @@ export default function ConnectorHost() {
     if (handling.current) {
       // Run out, withdrawn or gone: take the question away. No answer is sent.
       if (!asked(state).includes(handling.current)) { handling.current = 'gone'; close(null) }
+      // The recording stopped, or not, under a card that is up: its words follow.
+      const off = (state.still || state.away)?.off
+      setDialog((up) => up?.data && off !== undefined && up.data.off !== off ? { ...up, data: { ...up.data, off } } : up)
       return
     }
     if (state.notice !== told.current) told.current = ''

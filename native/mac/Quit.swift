@@ -42,6 +42,7 @@ final class QuitAfterSaving: NSObject {
     // stretches of it): 6 what happens either way, 7 wait, 8 quit now; while waiting:
     // 9 what is shown, 10 the button with it. 11 asked when the service did not answer.
     // Asked again when nothing moves: 12 with a count, 13 without, 14 keep waiting.
+    // 15 said when a recording of an ended meeting is still only in memory.
     /// The name the system shows for this app, for {app} below.
     static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban Meeting"
 
@@ -54,7 +55,8 @@ final class QuitAfterSaving: NSObject {
                "{app} did not answer, so there may still be speech not written down. “Finish, Then Quit” writes it down before quitting. With “Quit Now”, anything not yet written is lost.",
                "Pieces of speech not written down yet: %d. Nothing has been written for five minutes. Check the disk space. Keep waiting, or quit now and lose them?",
                "{app} has not answered for five minutes and may have speech still to write down. Keep waiting, or quit now and lose it?",
-               "Keep Waiting"],
+               "Keep Waiting",
+               "A recording hasn’t been written yet because there isn’t enough disk space. Quitting tries once more, and what doesn’t fit may be lost. To keep it, free up disk space first."],
         "ja": ["会議の処理がまだ終わっていません",
                "今終了しても、記録済みの文字起こしは残ります。まだ終わっていないまとめは、次に {app} を開いたときに作成します。",
                "終了", "キャンセル", "保存しています…", "現在進行中の会議も終了します。",
@@ -63,7 +65,8 @@ final class QuitAfterSaving: NSObject {
                "{app} から応答がないため、まだ記録できていない発言があるかどうか分かりません。「処理してから終了」を選ぶと、記録してから終了します。「今すぐ終了」を選ぶと、まだ記録できていない分は失われます。",
                "まだ記録できていない発言が %d 件あります。5 分間まったく進んでいません。ディスクの空き容量を確認してください。このまま待ちますか？今すぐ終了すると、この分は失われます。",
                "{app} から 5 分間応答がありません。まだ記録できていない発言があるかもしれません。このまま待ちますか？今すぐ終了すると、その分は失われます。",
-               "このまま待つ"],
+               "このまま待つ",
+               "ディスクの空き容量が足りないため、まだ書き出せていない録音があります。終了時にもう一度書き出しを試みますが、入りきらない分は失われる可能性があります。残すには、先に空き容量を増やしてください。"],
         "zh": ["会议还在整理",
                "现在退出，已经写下来的文字记录会保留；没做完的总结，下次打开 {app} 时补做。",
                "退出", "取消", "正在保存…", "正在开的这场会也会结束。",
@@ -72,7 +75,8 @@ final class QuitAfterSaving: NSObject {
                "{app} 没有回应，不确定是不是还有话没写下来。选“等处理完再退出”，写完后退出；选“现在退出”，还没写下来的话会丢掉。",
                "还有 %d 段话没写下来，已经 5 分钟没有进展。请检查磁盘空间。继续等，还是现在退出、丢掉这些话？",
                "{app} 已经 5 分钟没有回应，可能还有没写下来的话。继续等，还是现在退出、丢掉没写下来的部分？",
-               "继续等"],
+               "继续等",
+               "磁盘空间不够，还有录音没写出来。现在退出会再试着写一次，写不下的部分可能会丢失。要保住，请先腾出磁盘空间。"],
         "zh-Hant": ["會議還在整理",
                "現在結束，已經寫下來的逐字稿會保留；沒做完的總結，下次開啟 {app} 時補做。",
                "結束", "取消", "正在儲存…", "正在開的這場會議也會結束。",
@@ -81,7 +85,8 @@ final class QuitAfterSaving: NSObject {
                "{app} 沒有回應，不確定是不是還有話沒寫下來。選「處理完再結束」，寫完後結束；選「現在結束」，還沒寫下來的話會遺失。",
                "還有 %d 段話沒有寫下來，已經 5 分鐘沒有進展。請檢查磁碟空間。繼續等，還是現在結束、放棄這些話？",
                "{app} 已經 5 分鐘沒有回應，可能還有沒寫下來的話。繼續等，還是現在結束、放棄沒寫下來的部分？",
-               "繼續等"],
+               "繼續等",
+               "磁碟空間不足，還有錄音沒寫出來。現在結束會再試著寫一次，寫不下的部分可能會遺失。要保住，請先騰出磁碟空間。"],
     ]
 
     /// Call before the process starts: it gives the service its end of the pipe.
@@ -111,11 +116,12 @@ final class QuitAfterSaving: NSObject {
         guard service.isRunning else { return .terminateNow }
         quitting = true
         self.port = port
-        status { [weak self] archiving, inMeeting, language, unfinished in
+        status { [weak self] archiving, inMeeting, language, unfinished, held in
             guard let self else { return }
             let words = Self.wording[FilePanels.language(language)]!.map { $0.replacingOccurrences(of: "{app}", with: Self.appName) }
             self.words = words
-            let also = inMeeting ? "\n" + words[5] : ""
+            let waiting = held > 0 ? "\n" + words[15] : ""
+            let also = waiting + (inMeeting ? "\n" + words[5] : "")
             let cancel = { self.quitting = false; self.reply(false) }
             let unwritten = { (message: String) in
                 self.confirm(words[0], message + also, [words[7], words[8], words[3]]) { choice in
@@ -125,8 +131,9 @@ final class QuitAfterSaving: NSObject {
             guard let unfinished else { unwritten(words[11]); return }
             if unfinished > 0 {
                 unwritten(String(format: words[6], unfinished))
-            } else if archiving {
-                self.confirm(words[0], words[1] + also, [words[2], words[3]]) { choice in
+            } else if archiving || held > 0 {
+                let message = archiving ? words[1] + also : words[15] + (inMeeting ? "\n" + words[5] : "")
+                self.confirm(words[0], message, [words[2], words[3]]) { choice in
                     if choice == 0 { self.save(now: false) } else { cancel() }
                 }
             } else {
@@ -137,7 +144,7 @@ final class QuitAfterSaving: NSObject {
     }
 
     /// `unfinished` is nil when it is not known: the service did not answer as it should.
-    private func status(_ answer: @escaping (_ archiving: Bool, _ inMeeting: Bool, _ language: String, _ unfinished: Int?) -> Void) {
+    private func status(_ answer: @escaping (_ archiving: Bool, _ inMeeting: Bool, _ language: String, _ unfinished: Int?, _ held: Int) -> Void) {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/shell/status")!)
         request.timeoutInterval = 2
         request.setValue("Deban-Shell \(statusKey)", forHTTPHeaderField: "Authorization")
@@ -151,7 +158,8 @@ final class QuitAfterSaving: NSObject {
             // Nothing listening yet: the service is still starting and holds nothing.
             let starting = (error as? URLError)?.code == .cannotConnectToHost
             let unfinished = starting ? 0 : (fields["unfinished"] as? NSNumber)?.intValue
-            Self.onMain { answer(archiving, inMeeting, language, unfinished) }
+            let held = (fields["held"] as? NSNumber)?.intValue ?? 0
+            Self.onMain { answer(archiving, inMeeting, language, unfinished, held) }
         }.resume()
     }
 
@@ -186,7 +194,7 @@ final class QuitAfterSaving: NSObject {
     /// Once a second while waiting: what is left, and whether it is still going down.
     private func follow() {
         if answered || hurried { return }
-        status { [weak self] _, _, _, unfinished in
+        status { [weak self] _, _, _, unfinished, _ in
             guard let self, !self.answered, !self.hurried else { return }
             if let unfinished, unfinished != self.left {
                 self.left = unfinished

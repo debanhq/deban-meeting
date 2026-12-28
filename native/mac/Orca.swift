@@ -37,6 +37,9 @@ final class Orca: NSObject {
         case setupDone = "setup-done"  // the first-use guide is behind the person
         case theirs  // the person began a meeting of their own in the window
         case askEnglish = "ask-en", askChinese = "ask-zh", askTraditional = "ask-zh-Hant", askJapanese = "ask-ja"
+        // The same question while the recording is off for lack of room.
+        case askEnglishOff = "ask-en-off", askChineseOff = "ask-zh-off"
+        case askTraditionalOff = "ask-zh-Hant-off", askJapaneseOff = "ask-ja-off"
     }
 
     /// The name the window uses too ({app}): what main.swift hands the service.
@@ -47,6 +50,10 @@ final class Orca: NSObject {
         .askEnglish: ("Still recording. Is the meeting still going?", "The Orca plugin disconnected, but the meeting did not stop. Answer in the {app} window. If nobody answers and the computer stays untouched, the meeting is ended and saved. Everything recorded up to then is kept."),
         .askChinese: ("还在录音。会议还在开吗？", "Orca 插件断开了，会议没有停。请到 {app} 窗口里回答。如果没人回答，电脑也一直没人碰，就会结束并保存。停之前录到的都会保存。"),
         .askTraditional: ("還在錄音。會議還在開嗎？", "Orca 外掛程式斷線了，會議沒有停。請到 {app} 視窗裡回答。如果沒人回答，電腦也一直沒人碰，就會結束並儲存。停止前錄到的都會儲存。"),
+        .askEnglishOff: ("Recording has stopped, the transcript goes on. Is the meeting still going?", "The Orca plugin disconnected, but the meeting did not stop. Answer in the {app} window. If nobody answers and the computer stays untouched, the meeting is ended and saved. The transcript up to then is kept."),
+        .askChineseOff: ("录音已停，文字还在记。会议还在开吗？", "Orca 插件断开了，会议没有停。请到 {app} 窗口里回答。如果没人回答，电脑也一直没人碰，就会结束并保存。停之前记下的文字都会保存。"),
+        .askTraditionalOff: ("錄音已停，逐字稿還在記。會議還在開嗎？", "Orca 外掛程式斷線了，會議沒有停。請到 {app} 視窗裡回答。如果沒人回答，電腦也一直沒人碰，就會結束並儲存。停止前記下的逐字稿都會儲存。"),
+        .askJapaneseOff: ("録音は停止し、文字起こしは続いています。会議はまだ続いていますか？", "Orca プラグインとの接続が切れましたが、会議は終了していません。{app} のウィンドウで答えてください。応答がなく、コンピューターの操作もない状態が続くと、終了して保存します。終了までの文字起こしはすべて保存されます。"),
         .askJapanese: ("録音中です。会議はまだ続いていますか？", "Orca プラグインとの接続が切れましたが、会議は終了していません。{app} のウィンドウで答えてください。応答がなく、コンピューターの操作もない状態が続くと、終了して保存します。終了までに録音した内容はすべて保存されます。"),
     ]
 
@@ -187,7 +194,8 @@ final class Orca: NSObject {
         case .idle: indicate(false)
         case .gone: if background && !byPerson && !ordinary && !hasWindow() { leave() }
         case .quit: if background && !byPerson { leave() }  // asked for, also with a window Deban brought up
-        case .askEnglish, .askChinese, .askTraditional, .askJapanese:
+        case .askEnglish, .askChinese, .askTraditional, .askJapanese,
+             .askEnglishOff, .askChineseOff, .askTraditionalOff, .askJapaneseOff:
             ask(true)
             window?.orderFrontRegardless()
             NSApp?.requestUserAttention(.criticalRequest)

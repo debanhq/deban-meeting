@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { answerAway, answerPair, answerStart, answerStill } from '../ui/src/connectorFlow.js'
+import { answerAway, answerPair, answerStart, answerStill, leftBehind } from '../ui/src/connectorFlow.js'
 import { CONNECTOR_STRINGS } from '../ui/src/connectorStrings.js'
 
 const AI = { name: 'OpenAI', provider: 'openai', base_url: 'https://api.openai.com/v1' }
@@ -118,6 +118,23 @@ for (const [name, flow, kind, seen] of [
     assert.deepEqual(posts(nothing), [])
   })
 }
+
+test('with the recording off, a card about a meeting left behind does not say it is recording', () => {
+  const on = { still: ['conStillTitle', 'conStillBody'], away: ['conAwayTitle', 'conAwayBody'] }
+  for (const [name, [title, body]] of Object.entries(on)) {
+    assert.deepEqual(leftBehind(`connector-${name}`, { off: false }), { title, body })
+    assert.deepEqual(leftBehind(`connector-${name}`, { off: true }), { title: `${title}Off`, body: `${body}Off` })
+  }
+  // Paused, it already says nothing is being recorded.
+  assert.deepEqual(leftBehind('connector-away', { paused: true, off: true }), { title: 'conAwayPausedTitle', body: 'conAwayPausedBody' })
+  const recording = { zh: ['还在录音', '录到的'], 'zh-Hant': ['還在錄音', '錄到的'], ja: ['録音中', '録音した'], en: ['Still recording', 'recorded'] }
+  for (const [language, words] of Object.entries(recording)) {
+    const strings = CONNECTOR_STRINGS[language]
+    for (const text of [strings.conStillTitleOff, strings.conStillBodyOff(10), strings.conAwayTitleOff, strings.conAwayBodyOff]) {
+      for (const word of words) assert.ok(!text.includes(word), `${language}: ${text}`)
+    }
+  }
+})
 
 test('the question and the notice say that what was recorded is kept', () => {
   const kept = {

@@ -216,6 +216,8 @@ class Pipeline:
         self.room_low = False         # less room than disk_room.STOP_LINE is left
         self.room_stop = None         # the running meeting's sound is not recorded for that: {"at": since when, or None}
         self.halted = {}              # meeting -> a recording stopped or not written for room, held until it fits
+        self.held_deleted = set()     # of those, the ones whose meeting is in Recently deleted
+        self.recording_written_late = None  # told when a held recording of an ended meeting has been written
         self.unlisted = collections.deque()  # recordings written that the database would not list
         self.stops_to_note = {}       # meeting -> when its recording stopped, until the database has it
         self.quit_writes_held = False  # quitting has taken over the writing of held recordings
@@ -797,9 +799,11 @@ class Pipeline:
                 continue
             try:
                 if db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,)):
+                    self.held_deleted.discard(mid)  # restored
                     continue
                 if any(number == mid for number, _ in trash.deleted_meetings()):
                     deleted.add(mid)
+                    self.held_deleted.add(mid)
                     continue
             except Exception as error:
                 log.warning("could not look up a held recording's meeting: %s", describe(error))
@@ -878,6 +882,11 @@ class Pipeline:
         self.recording_notices.pop(mid, None)
         self._forget_ours(mid)
         self.halted.pop(mid, None)
+        if self.recording_written_late:
+            try:  # what was noted of it as unwritten is no longer so
+                self.recording_written_late(mid)
+            except Exception:
+                log.exception("could not tell that meeting %s's recording was written", mid)
         log.info("meeting %s: recording written now that there is room", mid)
         bus.publish({"type": "meeting_updated", "meeting_id": mid}, store=False)
         self._pub_state()
@@ -890,6 +899,7 @@ class Pipeline:
         if halted:
             part["done"].wait()
         elif ctx.get("never_recorded"):
+            self.recording_lost.add(mid)  # also where not a line shows there was a meeting to record
             return None  # asked for and not made: said like any recording that is not there
         else:
             done = threading.Event()
@@ -1334,6 +1344,51 @@ class Pipeline:
         if mid not in copies:
             return ""
         return "part" if copies[mid] or self.recordings_lost.get(mid) else "all"
+
+    def recording_result(self, mid, row=None) -> dict:
+        """What there is of a meeting's recording, for History and for a connected
+        app alike. "saved": "full"; "part", only what came before it stopped; "none",
+        asked for and not there; or None while that is not settled, and where no
+        recording was asked for. "stopped_at": when it stopped, or None."""
+        row = row or db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
+        if not row:
+            return {"saved": None, "stopped_at": None}
+        with self.lock:
+            running = mid == self.meeting_id and self.state != "idle"
+            stop = dict(self.room_stop) if running and self.room_stop else None
+        part = self.halted.get(mid)
+        unlisted = any(entry["meeting_id"] == mid for entry in list(self.unlisted))
+        stopped = row.get("recording_stopped_at") or self.stops_to_note.get(mid)
+        if running:
+            saved = None
+            if stop and stop["at"] is None:  # not recorded at all
+                saved, stopped = "none", None
+            elif stop:
+                stopped = stop["at"]
+                if part and part["snap"] is None:  # what came before the stop is dealt with
+                    saved = None if part["path"] and unlisted else "part" if part["path"] else "none"
+            return {"saved": saved, "stopped_at": stopped}
+        written = self.written.get(mid)
+        if written and not written.is_set():
+            return {"saved": None, "stopped_at": stopped}  # being written
+        listed = bool(row.get("audio_path")) or unlisted \
+            or bool(db.query_one("SELECT 1 x FROM audio_segments WHERE meeting_id=?", (mid,)))
+        # What was noted for a connected app when the meeting ended, which outlasts a quit.
+        from . import connector_store
+        noted = (connector_store.verdict(row.get("uuid")) or {}).get("recording")
+        if listed:
+            saved = "part" if stopped or noted == "partial" else "full"
+        elif mid in self.recordings_lost or noted or self.recording_of(mid) in ("lost", "copy", "copy_part"):
+            saved = "none"
+        else:
+            saved = None
+        return {"saved": saved, "stopped_at": stopped}
+
+    def recordings_waiting(self) -> int:
+        """Recordings of ended meetings that are still only in memory, which quitting
+        may lose. Told from memory alone: asked when the database may be failing."""
+        return sum(1 for mid, part in list(self.halted.items())
+                   if part["ended"] and part["snap"] is not None and mid not in self.held_deleted)
 
     def text_kept(self, mid):
         """Whether "the text is still there" can be said: every line was seen to be

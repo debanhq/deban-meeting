@@ -44,9 +44,9 @@ class MacQuitTests(unittest.TestCase):
                                     str(main), "-o", str(check)], capture_output=True, text=True, timeout=600)
             self.assertEqual(build.returncode, 0, build.stderr)
 
-            def quit_app(*choices, unfinished=0, archiving=(), state="idle", code=200, stays=False, port=None):
+            def quit_app(*choices, unfinished=0, archiving=(), state="idle", code=200, stays=False, port=None, held=0):
                 status.clear()
-                status.update(archiving=list(archiving), state=state, ui_lang="en")
+                status.update(archiving=list(archiving), state=state, ui_lang="en", held=held)
                 if unfinished is not None:
                     status["unfinished"] = unfinished
                 answer["code"] = code
@@ -77,6 +77,14 @@ class MacQuitTests(unittest.TestCase):
             self.assertNotIn("recording", out["asked"][0][0])
             self.assertEqual([out["replied"], out["said"]], [True, ["quit"]])
             self.assertEqual(quit_app(1, archiving=[1])["replied"], False)
+            # A recording still only in memory: said before leaving, alone or with the rest.
+            out = quit_app(1, held=1)
+            self.assertIn("hasn\u2019t been written yet", out["asked"][0][0])
+            self.assertEqual(out["asked"][0][1:], ["Quit", "Cancel"])
+            self.assertEqual([out["replied"], out["said"]], [False, []])
+            self.assertEqual(quit_app(0, held=1)["said"], ["quit"])
+            for more in ({"unfinished": 3}, {"archiving": [1]}):
+                self.assertIn("hasn\u2019t been written yet", quit_app(2, held=1, **more)["asked"][0][0])
             # Nothing left, or a service that has not started listening: not asked.
             for quiet in (quit_app(), quit_app(port=silent)):
                 self.assertEqual(quiet, {"asked": [], "replied": True, "said": ["quit"]})

@@ -234,6 +234,13 @@ def set_verdict(uuid: str, complete: bool, reason: str = "", recording_lost=None
             _save()
 
 
+def forget_recording(uuid: str):
+    with _lock:
+        found = _load()["meetings"].get(uuid)
+        if found and found.get("verdict", {}).pop("recording", None) is not None:
+            _save()
+
+
 def verdict(uuid: str):
     with _lock:
         found = _load()["meetings"].get(uuid)

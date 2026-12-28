@@ -447,9 +447,9 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
                 <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T('copyPartBanner')}</strong>
               </div>
             )}
-            {d.recording === 'saved' && d.meeting.recording_stopped_at && (
+            {d.recording_saved === 'part' && d.recording_stopped_at && (
               <div className="card summary-failed" role="status" data-notice="recording-first-part">
-                <strong>{T('recordingFirstPartOnly', clock(d.meeting.recording_stopped_at))}</strong>
+                <strong>{T('recordingFirstPartOnly', clock(d.recording_stopped_at))}</strong>
               </div>
             )}
             {d.recording === 'lost' && (

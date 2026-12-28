@@ -65,6 +65,7 @@ class Lifecycle:
         self.heard_at = None
         self.quit_wanted = False
         self.said_leave = None
+        self.said_held = False      # that a recording is waiting to be written, and why Deban stays
         self.failure_shown = False  # the window is up to say why Deban could not start
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
@@ -117,6 +118,7 @@ class Lifecycle:
             self._watch_start_up(pipeline)
             self._watch_meeting(pipeline, mid, state, now)
             self._watch_lines(pipeline, now)
+            self._watch_held(pipeline)
             self.connector.put_away_if_done()
             self._leave_if_done(pipeline, now)
 
@@ -183,7 +185,8 @@ class Lifecycle:
         """The window in front, and a notification beside it."""
         self.question["put"] = now
         self.connector._attention(True)
-        self.connector._tell("ask-" + localization.language())
+        from .pipeline import pipeline
+        self.connector._tell("ask-" + localization.language() + ("-off" if pipeline.room_stop else ""))
 
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None
@@ -220,9 +223,11 @@ class Lifecycle:
         # Gone the moment the meeting is, not at the watch's next look.
         running = pipeline.meeting_id == self.meeting and pipeline.state != "idle"
         away, question = (self.away, self.question) if running else (None, None)
+        off = bool(pipeline.room_stop)  # not recorded for lack of room: the cards do not say "recording"
         return {
-            "still": {"id": question["id"], "minutes": max(1, round(self.answer_within / 60))} if question else None,
-            "away": ({"id": away["id"], "paused": pipeline.state == "paused"}
+            "still": ({"id": question["id"], "minutes": max(1, round(self.answer_within / 60)), "off": off}
+                      if question else None),
+            "away": ({"id": away["id"], "paused": pipeline.state == "paused", "off": off}
                      if away and not away["seen"] and not question else None),
         }
 
@@ -261,6 +266,10 @@ class Lifecycle:
         if not (self.quit_wanted or self.silent_for() >= self.quit_after) or not self._may_leave(pipeline, self.quit_wanted):
             self.ready_since = None
             return
+        if not self.quit_wanted and pipeline.recordings_waiting():
+            # Leaving by itself would lose what is only in memory: the person is told, once.
+            self._say_held()
+            return
         if self.quit_wanted:
             self.ready_since = now if self.ready_since is None else self.ready_since
             if now - self.ready_since < READ_SECONDS:
@@ -269,6 +278,25 @@ class Lifecycle:
             self.said_leave = now
             log.info("nothing left to do for the plugin: the app may leave")
             self.connector._tell("quit" if self.quit_wanted else "gone")
+
+    def _say_held(self):
+        if self.said_held or self.connector.notice:
+            return  # said already, or after what is on screen now
+        self.said_held = True
+        self.connector.notice = "recording_waiting"
+        self.connector._attention(True)
+        self.connector._changed()
+
+    def _watch_held(self, pipeline):
+        """Written meanwhile: what was said about it goes, and the window with it
+        unless the person has it."""
+        if pipeline.recordings_waiting():
+            return
+        self.said_held = False
+        if self.connector.notice == "recording_waiting":
+            self.connector.notice = ""
+            self.connector._changed()
+            self.connector._tell("putaway")
 
     def quit_asked(self):
         """The panel's "end the meeting and quit Deban". The recording is saved and

@@ -270,7 +270,8 @@ async def shell_status():
     From memory only, and not queued behind requests that wait for the database:
     a database that is failing is when the answer matters."""
     return {"state": pipeline.state, "archiving": sorted(pipeline.archiving_ids.copy()),
-            "ui_lang": config.get("ui_lang"), "unfinished": pipeline.unfinished()}
+            "ui_lang": config.get("ui_lang"), "unfinished": pipeline.unfinished(),
+            "held": pipeline.recordings_waiting()}
 
 
 @app.post("/api/quit-now")
@@ -515,7 +516,9 @@ def meeting_detail(mid: int):
     d = meetings.detail(mid)
     if not d:
         return {"error": "not found"}
-    return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid)}
+    result = pipeline.recording_result(mid)
+    return {**d, "recording": pipeline.recording_of(mid), "text_kept": pipeline.text_kept(mid),
+            "recording_saved": result["saved"], "recording_stopped_at": result["stopped_at"]}
 
 
 @app.post("/api/meeting/{mid}/recording-notice/seen")

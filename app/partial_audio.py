@@ -134,7 +134,7 @@ class Mirror(Left):
     def _note_partial(self):
         """Noted in the copy itself: a later start says that only the first part is in it."""
         if not self.meta.get("partial"):
-            self.meta["partial"] = True
+            self.meta["partial"], self.meta["stopped_at"] = True, time.time()
             try:
                 _write_meta(self.folder, self.meta)
             except OSError as error:
@@ -394,6 +394,10 @@ def _recover_one(folder, meta, db, recorder) -> int:
         db.insert("audio_segments", {"meeting_id": mid, "path": earlier, "start_off": 0, "duration": None})
     db.insert("audio_segments", {"meeting_id": mid, "path": path, "start_off": float(meta.get("start_off") or 0),
                                  "duration": duration})
+    if meta.get("partial") and meta.get("stopped_at"):  # only its first part: History and the app say so
+        noted = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
+        if not noted.get("recording_stopped_at"):
+            db.update("meetings", mid, {"recording_stopped_at": meta["stopped_at"]})
     if not earlier:
         db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (path, mid))
     if not db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)):

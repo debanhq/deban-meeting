@@ -897,9 +897,16 @@ print(json.dumps(window.get("/api/consent").json()["voice_model_missing"]))
     def test_the_sizes_said_are_the_models(self):
         import json
         import pathlib
-        from app import models
+        import tempfile
+        from test_data_layer import run
+        with tempfile.TemporaryDirectory() as data:  # importing the app looks at its data folder
+            sizes, key = run("""
+import json
+from app import models
+print(json.dumps([models.SIZES, f"{models.WHISPER}@{models.REVISIONS[models.WHISPER]}"]))
+""", pathlib.Path(data))
         recorded = json.loads((pathlib.Path(__file__).resolve().parents[1] / "scripts/model_sizes.json").read_text())
-        self.assertEqual(models.SIZES, recorded[f"{models.WHISPER}@{models.REVISIONS[models.WHISPER]}"])
+        self.assertEqual(sizes, recorded[key])
 
 
 if __name__ == "__main__":
