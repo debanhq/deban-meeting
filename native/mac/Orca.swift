@@ -33,7 +33,7 @@ final class Orca: NSObject {
     static let every: TimeInterval = 5
     /// The service's words, as app/shell.py writes them after "@deban ".
     enum Word: String {
-        case show, hide, keep, recording, idle
+        case show, hide, keep, recording, paused, idle
         case putaway  // nothing is wanted in the window Deban brought up by itself
         case setupNeeded = "setup-needed"  // the service has no first use on record
         case gone, quit  // leave: on its own, or because the plugin's panel asked
@@ -347,7 +347,8 @@ final class Orca: NSObject {
             }
         case .setupDone: setupDone()
         case .theirs: adopt()
-        case .recording: showMark(true); indicate(true)
+        case .recording: showMark(true); markPaused(false); indicate(true)
+        case .paused: showMark(true); markPaused(true); indicate(true)
         case .idle: showMark(false); indicate(false)
         case .beganEnglish, .beganChinese, .beganTraditional, .beganJapanese:
             markLanguage(Self.language(of: word))
@@ -386,6 +387,7 @@ final class Orca: NSObject {
     /// The mark in the menu bar. The app gives the real one; a check looks instead, and puts
     /// nothing on the screen.
     var showMark: (Bool) -> Void = { _ in }
+    var markPaused: (Bool) -> Void = { _ in }
     var markLanguage: (String) -> Void = { _ in }
     var soundWord: (Word) -> Void = { _ in }  // the app's to answer: only it asks macOS anything
     var questionPending: () -> Void = {}  // "keep recording" is offered in the mark's menu
@@ -630,16 +632,18 @@ final class Orca: NSObject {
 }
 
 /// The mark in the menu bar while a meeting records or is paused, for every meeting. It asks
-/// nobody's leave, and nothing a connected app can send takes it down. Its menu ends the
+/// nobody's leave, and nothing a connected app can send takes it down. Paused, it has
+/// another shape and says so, and its menu goes on with the meeting. The menu ends the
 /// meeting and saves it, and answers "is it still going". Where no window says what went
 /// wrong it turns into a warning with a line why, also with nothing recording.
 final class RecordingMark: NSObject {
     private var item: NSStatusItem?
     private var language = RecordingMark.preferred
     private var asked = false
-    private var recording = false
+    private var recording = false, paused = false
     private var fault: (title: String, putAside: Bool, open: Bool)?
     var onEnd: () -> Void = {}
+    var onResume: () -> Void = {}
     var onStill: () -> Void = {}
     var onSeen: () -> Void = {}
     var onOpen: () -> Void = {}
@@ -652,13 +656,15 @@ final class RecordingMark: NSObject {
         return ["zh", "ja"].first { first.hasPrefix($0) } ?? "en"
     }
 
-    static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String, open: String) {
+    // "Paused" and "Resume" are the window's own words for them (ui/src/i18n.js).
+    static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String, open: String,
+                                              paused: String, resume: String) {
         let app = Orca.appName
         switch language {
-        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)")
-        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)")
-        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く")
-        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)")
+        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)", "已暂停", "继续")
+        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)", "已暫停", "繼續")
+        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く", "一時停止中", "再開")
+        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)", "Paused", "Resume")
         }
     }
 
@@ -676,11 +682,14 @@ final class RecordingMark: NSObject {
         let words = Self.words(language)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let title = menu.addItem(withTitle: recording ? "\(Orca.appName) · \(words.meeting)" : Orca.appName,
+        let title = menu.addItem(withTitle: recording ? "\(Orca.appName) · \(paused ? words.paused : words.meeting)" : Orca.appName,
                                  action: nil, keyEquivalent: "")
         title.isEnabled = false
         if let fault { menu.addItem(withTitle: fault.title, action: nil, keyEquivalent: "").isEnabled = false }
         menu.addItem(.separator())
+        if recording && paused {
+            menu.addItem(withTitle: words.resume, action: #selector(goOn), keyEquivalent: "").target = self
+        }
         if recording && asked {
             menu.addItem(withTitle: words.still, action: #selector(still), keyEquivalent: "").target = self
         }
@@ -698,6 +707,8 @@ final class RecordingMark: NSObject {
 
     @objc private func end() { onEnd() }
 
+    @objc private func goOn() { onResume() }
+
     @objc private func still() {
         asked = false
         item?.menu = menu()
@@ -710,8 +721,19 @@ final class RecordingMark: NSObject {
 
     func show(_ on: Bool) {
         recording = on
-        if !on { asked = false }
+        if !on { asked = false; paused = false }
         refresh()
+    }
+
+    func pause(_ on: Bool) {
+        paused = on
+        if on { asked = false }  // nothing is piling up: "keep recording" is not asked of a pause
+        refresh()
+    }
+
+    /// The shape in the menu bar, so that a pause is told apart without colour.
+    var symbol: String {
+        fault != nil ? "exclamationmark.triangle.fill" : paused ? "pause.circle.fill" : "record.circle.fill"
     }
 
     func warn(_ title: String?, putAside: Bool, open: Bool = false) {
@@ -729,9 +751,9 @@ final class RecordingMark: NSObject {
             item = make()
             item?.behavior = []  // not one the person can drag out of the menu bar by mistake
         }
-        item?.button?.image = NSImage(systemSymbolName: fault == nil ? "record.circle.fill" : "exclamationmark.triangle.fill",
-                                      accessibilityDescription: Orca.appName)
-        item?.button?.toolTip = fault.map { "\(Orca.appName): \($0.title)" } ?? Orca.appName
+        let held = paused ? "\(Orca.appName): \(Self.words(language).paused)" : Orca.appName
+        item?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: held)
+        item?.button?.toolTip = fault.map { "\(Orca.appName): \($0.title)" } ?? held
         item?.menu = menu()
     }
 }

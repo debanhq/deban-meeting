@@ -3,6 +3,7 @@ comes with the request, nothing is shown, and who said so and when is kept."""
 import unittest
 
 from test_connector import Case
+from test_data_layer import ROOT
 
 SETUP = r"""
 told = []
@@ -178,7 +179,7 @@ shell.from_app = lambda: True
 shell.tell_app = words.append
 localization.language = lambda: "ja"
 def said():
-    return [w for w in words if w.startswith(("recording", "idle", "began"))]
+    return [w for w in words if w.startswith(("recording", "paused", "idle", "began"))]
 who = pair()
 ask(who, "POST", "/v1/meeting/start", {"consent": True})
 pipeline.pause(); pipeline.resume()                      # no second start
@@ -187,7 +188,73 @@ window.post("/api/meeting/start", json={"consent": True})   # one of the person'
 window.post("/api/meeting/end")
 print(json.dumps(said()))
 """)
-        self.assertEqual(out, ["recording", "began-ja", "idle", "recording", "began-ja", "idle"])
+        self.assertEqual(out, ["recording", "began-ja", "paused", "recording", "idle", "recording", "began-ja", "idle"])
+
+    def test_the_menu_bar_is_told_of_every_pause_and_of_every_going_on(self):
+        out = self.run_app(SETUP + """
+import time
+from app import shell
+from app.connector import connector
+words, seen = [], []
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+shell.tell_app = words.append
+def after(what):
+    told = [w for w in words if w in ("recording", "paused", "idle")]
+    del words[:]
+    seen.append([what, told, pipeline.state])
+who = pair()
+ask(who, "POST", "/v1/meeting/start", {"consent": True}); after("app starts")
+uuid = db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))["uuid"]
+def app(action):
+    ask(who, "POST", f"/v1/meeting/{uuid}/{action}", {})
+app("pause"); after("app pauses")
+app("resume"); after("app goes on")
+window.post("/api/meeting/pause"); after("window pauses")
+window.post("/api/meeting/pause"); after("window pauses again")
+app("resume"); after("app may not go on")
+connector.resume_from_menu(); after("menu goes on")
+app("pause"); after("app pauses")
+window.post("/api/meeting/resume"); after("window goes on")
+window.post("/api/meeting/pause"); connector.end_from_menu(); after("ended from the menu while paused")
+connector.resume_from_menu(); after("nothing to go on with")
+window.post("/api/meeting/start", json={"consent": True}); window.post("/api/meeting/pause"); after("the person's own")
+window.post("/api/meeting/end"); after("ended in the window while paused")
+window.post("/api/meeting/start", json={"consent": True}); window.post("/api/meeting/pause"); del words[:]
+pipeline.capture_seen = None
+pipeline.last_activity = time.time() - 10 ** 6
+pipeline._auto_end_check(); after("ended by itself while paused")
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [
+            ["app starts", ["recording"], "recording"], ["app pauses", ["paused"], "paused"],
+            ["app goes on", ["recording"], "recording"], ["window pauses", ["paused"], "paused"],
+            ["window pauses again", [], "paused"], ["app may not go on", [], "paused"],
+            ["menu goes on", ["recording"], "recording"], ["app pauses", ["paused"], "paused"],
+            ["window goes on", ["recording"], "recording"],
+            ["ended from the menu while paused", ["paused", "idle"], "idle"],
+            ["nothing to go on with", [], "idle"], ["the person's own", ["recording", "paused"], "paused"],
+            ["ended in the window while paused", ["idle"], "idle"],
+            ["ended by itself while paused", ["idle"], "idle"]])
+
+    def test_resume_chosen_in_the_menu_bar_reaches_the_service_and_is_no_word_to_quit(self):
+        out = self.run_app(SETUP + """
+import time
+from app import shell
+lines, heard = iter(["resume"]), []
+def next_line():
+    line = next(lines, None)
+    if line is None:
+        time.sleep(30)
+    return line
+shell._next_line = next_line
+shell.when_told_to_quit(lambda: heard.append("quit"), asked_to_resume=lambda: heard.append("resume"))
+time.sleep(0.3)
+print(json.dumps(heard))
+""")
+        self.assertEqual(out, ["resume"])
+        main = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn("connector.resume_from_menu()", main)
 
 
 if __name__ == "__main__":

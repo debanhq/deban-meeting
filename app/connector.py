@@ -498,6 +498,11 @@ class Connector:
         if pipeline.meeting_id is not None and pipeline.state != "idle":
             pipeline.end_meeting(by_user=True)
 
+    def resume_from_menu(self):
+        """"Resume" in the menu bar: the person's, whoever paused."""
+        from .pipeline import pipeline
+        pipeline.resume()
+
     def fault_seen(self):
         """"OK" in the menu bar, beside what it said went wrong."""
         self.lifecycle.fault_seen()

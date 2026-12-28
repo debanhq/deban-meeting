@@ -72,6 +72,11 @@ def main():
             from app.connector import connector
             connector.end_from_menu()
 
+    def resume_asked():
+        if ready.is_set():
+            from app.connector import connector
+            connector.resume_from_menu()
+
     def sound_said(line):
         sound.append(line)  # what was said before the service was up is taken then
         if ready.is_set():
@@ -145,7 +150,7 @@ def main():
                 pipeline.app_vanished()
 
         shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said,
-                                sound_said, fault_seen)
+                                sound_said, fault_seen, resume_asked)
         shell.acquire_when_free(instance, waiting_for_the_data)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")

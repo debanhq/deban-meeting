@@ -219,6 +219,34 @@ do {
     out["mark menus"] = menus
     out["mark pressed"] = pressed
 }
+// Paused: another shape, another first line, and "Resume". Ending forgets the pause.
+do {
+    var seen: [[String]] = [], pressed: [String] = []
+    for language in ["en", "zh", "zh-Hant", "ja"] {
+        let mark = RecordingMark()
+        mark.make = { nil }
+        mark.speak(language)
+        mark.onResume = { pressed.append("resume") }
+        func look() -> [String] { [mark.symbol] + mark.menu().items.filter { !$0.isSeparatorItem }.map { $0.title } }
+        mark.show(true); seen.append(look())
+        mark.question()                       // "keep recording?" does not stand beside a pause
+        mark.pause(true); seen.append(look())
+        let going = mark.menu().items.first { $0.title == RecordingMark.words(language).resume }!
+        _ = (going.target as? NSObject)?.perform(going.action!)
+        mark.pause(false); seen.append(look())
+        mark.pause(true); mark.show(false); mark.show(true); seen.append(look())
+        mark.pause(true); mark.warn("Something is wrong", putAside: false); seen.append(look())
+    }
+    out["paused menus"] = seen
+    out["paused pressed"] = pressed
+    let orca = Orca(arguments: plugin)
+    var told: [String] = []
+    orca.policy = { _ in }
+    orca.showMark = { told.append($0 ? "mark" : "no mark") }
+    orca.markPaused = { told.append($0 ? "paused" : "running") }
+    for word in orca.words(in: Data("@deban recording\\n@deban paused\\n@deban recording\\n@deban idle\\n".utf8)) { orca.obey(word) }
+    out["paused words"] = told
+}
 out["kept, opened"] = quiet { $0.opened() }
 out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
                      "Library/Application Support/Deban-Orca-Trial/app/Deban Trial.app",
@@ -227,7 +255,7 @@ out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
     .map { Orca.keptByThePlugin(bundle: "/Users/u/" + $0, home: "/Users/u") }
 out["menu"] = ["en", "zh", "zh-Hant", "ja"].map { language -> [String] in
     let words = RecordingMark.words(language)
-    return [words.meeting, words.end, words.still]
+    return [words.meeting, words.end, words.still, words.paused, words.resume]
 }
 // Asking about sound is the app's to do: the words only reach whatever it gave. A check gives
 // its own, which asks macOS nothing.
@@ -531,6 +559,30 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertIn("orca.showMark = ", shell)       # the real one is given by the app alone
         self.assertIn("orca.serviceGone()", shell)
 
+    def test_a_paused_meeting_looks_paused_in_the_menu_bar(self):
+        out = self.results["release"]
+        menus = out["paused menus"]
+        words = (("Meeting in progress", "Paused", "Resume", "End and save", "Keep recording"),
+                 ("会议进行中", "已暂停", "继续", "结束并保存", "继续录"),
+                 ("會議進行中", "已暫停", "繼續", "結束並儲存", "繼續錄"),
+                 ("会議中", "一時停止中", "再開", "終了して保存", "録音を続ける"))
+        for number, (meeting, paused, resume, end, still) in enumerate(words):
+            running, held, again, fresh, wrong = menus[number * 5:number * 5 + 5]
+            self.assertEqual([running[0], again[0], fresh[0]], ["record.circle.fill"] * 3)
+            self.assertEqual(held[0], "pause.circle.fill")          # told apart by its shape
+            self.assertTrue(running[1].endswith("· " + meeting), running)
+            self.assertTrue(held[1].endswith("· " + paused), held)
+            self.assertEqual(held[2:], [resume, end])              # no "keep recording" beside it
+            self.assertTrue(again[1].endswith(meeting) and resume not in again, again)
+            self.assertTrue(fresh[1].endswith(meeting), fresh)
+            self.assertEqual(wrong[0], "exclamationmark.triangle.fill")
+            self.assertTrue(wrong[1].endswith(paused) and resume in wrong, wrong)
+        self.assertEqual(out["paused pressed"], ["resume"] * 4)
+        self.assertEqual(out["paused words"], ["mark", "running", "mark", "paused", "mark", "running", "no mark"])
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("orca.markPaused = ", shell)
+        self.assertIn('recordingMark.onResume = { [weak orca] in orca?.tell?("resume") }', shell)
+
     def test_the_copy_the_plugin_downloaded_shows_nothing_of_its_own(self):
         out = self.results["release"]
         self.assertEqual(out["where kept"], [True, True, False, False, False])
@@ -540,7 +592,7 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual((asked["onScreen"], asked["asked"], len(asked["titles"])), (False, 1, 4))
         self.assertTrue(out["kept, launched"]["windowless"])
         self.assertFalse(out["kept, opened"]["windowless"])   # opened by the person: an ordinary app
-        self.assertEqual([len(set(row)) for row in out["menu"]], [3, 3, 3, 3])
+        self.assertEqual([len(set(row)) for row in out["menu"]], [5, 5, 5, 5])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("if orca.windowless {", shell)   # no alert box either
 

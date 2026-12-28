@@ -231,7 +231,7 @@ class Pipeline:
         self.labels_of = {}           # ended meeting -> the numbers its unnamed voices had on screen
         self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
-        self._shell_recording = False  # what the Mac app was last told
+        self._shell_word = "idle"  # the last said to the Mac app  # what the Mac app was last told
 
         self.transcribe_q = queue.Queue()
         self.segments_left = 0  # handed to recognition and not yet through it
@@ -1059,6 +1059,7 @@ class Pipeline:
             self.sound.pause()
             self._pause_mark(True)
             levels_log.info("meeting %s paused", self.meeting_id)
+        self.tell_shell()
         self._pub_state()
 
     def resume(self, by_app=False):
@@ -1082,6 +1083,7 @@ class Pipeline:
             if self.cur_record:
                 self._native_record_offset = max(self._native_record_samples.values())
                 self._native_record_anchor = time.monotonic()
+        self.tell_shell()
         self._pub_state()
         return True
 
@@ -1921,15 +1923,17 @@ class Pipeline:
 
     def tell_shell(self):
         """While any meeting records or is paused, the Mac app shows that Deban is at
-        work. Read and said under one lock, so two threads cannot leave the older word last."""
+        work, and which of the two. Read and said under one lock, so two threads cannot
+        leave the older word last."""
         if os.environ.get("MC_SHELL_WINDOW") != "1" or not shell.from_app():
             return
         with self._shell_lock:
-            running = self.meeting_id is not None
-            if running != self._shell_recording:
-                self._shell_recording = running
-                shell.tell_app("recording" if running else "idle")
-                if running:  # once for each meeting, whoever began it
+            word = "idle" if self.meeting_id is None else "paused" if self.state == "paused" else "recording"
+            if word != self._shell_word:
+                began = self._shell_word == "idle"
+                self._shell_word = word
+                shell.tell_app(word)
+                if began and word != "idle":  # once for each meeting, whoever began it
                     shell.tell_app("began-" + localization.language())
 
     def forget_unsaved(self):

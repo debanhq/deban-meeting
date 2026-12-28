@@ -1113,7 +1113,7 @@ except RuntimeError:
 results.append([pipeline.meeting_id, heard()])                        # stopped all the same
 print(json.dumps(results))
 """)
-        self.assertEqual(out, [["recording"], ["idle"], ["show"], ["recording", "hide"], [], ["hide"], ["idle"],
+        self.assertEqual(out, [["recording"], ["idle"], ["show"], ["recording", "hide"], ["paused"], ["recording", "hide"], ["idle"],
                                ["idle"], ["idle"], ["recording", "idle"], [None, ["idle"]]])
 
     def test_a_card_answered_during_the_persons_own_meeting_leaves_the_window(self):
@@ -1153,7 +1153,7 @@ shell.tell_app = slow
 starting = threading.Thread(target=own_start)
 starting.start()
 for _ in range(200):
-    if pipeline._shell_recording:
+    if pipeline._shell_word != "idle":
         break
     time.sleep(0.01)
 pipeline.end_meeting(by_user=True)
