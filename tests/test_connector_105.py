@@ -381,7 +381,7 @@ print(json.dumps(out))
         self.assertEqual(out["names"], ["会議", "話者1", "ja"])
         self.assertEqual(out["left over"], ["ja", "ja", ""])
 
-    def test_the_question_to_connect_is_put_in_the_panels_language(self):
+    def test_nobody_changes_the_windows_language_before_being_allowed(self):
         out = self.run_copy("""
 from_plugins_copy()
 store.stop_asking(); store.ask_again()
@@ -391,12 +391,20 @@ def ask_to_connect(locale, proof=None):
     name, nonce = pair_file(secret, folder=pairs), secrets.token_hex(16)
     return raw("POST", "/v1/pair", {"nonce": nonce, "file": name, "locale": locale,
                "proof": proof or hm(secret, "deban-pair-client", name, nonce)})[0]
+def answer(word):
+    assert window.post(f"/api/connector/pair/{card()['id']}/{word}").status_code == 200
 it.open()
 out = [ask_to_connect("fr"), ask_to_connect("ja", proof="0" * 64), config.get("plugin_lang")]
-out += [ask_to_connect("ja"), config.get("plugin_lang"), card() is not None]
+out += [ask_to_connect("ja"), config.get("plugin_lang"), card() is not None]   # asked, not yet answered
+answer("deny")
+out += [config.get("plugin_lang")]
+store.ask_again()
+out += [ask_to_connect("ja"), config.get("plugin_lang")]
+answer("approve")
+out += [config.get("plugin_lang")]                      # allowed: the panel's from here on
 print(json.dumps(out))
 """)
-        self.assertEqual(out, [400, 403, "", 200, "ja", True])
+        self.assertEqual(out, [400, 403, "", 200, "", True, "", 200, "", "ja"])
 
 
 PRELUDE_HERE = None

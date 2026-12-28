@@ -492,6 +492,8 @@ class Connector:
                 log.info("an app was connected")
             else:
                 self.notice = "not_saved"
+        if saved:
+            self.speak(pair["locale"])  # allowed: the panel's language from here on
         self._changed()
         if saved:  # otherwise the window stays, to say so
             self._attention(False)
@@ -1287,10 +1289,10 @@ class Connector:
                     self.waiting = {"id": pair_id, "secret": secret, "client_nonce": client_nonce,
                                     "server_nonce": server_nonce, "expires": time.time() + PAIR_SECONDS,
                                     "code": pair_code(secret, pair_id, client_nonce, server_nonce),
-                                    "replaces": replaces}
+                                    "replaces": replaces, "locale": locale}
                 self.lifecycle.heard()
-        if not taken:
-            self.speak(locale)  # before the question, which is put in it
+        if auto:  # connected: before that, nothing of the app's changes Deban
+            self.speak(locale)
         self._changed()
         if not auto:
             self._attention(True, card=True)

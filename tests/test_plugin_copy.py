@@ -70,12 +70,17 @@ print(json.dumps(said))
     def test_the_plugins_own_copy_is_connected_at_once_with_no_card(self):
         out = self.run_copy("""
 from_plugins_copy()
+config.update({"ui_lang": "en"})
 secret, name = launched()
-status, body, who = send(secret, name)
+nonce = secrets.token_hex(16)                        # as send(), and saying the panel's language
+status, body = raw("POST", "/v1/pair", {"nonce": nonce, "file": name, "locale": "ja",
+                   "proof": hm(secret, "deban-pair-client", name, nonce)})[:2]
+who = (body["pair_id"], key_from(secret, body, nonce))
 told_status = pair_status(secret, body["pair_id"])[1]["status"]
-print(json.dumps([status, body.get("approved"), told_status, alive(who), card(), shows(), (pairs / name).exists()]))
+print(json.dumps([status, body.get("approved"), told_status, alive(who), card(), shows(), (pairs / name).exists(),
+                  config.get("plugin_lang")]))                 # no card to answer: taken at once
 """)
-        self.assertEqual(out, [200, True, "approved", 200, None, 0, False])
+        self.assertEqual(out, [200, True, "approved", 200, None, 0, False, "ja"])
 
     def test_an_app_installed_by_hand_asks_in_its_window_however_it_is_started(self):
         out = self.run_copy("""
