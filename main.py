@@ -52,6 +52,7 @@ def main():
     config.ensure_dirs()
     # The app may say the plugin asked for Deban before the connector can be used.
     ready, asked, opened = threading.Event(), threading.Event(), threading.Event()
+    sound = []  # the app's lines about recording sound, the last one counts
     for_plugin = os.environ.get("MC_ORCA") == "1"
 
     def plugin_asked():
@@ -70,6 +71,12 @@ def main():
         if ready.is_set():
             from app.connector import connector
             connector.end_from_menu()
+
+    def sound_said(line):
+        sound.append(line)  # what was said before the service was up is taken then
+        if ready.is_set():
+            from app.connector import connector
+            connector.sound_is(line)
 
     def still_said():
         if ready.is_set():
@@ -99,7 +106,8 @@ def main():
             for pipeline in running:
                 pipeline.unattended = True
 
-        shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said)
+        shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said,
+                                sound_said)
         shell.acquire_when_free(instance)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")
@@ -147,6 +155,8 @@ def main():
     connector.start_if_wanted(background=for_plugin)
     if asked.is_set():
         connector.asked_for()
+    if sound:
+        connector.sound_is(sound[-1])
     if opened.is_set():
         connector.lifecycle.person_opened()
     log.info("http://127.0.0.1:%s", cfg["port"])

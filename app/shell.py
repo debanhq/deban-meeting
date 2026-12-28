@@ -6,6 +6,7 @@ the plugin asked for Deban while it was running, "person" that the person opened
 a Deban the plugin had started; any other line means the app is quitting; the pipe closing means the app is gone, however it went.
 The other way, the Mac app reads this process's output for the words it is told with
 (tell_app). Only the app and what it started hold either end."""
+import functools
 import html
 import json
 import logging
@@ -81,11 +82,13 @@ def _language():
 
 def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
                       asked_for_the_plugin=lambda: None, opened_by_person=lambda: None,
-                      asked_to_end=lambda: None, said_still_there=lambda: None):
+                      asked_to_end=lambda: None, said_still_there=lambda: None,
+                      said_sound=lambda line: None):
     """then() at the first word to quit or when the pipe closes. hurry() on "now":
     the person will not wait. vanished() when the pipe closes and no such word was
     ever said: nobody chose anything, and there is nobody left to ask. "orca" and
-    "person" do not mean quit, nor do "end" and "still", chosen in the menu bar."""
+    "person" do not mean quit, nor do "end" and "still", chosen in the menu bar, or
+    a line starting "sound ", which says whether sound may be recorded."""
     def watch():
         saving = None
         line = True
@@ -95,6 +98,8 @@ def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
                 line = _next_line()
                 heard = {"orca": asked_for_the_plugin, "person": opened_by_person,
                          "end": asked_to_end, "still": said_still_there}.get(line)
+                if line.startswith("sound "):
+                    heard = functools.partial(said_sound, line)
                 if heard:
                     try:
                         heard()

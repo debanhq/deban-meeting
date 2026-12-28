@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.questionPending = { [recordingMark] in recordingMark.question() }
+        orca.soundWord = { [weak self] word in self?.sound(word) }
         recordingMark.onEnd = { [weak orca] in orca?.tell?("end") }
         recordingMark.onStill = { [weak orca] in orca?.tell?("still") }
         installMainMenu()
@@ -192,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         backend = process
         try quitting?.send([launchCode, instanceValue, statusKey])
         orca.tell = { [weak quitting] word in quitting?.pass(word) }
+        if orca.background { saySound() }  // the plugin's page shows it from the start
     }
 
     private func waitForBackend(attempt: Int) {
@@ -329,6 +331,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         download.delegate = files
+    }
+
+    /// The plugin's page asked about recording sound. Asking macOS happens on the person's
+    /// click there and at no other time.
+    private func sound(_ word: Orca.Word) {
+        #if BLIND_TEST
+        return
+        #else
+        switch word {
+        case .soundAskMicrophone:
+            AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { self.saySound() } }
+        case .soundAskComputer:
+            guard NativeAudioCapture.throughTap else {
+                if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
+                saySound()
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                if #available(macOS 14.2, *), let heard = computerSoundAllowed(SystemAudioHardware()) {
+                    UserDefaults.standard.set(heard, forKey: NativeAudioCapture.heardKey)
+                    UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey)
+                }
+                DispatchQueue.main.async { self.saySound() }
+            }
+        case .soundOpenMicrophone, .soundOpenComputer:
+            let pane = word == .soundOpenMicrophone ? "Privacy_Microphone" : "Privacy_ScreenCapture"
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
+                NSWorkspace.shared.open(url)
+            }
+        default:
+            saySound()
+        }
+        #endif
+    }
+
+    /// Whether sound may be recorded, in the service's words. macOS has no way to ask about
+    /// the computer's sound through a tap: what the last try found, if there was one.
+    private func saySound() {
+        #if BLIND_TEST
+        return  // no question is ever put to macOS
+        #else
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        let microphone = status == .authorized ? "granted" : status == .notDetermined ? "notAsked" : "denied"
+        let computer: String
+        if NativeAudioCapture.throughTap {
+            if let heard = UserDefaults.standard.object(forKey: NativeAudioCapture.heardKey) as? Bool {
+                computer = heard ? "granted" : "denied"
+            } else {
+                computer = UserDefaults.standard.bool(forKey: NativeAudioCapture.askedKey) ? "unknown" : "notAsked"
+            }
+        } else {
+            computer = CGPreflightScreenCaptureAccess() ? "granted" : "notAsked"
+        }
+        orca.tell?("sound microphone=\(microphone) computer=\(computer)")
+        #endif
     }
 
     private func permissionState() -> [String: Any] {

@@ -114,7 +114,12 @@ def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
 
 
 FEATURES = ("consent",     # a meeting may be started with the person's agreement in the request
-            "disconnect")  # the app may give up its own connection
+            "disconnect",  # the app may give up its own connection
+            "setup")       # its page can show and ask for what a first meeting needs
+SOUND = ("microphone", "computer")
+ACCESS = ("granted", "denied", "notAsked", "asking", "unknown")  # as the Mac app says them
+LINE_LANGUAGES = ("zh", "ja", "en")
+NAMES, NAME_LENGTH = 10, 20
 
 
 def own_copy() -> bool:
@@ -214,6 +219,7 @@ class Connector:
         named = os.environ.get("MC_ORCA_PAIR", "")
         self.launch_pair = named if HEX32.fullmatch(named) else None
         self.replace_denials = 0  # "don't allow" to another connection while one is kept
+        self.sound_access = dict.fromkeys(SOUND, "unknown")  # as the Mac app last said
         self._reset()
         self.lifecycle = Lifecycle(self)
         self.watching = set()  # meetings of a connection whose lines are still being written
@@ -498,6 +504,42 @@ class Connector:
             self._changed()
         self._attention(not saved)
         return True
+
+    # --- what a first meeting needs, shown on the app's page ---
+
+    def sound_is(self, line: str):
+        """"sound microphone=granted computer=unknown", from the Mac app."""
+        said = dict(part.split("=", 1) for part in line.split()[1:] if "=" in part)
+        for which in SOUND:
+            if which in said:
+                self.sound_access[which] = said[which] if said[which] in ACCESS else "unknown"
+
+    def setup(self) -> dict:
+        self._tell("sound-check")  # said again by the time it is next read
+        names = config.get("my_names") or []
+        return {"permissions": dict(self.sound_access),
+                "names": names if names or config.get("names_asked") else None}
+
+    def setup_change(self, what: str, body: dict) -> dict:
+        """The person's click on the app's page: asks macOS through the Mac app, opens
+        its settings, or keeps the names others call them."""
+        if what == "names":
+            names = _fields(body, required=("names",))["names"]
+            if not (isinstance(names, list) and len(names) <= NAMES
+                    and all(isinstance(name, str) and len(name.strip()) <= NAME_LENGTH for name in names)):
+                raise Refused(400, "fields")
+            config.update({"my_names": names, "names_asked": True})
+            self._changed()
+            return self.setup()
+        which = _fields(body, required=("which",))["which"]
+        if which not in SOUND or what not in ("permission", "settings"):
+            raise Refused(400, "fields")
+        if what == "permission":
+            self.sound_access[which] = "asking"
+            self._tell("sound-ask-" + which)
+        else:
+            self._tell("sound-open-" + which)
+        return {"permissions": dict(self.sound_access)}
 
     def disconnect_by_app(self, connection_id: str) -> dict:
         """The person, on the app's own page: the key stops working at once. Unlike a
@@ -813,7 +855,7 @@ class Connector:
         state, reason = self._state_of(row)  # before the lines: "final" must not be ahead of them
         mid = row["id"]
         running = state in ("recording", "paused")
-        lines = db.query("""SELECT id, speaker_id, start_time, text, corrected_text, translation FROM utterances
+        lines = db.query("""SELECT id, speaker_id, start_time, text, corrected_text, translation, lang FROM utterances
                             WHERE meeting_id=? AND id>? ORDER BY id LIMIT ?""", (mid, after, PAGE_LINES + 1))
         names = None if running else meetings.speaker_labels(mid)
         own_name = config.get("self_name") or ""
@@ -848,7 +890,8 @@ class Connector:
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],
             "lines": [{"id": u["id"], "at": round(u["start_time"], 2), "speaker": speaker(u["speaker_id"]),
                        "self": u["speaker_id"] < 0, "text": u["corrected_text"] or u["text"],
-                       "translation": u["translation"] or ""} for u in lines[:PAGE_LINES]],
+                       "translation": u["translation"] or "",
+                       **({"lang": u["lang"]} if u["lang"] in LINE_LANGUAGES else {})} for u in lines[:PAGE_LINES]],
             "more": len(lines) > PAGE_LINES,
             # That an alert happened, of which of a few kinds, and at which line. None of
             # its text: that is written with the person's documents and earlier meetings at hand.
@@ -1069,12 +1112,16 @@ class Connector:
                 return self.meeting_view(connection_id, parts[1], int(after))
             if len(parts) == 2 and parts[0] == "request" and HEX32.fullmatch(parts[1]):
                 return self.request_view(connection_id, parts[1])
+            if parts == ["setup"]:
+                return self.setup()
         elif method == "POST":
             if parts == ["meeting", "start"]:
                 # Nothing but the person's "consent obtained — start", and only as a plain yes.
                 if "consent" in _fields(body, optional=("consent",)) and body["consent"] is not True:
                     raise Refused(400, "fields")
                 return self.ask_to_start(connection_id, agreed=body.get("consent") is True)
+            if len(parts) == 2 and parts[0] == "setup":
+                return self.setup_change(parts[1], body)
             _fields(body)  # these take nothing: no setting, no claim
             if parts == ["models", "download"]:
                 return self.download()

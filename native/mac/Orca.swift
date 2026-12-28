@@ -49,6 +49,9 @@ final class Orca: NSObject {
         case awayEnglish = "away-en", awayChinese = "away-zh", awayTraditional = "away-zh-Hant", awayJapanese = "away-ja"
         case endedEnglish = "ended-en", endedChinese = "ended-zh", endedTraditional = "ended-zh-Hant", endedJapanese = "ended-ja"
         case heldEnglish = "held-en", heldChinese = "held-zh", heldTraditional = "held-zh-Hant", heldJapanese = "held-ja"
+        // The plugin's page about recording sound: say again whether it may, ask, or open the settings.
+        case soundCheck = "sound-check", soundAskMicrophone = "sound-ask-microphone", soundAskComputer = "sound-ask-computer"
+        case soundOpenMicrophone = "sound-open-microphone", soundOpenComputer = "sound-open-computer"
     }
 
     static let notes: [Word: (title: String, body: String)] = [
@@ -241,6 +244,8 @@ final class Orca: NSObject {
 
     func obey(_ word: Word) {
         switch word {
+        case .soundCheck, .soundAskMicrophone, .soundAskComputer, .soundOpenMicrophone, .soundOpenComputer:
+            soundWord(word)
         case .show: ask(true)
         case .hide: ask(false)
         case .keep: asking = false; broughtForward = false; enterDock()  // answered, and the window is the person's now
@@ -304,6 +309,7 @@ final class Orca: NSObject {
     /// nothing on the screen.
     var showMark: (Bool) -> Void = { _ in }
     var markLanguage: (String) -> Void = { _ in }
+    var soundWord: (Word) -> Void = { _ in }  // the app's to answer: only it asks macOS anything
     var questionPending: () -> Void = {}  // "keep recording" is offered in the mark's menu
 
     /// The service has ended, however it ended: nothing is being recorded any more.

@@ -125,6 +125,16 @@ out["menu"] = ["en", "zh", "zh-Hant", "ja"].map { language -> [String] in
     let words = RecordingMark.words(language)
     return [words.meeting, words.end, words.still]
 }
+// Asking about sound is the app's to do: the words only reach whatever it gave. A check gives
+// its own, which asks macOS nothing.
+do {
+    let orca = Orca(arguments: plugin)
+    var heard: [String] = []
+    orca.policy = { _ in }
+    orca.soundWord = { heard.append($0.rawValue) }
+    for word in orca.words(in: Data("@deban sound-check\\n@deban sound-ask-microphone\\n@deban sound-ask-computer\\n@deban sound-open-microphone\\n@deban sound-open-computer\\n".utf8)) { orca.obey(word) }
+    out["sound words"] = heard
+}
 out["gone"] = look(plugin) { $0.obey(.gone) }
 out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
 out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
@@ -410,6 +420,15 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual([len(set(row)) for row in out["menu"]], [3, 3, 3, 3])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("if orca.windowless {", shell)   # no alert box either
+
+    def test_the_panels_clicks_about_sound_reach_the_app_and_only_the_app_asks_macos(self):
+        self.assertEqual(self.results["release"]["sound words"], ["sound-check", "sound-ask-microphone", "sound-ask-computer",
+                                                                  "sound-open-microphone", "sound-open-computer"])
+        orca = (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8")
+        for call in ("authorizationStatus", "requestAccess(for", "CGPreflightScreenCaptureAccess", "SystemAudioHardware"):
+            self.assertNotIn(call, orca)  # what a check compiles asks macOS nothing
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("orca.soundWord = ", shell)
 
     def test_the_one_time_file_named_at_the_start_reaches_the_service(self):
         out = self.results["release"]
