@@ -44,7 +44,7 @@ mkdir -p "$dest/python/bin"
 cat > "$dest/python/bin/python3" <<'PY'
 #!/bin/bash
 case "$*" in
-  *"-m compileall"*) for a; do case "$a" in */approot) : > "$a/main.pyc" ;; esac; done ;;
+  *"-m compileall"*) for a; do case "$a" in */approot) : > "$a/main.pyc"; mkdir -p "$a/app"; : > "$a/app/agent_mcp.pyc" ;; esac; done ;;
   *"flavor.py name"*) echo TestFake-built.app ;;
 esac
 PY

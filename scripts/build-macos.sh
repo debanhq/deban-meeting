@@ -45,6 +45,8 @@ APPROOT="$APP/Contents/Resources/backend/approot"
 find "$APPROOT/app" -type f -name '*.py' -delete
 rm "$APPROOT"/*.py
 find "$APPROOT/app" -type d -name __pycache__ -prune -exec rm -rf {} +
+# The program an agent starts to look up meetings: Settings points agents at this file.
+[ -f "$APPROOT/app/agent_mcp.pyc" ]
 [ -f "$APPROOT/main.pyc" ] && ! find "$APPROOT/app" -name '*.py' -print -quit | grep -q .
 cp src-tauri/icons/icon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp native/mac/Info.plist "$APP/Contents/Info.plist"

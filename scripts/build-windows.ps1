@@ -71,6 +71,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Backend bytecode compilation failed' }
   Get-ChildItem -Path (Join-Path $AppRoot 'app') -Filter '*.py' -File -Recurse | Remove-Item -Force
   Remove-Item -LiteralPath (Join-Path $AppRoot 'main.py') -Force
+  if (-not (Test-Path (Join-Path $AppRoot 'app\agent_mcp.pyc'))) { throw 'The program for agents is missing' }
   if (-not (Test-Path (Join-Path $AppRoot 'main.pyc')) -or @(Get-ChildItem -Path (Join-Path $AppRoot 'app') -Filter '*.py' -File -Recurse).Count -ne 0) { throw 'Backend source stripping failed' }
   Push-Location $Tauri
   try {

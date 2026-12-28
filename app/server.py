@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, SecretStr
 
-from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, config, consent, connector_ui, db, disk_room, erased_files, meetings, models, titles, trash, localization, shell
+from . import answers, APP_NAME, APP_VERSION, SHOWN_NAME, access, agent_access, config, consent, connector_ui, db, disk_room, erased_files, meetings, models, titles, trash, localization, shell
 from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
@@ -34,6 +34,7 @@ log = logging.getLogger("server")
 
 @contextlib.asynccontextmanager
 async def _lifespan(app):
+    agent_access.refresh()
     yield
     # SIGTERM and Ctrl+C. uvicorn raises the signal again once it has stopped, so
     # nothing after it in main.py would run.
@@ -1500,6 +1501,7 @@ def settings_get():
 
 @app.post("/api/settings")
 def settings_post(patch: dict):
+    patch.pop("agent_access", None)  # its own route, below
     with pipeline.lock:
         if pipeline.state != "idle":
             patch = {key: value for key, value in patch.items() if key in ("ui_lang", "window_lang")}
@@ -1509,6 +1511,18 @@ def settings_post(patch: dict):
     bus.publish({"type": "settings", **{k: cfg[k] for k in
                  ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
     return cfg
+
+
+@app.get("/api/agent-access")
+def agent_access_get():
+    return agent_access.state()
+
+
+@app.post("/api/agent-access")
+def agent_access_post(body: dict):
+    if not agent_access.available():
+        raise HTTPException(404)
+    return agent_access.set_on(body.get("on") is True)
 
 
 @app.get("/api/stats")
