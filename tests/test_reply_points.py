@@ -17,7 +17,8 @@ from app.pipeline import pipeline
 from app.llm import _connection, LLMUnavailable
 
 ALERT = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "A", "question": "q", "context_points": [],
-         "stance": "neutral", "situation": "question", "reply_src": "確認します。", "why": "w", "sources": {}}
+         "stance": "neutral", "situation": "question", "reply_src": "確認します。", "why": "w", "sources": {},
+         "reply_kind": "opinion"}
 answer = {}
 
 def provider(request):
