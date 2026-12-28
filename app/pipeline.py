@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, trash, upgrade_backup
+from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, sound_watch, trash, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -38,6 +38,7 @@ LANG_NAMES = {"ja": "Japanese", "zh": "Chinese", "en": "English"}
 from .vad import ChannelVAD, preload as preload_vad
 
 log = logging.getLogger("pipeline")
+levels_log = logging.getLogger("audio.levels")  # how loud each channel was: numbers only
 
 _F = (r"うん+|うーん|はい|ええ+|えっ?と|あ+ー*|えー+|ん+ー*|ふー?ん|なるほど|そう+|まあ|まぁ|"
       r"お+ー*|え+|ね|はー+|へー+|ほー+|いや|なんか|あの+|その|えっ|おっ|おう|ええと|はいはい|な+あ+な*|あら+|"
@@ -49,7 +50,8 @@ FILLER_MAX_DUR = 4.0
 GREETING_GRACE_SEC = 180
 NOISE_MAX_CHARS = 20
 HIRA_ONLY_MAX = 3
-SOUND_FLOOR = 0.002  # a sample above this is sound from the computer, not silence
+SOUND_FLOOR = sound_watch.HEARD_FLOOR  # a sample above this is sound from the computer, not silence
+LID_SEC = 2.0  # how often the lid and the microphone in use are looked at
 # Failures a model that thinks for a long time produces: worth naming the switch for.
 SLOW_ANSWER = {"timeout", "no_usable_answer", "empty_response", "invalid_response"}
 
@@ -242,6 +244,12 @@ class Pipeline:
         self.capture_seen = None
         self.native_capture_stop = None
         self.sys_heard = False  # whether this meeting has had any sound from the computer
+        self.sound = sound_watch.SoundWatch()  # levels and time of the running meeting's sound
+        self.sound_notice = None    # the one sentence about it that is most worth saying now
+        self.lid_reader = None      # whether the lid is shut over the microphone in use (Mac app)
+        self.lid_closed = False
+        self._lid_looked = 0.0
+        self._sound_watching = False
         self.mic_problem = None  # why the user's own voice is not being recorded: "denied", "unavailable"
         self.mic_seen = None  # when the last microphone frame came in (desktop capture)
         self.mic_since = 0.0  # since when frames are to be expected
@@ -261,6 +269,7 @@ class Pipeline:
         self.tidying = False  # rewriting the database once; it can take minutes
 
     def boot(self):
+        self._watch_sound()
         self._ai_check = threading.Thread(target=self.llm.verify_saved, daemon=True)
         self._ai_check.start()
         threading.Thread(target=self._boot_guarded, daemon=True).start()
@@ -608,6 +617,7 @@ class Pipeline:
                 "title": self.live_title(),
                 "translate": self.cur_translate, "mic": self.cur_mic,
                 "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
+                "sound_notice": self._choose_notice(),
                 "archiving": sorted(self.archiving_ids), "summarizing": sorted(self.summarizing),
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                 "recording_lost": self._lost_notices(),
@@ -684,6 +694,9 @@ class Pipeline:
             self.mic_absent = False
             self.sys_heard = False
             self.mic_problem = None
+            self._pause_mark(False)
+            self.sound.start()
+            self._look_at_lid()
             self.mic_seen = None
             self.mic_since = time.monotonic()
             self.vads = {channel: ChannelVAD(channel, self._on_segment, lambda: self.state == "recording")
@@ -1011,6 +1024,8 @@ class Pipeline:
             self.state = "paused"
             self.paused_by_app = by_app
             self._pause_started = time.time()
+            self.sound.pause()
+            self._pause_mark(True)
         self._pub_state()
 
     def resume(self, by_app=False):
@@ -1026,6 +1041,8 @@ class Pipeline:
             self.last_activity = time.time()
             self.mic_since = time.monotonic()
             self.state = "recording"
+            self.sound.resume()
+            self._pause_mark(False)
             if self.cur_record:
                 self._native_record_offset = max(self._native_record_samples.values())
                 self._native_record_anchor = time.monotonic()
@@ -1041,6 +1058,11 @@ class Pipeline:
                 return None
             for vad in self.vads.values():
                 vad.flush()
+            line = self.sound.line(self.cur_mic, last=True)
+            if line:
+                levels_log.info(line)
+            self.sound.pause()
+            self._pause_mark(False)
             transcription_done = threading.Event()
             self.transcribe_q.put((None, None, None, transcription_done))
             snap = self.recorder.stop_snapshot()
@@ -1721,16 +1743,21 @@ class Pipeline:
             self.sound_note(mid, "mic-missing" if on else "mic-unwanted")
         self._pub_state()
 
-    COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost", "stuck")
+    COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent")
 
     def sound_note(self, mid, word):
         """A word from the capture about sound that is missing or back. What was missed
         stays on the meeting's record: it is never shown as whole."""
+        if word.startswith("check:"):  # what the capture measured, for the log alone
+            if mid == self.meeting_id:
+                levels_log.info("meeting %s sound %s", mid, word[:300])
+            return
         with self.lock:
             if mid != self.meeting_id:
                 return
             gaps = self.sound_gaps.setdefault(mid, set())
-            kind = word[len("computer-"):] if word.startswith("computer-") else None
+            kind = word[len("computer-"):].replace("-", "_") if word.startswith("computer-") else None
+            was = self.sound_now["computer"]
             if kind == "gap":  # for the record only: nothing on screen, no window brought up
                 if self.state == "paused":
                     return  # nothing is being recorded then anyway
@@ -1739,6 +1766,8 @@ class Pipeline:
                 if mid in self.silent_said:
                     return
                 self.silent_said.add(mid)
+                self.sound_now["computer"] = kind
+            elif kind == "reconnecting":  # being built again: nothing is known to be missing yet
                 self.sound_now["computer"] = kind
             elif kind in self.COMPUTER_GAPS:
                 self.sound_now["computer"] = kind
@@ -1760,6 +1789,11 @@ class Pipeline:
             else:
                 return
             missing = sorted({"microphone" if gap == "microphone" else "computer" for gap in gaps})
+            if kind == "still_silent":
+                levels_log.warning("meeting %s: the computer's sound is not being recorded, %.0f s in", mid,
+                                   self.sound.recorded())
+            elif was == "still_silent" and not self.sound_now["computer"]:
+                levels_log.info("meeting %s: the computer's sound is recorded again, %.0f s in", mid, self.sound.recorded())
         try:
             db.update("meetings", mid, {"missing_audio": ",".join(missing)})
         except Exception:
@@ -1872,6 +1906,8 @@ class Pipeline:
         if problem:
             log.warning("meeting %s: the microphone is not being recorded (%s)", mid, problem)
         bus.publish({"type": "state", "mic_problem": problem}, store=False)
+        with self.lock:
+            self._note_notice()
 
     def _hear(self, samples):
         """Note the first sound from the computer. Called with the lock held."""
@@ -1879,11 +1915,110 @@ class Pipeline:
             self.sys_heard = True
             bus.publish({"type": "state", "sys_heard": True}, store=False)
 
+    # --- what is said about the sound ---
+
+    def _watch_sound(self):
+        if self._sound_watching:
+            return
+        self._sound_watching = True
+        # Only in the Mac app, which captures the sound itself.
+        if sys.platform == "darwin" and os.environ.get("MC_AUDIO_FIFO"):
+            from . import mac_lid
+            self.lid_reader = mac_lid.read
+
+        def loop():
+            while True:
+                try:
+                    self._sound_tick()
+                except Exception:
+                    log.exception("could not look after what is said about the sound")
+                time.sleep(1.0)
+        threading.Thread(target=loop, daemon=True, name="sound-watch").start()
+
+    def _sound_tick(self):
+        """Time passes, the lid opens or shuts: what is to be said may change."""
+        if self.sound.clock() - self._lid_looked >= LID_SEC:
+            self._look_at_lid()
+        with self.lock:
+            self._after_sound()
+
+    def _look_at_lid(self):
+        if not self.lid_reader:
+            return
+        self._lid_looked = self.sound.clock()
+        try:
+            self.lid_closed = bool(self.lid_reader())
+        except Exception:
+            self.lid_reader = None
+            self.lid_closed = False
+            log.exception("could not look at the lid")
+
+    def _after_sound(self):
+        """Called with the lock held."""
+        if self.state == "recording":
+            line = self.sound.line(self.cur_mic)
+            if line:
+                levels_log.info(line)
+        self._note_notice()
+
+    def _choose_notice(self):
+        if self.meeting_id is None or self.state == "idle":
+            return "lid_closed" if self.lid_closed and config.get("mic_enabled") else None
+        voice = self.sound.voiced or any(getattr(vad, "started", None) is not None
+                                         for vad in getattr(self, "vads", {}).values())
+        return sound_watch.choose(
+            lid=self.lid_closed, computer=self.sound_now["computer"],
+            mic_missing=bool(self.sound_now["microphone"] or self.mic_problem), mic_on=self.cur_mic,
+            recorded=self.sound.recorded(), computer_heard=self.sys_heard, mic_heard=self.sound.mic_heard,
+            captions=self.sound.captions, voice=voice)
+
+    def _note_notice(self):
+        """Tell the window when the sentence changes. Called with the lock held."""
+        notice = self._choose_notice()
+        if notice != self.sound_notice:
+            self.sound_notice = notice
+            bus.publish({"type": "state", "sound_notice": notice}, store=False)
+
+    def sound_channels(self):
+        """Each channel's loudness now and whether it is being heard, for the connected
+        app. Nothing of the sound itself. Empty for a channel that is turned off."""
+        with self.lock:
+            recorded, computer, out = self.sound.recorded(), self.sound_now["computer"], {}
+            microphone_wrong = (self.lid_closed or bool(self.sound_now["microphone"] or self.mic_problem)
+                                or (not self.sound.mic_heard and recorded >= sound_watch.MIC_SILENT_SEC))
+            states = {"microphone": ("mic", "no" if microphone_wrong else "yes" if self.sound.mic_heard else "notYet"),
+                      "computer": ("sys", "no" if computer or (not self.sys_heard and recorded >= sound_watch.NO_COMPUTER_SEC)
+                                   else "yes" if self.sys_heard else "notYet")}
+            for name, (channel, heard) in states.items():
+                if name == "microphone" and not self.cur_mic:
+                    continue
+                level = self.sound.level(channel)
+                out[name] = {"heard": heard} if level is None else {"level": level, "heard": heard}
+            return out
+
+    def _pause_mark(self, paused):
+        """The capture is in another process: a mark beside its pipe says the meeting is
+        paused, so that it builds nothing again meanwhile."""
+        fifo = os.environ.get("MC_AUDIO_FIFO")
+        if not fifo:
+            return
+        try:
+            if paused:
+                os.close(os.open(fifo + ".paused", os.O_WRONLY | os.O_CREAT, 0o600))
+            else:
+                os.unlink(fifo + ".paused")
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            log.warning("could not mark the pause for the capture: %s", describe(error))
+
     @property
     def can_record(self):
         return self.ready and not self.asr_loading and self.asr.engine is not None and not self.asr_error
 
     def _pub_state(self):
+        self.sound_notice = self._choose_notice()
+        bus.publish({"type": "state", "sound_notice": self.sound_notice}, store=False)
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                      "asr_error_reason": self.asr_error_reason,
                      "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
@@ -2229,7 +2364,10 @@ class Pipeline:
                         self.recorder.feed(channel, audio)
                     if channel == "sys":
                         self._hear(audio)
+                    if channel == "sys" or self.cur_mic:
+                        self.sound.feed(channel, audio)
                     self.vads[channel].feed(audio)
+                self._after_sound()
             return True
 
     def receive_native_audio(self, mid, channel, samples):
@@ -2244,6 +2382,9 @@ class Pipeline:
             if self.state == "recording":
                 if channel == "sys":
                     self._hear(samples)
+                if channel == "sys" or self.cur_mic:
+                    self.sound.feed(channel, samples)
+                self._after_sound()
                 if self.cur_record:
                     expected = self._native_record_offset + max(0, int((time.monotonic() - self._native_record_anchor) * SAMPLE_RATE) - len(samples))
                     gap = expected - self._native_record_samples[channel]
@@ -2260,6 +2401,7 @@ class Pipeline:
             return True
 
     def _on_segment(self, channel, started_at, audio):
+        self.sound.voiced = True
         with self._left_lock:
             self.segments_left += 1
         self.transcribe_q.put((self.meeting_id, channel, started_at, audio))
@@ -2312,6 +2454,7 @@ class Pipeline:
         live = row["meeting_id"] == self.meeting_id
         if live:  # someone spoke, whether or not it can be written
             self.last_activity = time.time()
+            self.sound.captions += 1
         if self.unsaved and time.monotonic() >= self._save_again_at:
             self._save_unsaved()
         # Behind any that are waiting, so that they are saved in the order spoken.
@@ -2401,6 +2544,14 @@ class Pipeline:
         except Exception:
             log.exception("a line was saved, but not everything that follows it was done")
 
+    def _dropped(self, channel, audio, reason, **numbers):
+        """A piece of speech that does not become a line: why, in numbers. Never its text."""
+        peak = float(np.abs(audio).max()) if len(audio) else 0.0
+        extra = "".join(f" {name}={value:.2f}" if isinstance(value, float) else f" {name}={value}"
+                        for name, value in numbers.items())
+        log.info("segment dropped channel=%s dur=%.1f peak=%.3f reason=%s%s", sound_watch.NAMES[channel],
+                 len(audio) / SAMPLE_RATE, peak, reason, extra)
+
     def _process_segment(self, mid, channel, started_at, audio):
         dur = len(audio) / SAMPLE_RATE
         emb, spk, is_new, newcomer = None, SELF, False, False
@@ -2414,14 +2565,16 @@ class Pipeline:
         speaker_enabled = self.speaker_recognition_ready and consent.voiceprint_allowed()
         if channel == "mic":
             if not self.cur_mic:
+                self._dropped(channel, audio, "microphone_off")
                 return
             if dur < MIC_MIN_DUR:
+                self._dropped(channel, audio, "too_short")
                 return
             t0 = started_at.timestamp()
             sysv = self.vads.get("sys")
             overlap = sysv.speech_ratio(t0, t0 + dur) if sysv else 0.0
             if overlap >= ECHO_OVERLAP:
-                log.info("mic segment dropped: overlaps system audio %.0f%% (echo)", overlap * 100)
+                self._dropped(channel, audio, "echo_of_computer", overlap=overlap)
                 return
             if speaker_enabled:
                 try:
@@ -2429,10 +2582,10 @@ class Pipeline:
                     sim = self.speakers.similarity_to_known(mic_emb)
                     sim_me = self.speakers.similarity_to_self(mic_emb)
                     if sim >= float(config.get("spk_threshold")) and sim > sim_me:
-                        log.info("mic segment dropped as echo (sim=%.2f, me=%.2f)", sim, sim_me)
+                        self._dropped(channel, audio, "echo_of_known_voice", sim=sim, me=sim_me)
                         return
                     if self.speakers.self_n >= SELF_GATE_MIN_N and sim_me < SELF_GATE_SIM:
-                        log.info("mic segment dropped: not my voice (me=%.2f)", sim_me)
+                        self._dropped(channel, audio, "not_my_voice", me=sim_me)
                         return
                 except Exception:
                     pass
@@ -2450,7 +2603,7 @@ class Pipeline:
                     sim_me = self.speakers.similarity_to_self(emb)
                     if mic_ov >= ECHO_OVERLAP and sim_me >= max(0.55, float(config.get("spk_threshold")) + 0.1) \
                             and sim_me > self.speakers.similarity_to_known(emb):
-                        log.info("sys segment dropped as own-voice echo (me=%.2f, mic overlap %.0f%%)", sim_me, mic_ov * 100)
+                        self._dropped(channel, audio, "echo_of_own_voice", me=sim_me, overlap=mic_ov)
                         return
                 if emb is not None:
                     spk, is_new, confident = self.speakers.match(emb, dur, roster=roster, cap=cap)
@@ -2461,29 +2614,30 @@ class Pipeline:
         lang_arg = src_cfg
         text, det = self.asr.transcribe(audio, language=lang_arg)
         if not text:
+            self._dropped(channel, audio, getattr(self.asr, "last_drop", None) or "empty")
             return
         if channel == "mic":
             conf = getattr(self.asr, "last_conf", None) or {}
             if conf.get("no_speech", 0) > MIC_NO_SPEECH_MAX or conf.get("logprob", 0) < MIC_LOGPROB_MIN:
-                log.info("mic segment dropped: low ASR confidence no_speech=%.2f logprob=%.2f chars=%d",
-                         conf.get("no_speech", 0), conf.get("logprob", 0), len(text))
+                self._dropped(channel, audio, "low_confidence", no_speech=conf.get("no_speech", 0),
+                              logprob=conf.get("logprob", 0), chars=len(text))
                 return
             import difflib
             now_ts = started_at.timestamp()
             for e in self.recent[-6:]:
                 if e.get("spk") != SELF and abs(e["ts"] - now_ts) <= 6.0 \
                         and difflib.SequenceMatcher(None, e["text"], text).ratio() >= ECHO_TEXT_SIM:
-                    log.info("mic segment dropped: same text as #%s (echo)", e["uid"])
+                    self._dropped(channel, audio, "echo_same_text", line=e["uid"])
                     return
         plain = re.sub(r"[\s、。，,.!?！？~ー〜…・]", "", text)
         if channel != "mic" and self.meeting_started and started_at.timestamp() - self.meeting_started > GREETING_GRACE_SEC \
                 and _GREETING_RE.match(plain):
-            log.info("greeting dropped as hallucination (%.0fs into meeting, %d chars)",
-                     started_at.timestamp() - self.meeting_started, len(text))
+            self._dropped(channel, audio, "greeting_hallucination", into=started_at.timestamp() - self.meeting_started,
+                          chars=len(text))
             return
         if len(plain) <= 2 or (dur < FILLER_MAX_DUR and FILLER_RE.match(text)) \
                 or (len(plain) <= HIRA_ONLY_MAX and re.fullmatch(r"[\u3041-\u3096ー]+", plain)):
-            log.debug("filler dropped (%d chars, %.1fs)", len(text), dur)
+            self._dropped(channel, audio, "filler", chars=len(text))
             return
         if mic_emb is not None:
             try:

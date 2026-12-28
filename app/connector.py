@@ -69,6 +69,7 @@ MAX_CONNECTIONS = 16
 DEADLINE_SECONDS = 5.0  # for a whole request to arrive, however it trickles
 MAX_NONCES = 2000
 PAGE_LINES = 500
+MAYBE_SILENT = ("silent", "reconnecting", "still_silent")  # the computer's sound may not be recorded
 ALERT_KINDS = ("RESPOND", "CONSIDER", "ASK", "CONTRIBUTE")
 
 HEX32 = re.compile(r"[0-9a-f]{32}")
@@ -374,7 +375,7 @@ class Connector:
         return bool(life.question or (life.away and not life.away["seen"]) or self._sound_missing(pipeline)
                     or pipeline.room_stop)
 
-    SOUND_CALLS = ("waiting", "denied", "unsure", "lost", "stuck")  # said of the computer's sound
+    SOUND_CALLS = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent")  # said of the computer's sound
 
     def _sound_missing(self, pipeline) -> bool:
         return pipeline.sound_now["computer"] in self.SOUND_CALLS or bool(pipeline.sound_now["microphone"])
@@ -389,7 +390,7 @@ class Connector:
         if word == "no-room":  # the recording is off for lack of room: the window comes, to say so
             self._attention(True)
             return
-        if word != "mic-missing" and word not in tuple("computer-" + kind for kind in self.SOUND_CALLS):
+        if word != "mic-missing" and word not in tuple("computer-" + kind.replace("_", "-") for kind in self.SOUND_CALLS):
             if not self._sound_missing(pipeline):
                 self.shown_for_sound = None
                 self.put_away_if_done()
@@ -890,6 +891,19 @@ class Connector:
                 **self._holding(),
                 **({"start_failed": True, **self._problem(pipeline.boot_error)} if pipeline.boot_error else {})}
 
+    def sound(self, connection_id: str) -> dict:
+        """Loudness and the one sentence, to be asked a few times a second: no lines, nothing
+        of the sound. Of a meeting that is not the app's, not even that there is one."""
+        from .pipeline import pipeline
+        mid, mine = pipeline.meeting_id, None
+        if mid is not None and pipeline.state != "idle":
+            row = db.query_one("SELECT uuid FROM meetings WHERE id=?", (mid,))
+            mine = row["uuid"] if row and store.owns(connection_id, row["uuid"]) else None
+        if not mine:
+            lid = pipeline.lid_closed and config.get("mic_enabled")
+            return {"meeting": None, "notice": "lid_closed" if lid else None}
+        return {"meeting": mine, **pipeline.sound_channels(), "notice": pipeline.sound_notice}
+
     def _models(self) -> dict:
         from . import models
         from .pipeline import pipeline
@@ -964,7 +978,7 @@ class Connector:
             "unsaved_lines": pipeline._unsaved_of(mid),  # said, and not yet in the database: being tried again
             "missing_audio": [part for part in (row.get("missing_audio") or "").split(",") if part],
             # Only a maybe (others play, zeros arrive), for a meeting going on; nothing to do with missing_audio.
-            "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] == "silent",
+            "computer_silent": mid == pipeline.meeting_id and pipeline.sound_now["computer"] in MAYBE_SILENT,
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],
@@ -1189,6 +1203,8 @@ class Connector:
         if method == "GET":
             if parts == ["status"]:
                 return self.status(connection_id)
+            if parts == ["sound"]:
+                return self.sound(connection_id)
             if len(parts) == 2 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]):
                 after = query.get("after", "0")
                 if not re.fullmatch(r"\d{1,15}", after):

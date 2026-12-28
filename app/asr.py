@@ -26,6 +26,7 @@ class ASR:
     def __init__(self, glossary_terms=()):
         self.engine = None
         self.last_conf = {}
+        self.last_drop = None  # why the last piece gave no text, as a word for the log
         self.set_glossary(glossary_terms)
 
     def set_glossary(self, terms):
@@ -72,13 +73,17 @@ class ASR:
             "no_speech": min((s.no_speech_prob for s in segments), default=0.0),
             "logprob": max((s.avg_logprob for s in segments), default=0.0),
         }
-        if not text or text in HALLUCINATIONS or self.last_conf["no_speech"] > 0.6:
+        self.last_drop = ("empty" if not text else "stock_hallucination" if text in HALLUCINATIONS
+                          else "no_speech" if self.last_conf["no_speech"] > 0.6 else None)
+        if self.last_drop:
             return None, None
         raw = text.encode()
         if len(raw) > 60 and len(zlib.compress(raw)) / len(raw) < 0.25:
+            self.last_drop = "repetitive"
             return None, None
         plain = re.sub(r"[\s、。，,.!?！？~ー〜…・]", "", text)
         if STOCK_RE.match(plain) and (
                 self.last_conf["no_speech"] > STOCK_NO_SPEECH or self.last_conf["logprob"] < STOCK_LOGPROB):
+            self.last_drop = "stock_phrase"
             return None, None
         return self.correct(text), info.language or language

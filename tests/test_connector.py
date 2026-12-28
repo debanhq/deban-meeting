@@ -184,6 +184,66 @@ class Case(unittest.TestCase):
             return run(PRELUDE + code, pathlib.Path(data_dir))
 
 
+class SoundStateTests(Case):
+    def test_levels_and_the_one_sentence_of_the_apps_own_meeting_alone(self):
+        out = self.run_app("""
+def chunk(level):
+    return np.where(np.arange(1600) % 16 < 8, level, -level).astype(np.float32)
+def feed(computer, mic):
+    for channel, level in (("sys", computer), ("mic", mic)):
+        pipeline.receive_native_audio(pipeline.meeting_id, channel, chunk(level))
+def sound(who=None):
+    return ask(who or me, "GET", "/v1/sound")[1]
+me = pair()
+out = {"idle": sound()}
+pipeline.lid_reader = lambda: True
+pipeline._sound_tick()
+out["lid"] = sound()
+pipeline.lid_reader = lambda: False
+pipeline._sound_tick()
+mine = start(me)
+feed(0.0, 0.002)
+out["quiet"] = sound()
+feed(0.5, 0.002)
+out["loud"] = sound()
+window.post("/api/meeting/mic", json={"on": False})
+out["micOff"] = sorted(sound())
+window.post("/api/meeting/mic", json={"on": True})
+ask(me, "POST", f"/v1/meeting/{mine}/pause", {})
+out["paused"] = sound()
+ask(me, "POST", f"/v1/meeting/{mine}/resume", {})
+out["silentField"] = []
+for word in ("computer-reconnecting", "computer-still-silent", "computer-ok"):
+    pipeline.sound_note(pipeline.meeting_id, word)
+    view = ask(me, "GET", "/v1/meeting/" + mine)[1]
+    out["silentField"].append([view["computer_silent"], sound()["notice"], it._sound_missing(pipeline)])
+out["unsigned"] = raw("GET", "/v1/sound")[0]
+out["query"] = ask(me, "GET", "/v1/sound?x=1")[0]
+ask(me, "POST", f"/v1/meeting/{mine}/end", {})
+settled(me, mine)
+window.post("/api/meeting/start", json={"consent": True})         # the person's own meeting
+feed(0.5, 0.002)
+out["notMine"] = sound()
+out["uuid"] = mine
+print(json.dumps(out))
+""")
+        self.assertEqual(out["idle"], {"meeting": None, "notice": None})
+        self.assertEqual(out["lid"], {"meeting": None, "notice": "lid_closed"})
+        quiet = out["quiet"]
+        self.assertEqual((quiet["meeting"], quiet["notice"]), (out["uuid"], None))
+        self.assertEqual(quiet["computer"], {"level": 0.0, "heard": "notYet"})
+        self.assertEqual(quiet["microphone"]["heard"], "yes")
+        self.assertTrue(0 < quiet["microphone"]["level"] < 0.3)
+        self.assertEqual(out["loud"]["computer"]["heard"], "yes")
+        self.assertGreater(out["loud"]["computer"]["level"], 0.8)
+        self.assertEqual(out["micOff"], ["computer", "meeting", "notice"])
+        self.assertEqual(out["paused"]["computer"], {"heard": "yes"})       # no level while paused
+        self.assertEqual(out["silentField"], [[True, "computer_silent", False], [True, "computer_still_silent", True],
+                                              [False, None, False]])
+        self.assertEqual((out["unsigned"], out["query"]), (401, 400))
+        self.assertEqual(out["notMine"], {"meeting": None, "notice": None})
+
+
 class WhenItIsOpenTests(Case):
     def test_shut_for_someone_who_never_connected_and_writes_nothing(self):
         out = self.run_app("""
