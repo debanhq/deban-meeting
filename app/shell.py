@@ -78,7 +78,7 @@ def _language():
         chosen, panel = kept.get("ui_lang"), kept.get("plugin_lang")
     except (OSError, ValueError, AttributeError):
         chosen = panel = None
-    if panel in ("zh", "ja", "en"):
+    if panel in ("zh", "zh-Hant", "ja", "en"):
         from .connector import own_copy
         if own_copy():
             return panel

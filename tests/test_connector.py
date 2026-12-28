@@ -800,7 +800,7 @@ numbers = ask(mine, "GET", "/v1/meeting/1")[0]
 print(json.dumps([while_window, start_refused, reach, pipeline.state, numbers]))
 """)
         status = {"ready": True, "meeting": None, "models": {"state": "ready", "done": 0, "total": 486212372}, "quittable": False,
-                  "features": ["consent", "disconnect", "setup", "locale", "saved_audio", "past_meetings", "pauses"],
+                  "features": ["consent", "disconnect", "setup", "locale", "locale_zh_hant", "saved_audio", "past_meetings", "pauses"],
                   "saves_audio": False, "ai_pending": False, "microphone": "unknown"}
         self.assertEqual(out, [status, [409, {"error": "not_now"}], [404] * 8, "recording", 404])
 

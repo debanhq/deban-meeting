@@ -2242,6 +2242,8 @@ class Pipeline:
             return f"会議 {stamp}" + ("（正常終了せず）" if orphan else "")
         if lang == "en":
             return f"Meeting {stamp}" + (" (not closed properly)" if orphan else "")
+        if lang == "zh-Hant":
+            return f"會議 {stamp}" + (" (未正常結束)" if orphan else "")
         return f"会议 {stamp}" + (" (未正常结束)" if orphan else "")
 
     FB_STEP = {"should": -0.02, "no": 0.01, "good": -0.01, "bad": 0.02}

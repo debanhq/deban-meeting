@@ -13,7 +13,7 @@ function ensureTraditionalConverter() {
   if (toTraditional || traditionalLoad) return
   traditionalLoad = import('opencc-js').then(({ Converter }) => {
     toTraditional = Converter({ from: 'cn', to: 'tw' })
-    listeners.forEach((fn) => fn('zh-Hant'))
+    listeners.forEach((fn) => fn(getUiLang()))
   })
 }
 
@@ -477,6 +477,7 @@ export function setPanelLang(l) {
   if (known && next === was) return
   known = true
   panel = next
+  if (panel === 'zh-Hant') ensureTraditionalConverter()
   // Told to the service only where it is the person's own that holds.
   if (!panel) syncServerLang(lang)
   if (next !== was) listeners.forEach((fn) => fn(getUiLang()))

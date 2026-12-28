@@ -345,7 +345,7 @@ two = ask(me, "GET", "/v1/request/" + body["request"])[1]["meeting"]
 out["with start"] = view(me, two)[1]["title"].split()[0]
 end(me, two)
 out["after"] = names(mine)[0]                            # an ended meeting keeps its name
-out["bad"] = [ask(me, "POST", "/v1/locale", body)[0] for body in ({}, {"locale": "fr"}, {"locale": "zh-Hant"}, {"locale": 1})]
+out["bad"] = [ask(me, "POST", "/v1/locale", body)[0] for body in ({}, {"locale": "fr"}, {"locale": "zh-Latn"}, {"locale": 1})]
 out["kept"] = config.get("ui_lang")
 print(json.dumps(out))
 """)
@@ -359,6 +359,34 @@ print(json.dumps(out))
         self.assertEqual(out["after"], "会議")
         self.assertEqual(out["bad"], [400] * 4)
         self.assertEqual(out["kept"], "en")
+
+    def test_a_panel_in_traditional_chinese_is_answered_in_it(self):
+        out = self.run_copy("""
+import datetime as dt
+from_plugins_copy()
+config.update({"ui_lang": "en", "src_lang": "zh"})
+me = pair()
+out = {"has": "locale_zh_hant" in ask(me, "GET", "/v1/status")[1]["features"]}
+status, body = ask(me, "POST", "/v1/meeting/start", {"consent": True, "locale": "zh-Hant"})
+assert status == 200, body
+mine = ask(me, "GET", "/v1/request/" + body["request"])[1]["meeting"]
+say(mine, "from the computer")
+say(mine, "my own", speaker=-1)
+got = view(me, mine)[1]
+out["names"] = [got["title"].split()[0], [line["speaker"] for line in got["lines"]]]
+out["words"] = [localization.language(), shell.said_in(), config.unsure_label(), window.get("/api/status").json()["plugin_lang"],
+                pipeline._fallback_title(dt.datetime(2026, 12, 28), orphan=True).split()[0]]
+end(me, mine)
+out["others"] = []
+for said in ("zh-TW", "zh-HK", "zh-MO", "zh-Hant-TW"):
+    ask(me, "POST", "/v1/locale", {"locale": "en"})
+    out["others"].append([ask(me, "POST", "/v1/locale", {"locale": said})[0], config.get("plugin_lang")])
+print(json.dumps(out))
+""")
+        self.assertEqual(out["has"], True)
+        self.assertEqual(out["names"], ["會議", ["發言人1", "我"]])
+        self.assertEqual(out["words"], ["zh-Hant", "zh-Hant", "不確定是誰", "zh-Hant", "會議"])
+        self.assertEqual(out["others"], [[200, "zh-Hant"]] * 4)
 
     def test_an_installed_deban_keeps_the_persons_language_whatever_is_said(self):
         out = self.run_copy("""

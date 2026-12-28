@@ -58,6 +58,17 @@ test('the setting that would do nothing is shut and says why', async () => {
   assert.equal(i18n.T('uiLangFollowsPanel'), 'Language follows the panel in Orca.')
 })
 
+test('a panel in Traditional Chinese is shown in it, what is not written out too', async () => {
+  const i18n = await fresh(5)
+  const told = []
+  i18n.onLangChange((l) => told.push(l))
+  i18n.setPanelLang('zh-Hant')
+  assert.equal(i18n.getUiLang(), 'zh-Hant')
+  for (let n = 0; n < 300 && i18n.T('paused') !== '已暫停'; n++) await settle()
+  assert.equal(i18n.T('paused'), '已暫停')
+  assert.equal(told.at(-1), 'zh-Hant')
+})
+
 test('a paused meeting is said in the settled words', async () => {
   const i18n = await fresh(4)
   const said = {

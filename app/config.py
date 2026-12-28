@@ -162,7 +162,7 @@ def get(key):
 
 
 _ENUMS = {"src_lang": {"ja", "en", "zh"}, "out_lang": {"zh", "zh-Hant", "ja", "en"},
-          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh"}}
+          "ui_lang": {"", "ja", "en", "zh", "zh-Hant"}, "plugin_lang": {"", "ja", "en", "zh", "zh-Hant"}}
 
 
 def _validate(k, v):

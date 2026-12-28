@@ -75,7 +75,8 @@ MAX_NONCES = 2000
 PAGE_LINES = 500
 PAST_MEETINGS = 100     # as many as the list of earlier meetings gives
 REVEAL_GAP_SECONDS = 1  # between two files selected in Finder
-LOCALES = ("zh", "ja", "en")
+LOCALES = ("zh", "zh-Hant", "ja", "en")
+TRADITIONAL = ("zh-TW", "zh-HK", "zh-MO")  # and anything under "zh-Hant": all one here
 MAYBE_SILENT = ("silent", "reconnecting", "still_silent")  # the computer's sound may not be recorded
 ALERT_KINDS = ("RESPOND", "CONSIDER", "ASK", "CONTRIBUTE")
 
@@ -125,6 +126,7 @@ FEATURES = ("consent",        # a meeting may be started with the person's agree
             "disconnect",     # the app may give up its own connection
             "setup",          # its page can show and ask for what a first meeting needs
             "locale",         # it may say which language its page is in
+            "locale_zh_hant",  # that language may be Traditional Chinese
             "saved_audio",    # it may set whether sound files are kept, and have one shown
             "past_meetings",  # it may list what earlier connections started in the plugin's copy
             "pauses")         # a meeting says when it was paused
@@ -225,9 +227,12 @@ def _fields(body: dict, required=(), optional=()):
 
 def _locale(body: dict):
     """The language the app's page is in, or None where it does not say."""
-    if "locale" in body and body["locale"] not in LOCALES:
+    said = body.get("locale")
+    if isinstance(said, str) and (said in TRADITIONAL or said.startswith("zh-Hant-")):
+        said = "zh-Hant"
+    if "locale" in body and said not in LOCALES:
         raise Refused(400, "fields")
-    return body.get("locale")
+    return said
 
 
 def _text(body: dict, name: str, pattern) -> str:
