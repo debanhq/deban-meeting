@@ -30,6 +30,7 @@
 - A paused meeting keeps showing its time when you leave its page and come back, instead of 00:00:00.
 - Documents selected for a meeting are now used in Japanese and Chinese meetings, and the excerpt sent is the part that matches what is being said. Matching is still weak when the document and the meeting are in different languages, including Simplified against Traditional Chinese, or use different words for the same thing.
 - Subtitle credits that the speech model made up when nobody was speaking (such as 字幕by…) are no longer shown.
+- With the interface in Simplified Chinese, the captions of a Chinese meeting are now written in Simplified characters. Before, they often came out in Traditional characters.
 - The interface language you choose is now kept after you quit the Mac or Windows app. If it was reset before, choose it once more.
 - **The meeting language is no longer Japanese for everyone.** In 1.0.5 a new install of the Mac app started with Japanese as the meeting language whatever the system’s language, and so did Windows on a Chinese system. Now, before the first meeting of a new install, the box that asks whether everyone has agreed to be recorded also asks for the meeting language (Japanese, Chinese or English), with your system’s language already selected. It is asked once, and your choice is kept.
 - The meeting language is now shown under **Record** and in the bar of a running meeting. Press it to change it, also during a meeting: what is said from then on is recognized in the new language.
