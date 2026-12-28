@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, sound_watch, titles, trash, upgrade_backup
+from . import answers, config, consent, db, disk_room, erase, erased_files, explain, localization, meetings, models, native_text, partial_audio, shell, simplified, sound_watch, titles, trash, upgrade_backup
 from .asr import ASR, GREETING_RE as _GREETING_RE, STOCK_RE as _STOCK_RE
 from .audio.base import SAMPLE_RATE
 from .context import glossary
@@ -2919,6 +2919,8 @@ class Pipeline:
         if not text:
             self._dropped(channel, audio, getattr(self.asr, "last_drop", None) or "empty")
             return
+        # Before anything compares, keeps or sends it, so that all of them have the same words.
+        text = simplified.line(text, det)
         if channel == "mic":
             conf = getattr(self.asr, "last_conf", None) or {}
             if conf.get("no_speech", 0) > MIC_NO_SPEECH_MAX or conf.get("logprob", 0) < MIC_LOGPROB_MIN:
