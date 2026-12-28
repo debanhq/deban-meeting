@@ -162,16 +162,14 @@ from app import APP_VERSION
 (where / ".complete").write_text(json.dumps({"version": APP_VERSION, "sha256": models.SHA256[models.ECAPA]}))
 memory_short = []
 class Encoder:
-    @classmethod
-    def from_hparams(cls, source, savedir, overrides):
-        if (where / "embedding_model.ckpt").read_bytes() != voice["embedding_model.ckpt"] or memory_short:
-            raise RuntimeError("cannot be loaded")
-        return cls()
     def encode_batch(self, t):
         return torch.ones(1, 1, 4)
-stand_in = types.ModuleType("speechbrain.inference.speaker")
-stand_in.EncoderClassifier = Encoder
-sys.modules["speechbrain.inference.speaker"] = stand_in
+def load(folder):
+    if (where / "embedding_model.ckpt").read_bytes() != voice["embedding_model.ckpt"] or memory_short:
+        raise RuntimeError("cannot be loaded")
+    return Encoder()
+from app import speaker_model
+speaker_model.load = load
 consent.set_voiceprint(True)
 models.urllib.request.urlopen = served
 pipeline.asr.engine = object()

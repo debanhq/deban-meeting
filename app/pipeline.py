@@ -269,6 +269,7 @@ class Pipeline:
         self.models_waiting = False  # and there is something to fetch
         self.speaker_recognition_ready = False
         self.speaker_recognition_error = ""
+        self.speaker_model_altered = False  # its files are not what they should be: until asked for again
         self.boot_error = None
         self._retry_lock = threading.Lock()
         self.upgrading_since = None  # while the copy of earlier data is being made
@@ -481,22 +482,35 @@ class Pipeline:
                         self._pub_state()
                 # Not fetched for someone who has not agreed to speaker recognition.
                 # Agreeing was itself the click for this one (its size is said there): never held.
-                if not self.speaker_recognition_ready and consent.voiceprint_allowed():
-                    try:
-                        self.speakers.load_model()
-                        self.speaker_recognition_ready = True
-                        self.speaker_recognition_error = ""
-                    except Exception as error:
-                        self.speaker_recognition_error = str(error)[:300]
-                        log.exception("Speaker recognition unavailable")
-                        try:  # a bad file still marked complete would be loaded again every time
-                            models.intact(models.ECAPA)
-                        except Exception:
-                            log.exception("could not check the speaker model's files")
+                self._prepare_speaker_model()
             finally:
                 self._model_lock.release()
 
         threading.Thread(target=run, daemon=True, name="models-prepare").start()
+
+    def _prepare_speaker_model(self):
+        if self.speaker_recognition_ready or self.speaker_model_altered or not consent.voiceprint_allowed():
+            return
+        try:
+            self.speakers.load_model()
+            self.speaker_recognition_ready = True
+            self.speaker_recognition_error = ""
+        except models.Altered:
+            log.warning("the speaker model's files are not what they should be: it is not used")
+            self.speaker_model_altered = True
+            self._pub_state()
+        except Exception as error:
+            self.speaker_recognition_error = str(error)[:300]
+            log.exception("Speaker recognition unavailable")
+            try:  # a bad file still marked complete would be loaded again every time
+                models.intact(models.ECAPA)
+            except Exception:
+                log.exception("could not check the speaker model's files")
+
+    def ask_for_speaker_model_again(self):
+        if self.speaker_model_altered:
+            self.speaker_model_altered = False
+            self._pub_state()
 
     def release_downloads(self):
         """A click asked for the models: in the plugin, or in Deban's own window."""
@@ -618,6 +632,7 @@ class Pipeline:
                 "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                 "asr_error_reason": self.asr_error_reason,
                 "models_waiting": self.models_waiting,
+                "voice_model_altered": self.speaker_model_altered,
                 "boot_error": self.boot_error, "llm_on": self.llm.available, "llm_error": self.llm.check_error,
                 "tidying": self.tidying, "upgrading_since": self.upgrading_since,
                 "undeleted": erased_files.count(),
@@ -2123,6 +2138,7 @@ class Pipeline:
         self._log_notice(self.sound_notice)
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                      "asr_error_reason": self.asr_error_reason,
+                     "voice_model_altered": self.speaker_model_altered,
                      "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
                      "upgrading_since": self.upgrading_since,
                      "undeleted": erased_files.count(), "archiving": sorted(self.archiving_ids),

@@ -184,6 +184,7 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [modelProg, setModelProg] = useState(null)
   const [modelsWaiting, setModelsWaiting] = useState(false)  // started for the plugin: not fetched until asked
+  const [voiceAltered, setVoiceAltered] = useState(false)  // the speaker model's files are not right: not used
   useEffect(() => {
     if (ready) { setModelProg(null); return }
     const tick = () => api('/models/status').then((m) => { if (m) { setModelProg(m.total ? { done: m.done, total: m.total } : null); setReady(m.pipeline_ready); setAsrError(m.asr_error || ''); setAsrReason(m.asr_error_reason || ''); setModelsWaiting(!!m.waiting) } })
@@ -321,6 +322,7 @@ export default function App() {
           if (ev.boot_error) setBootError(ev.boot_error)
           if ('asr_error' in ev) { setAsrError(ev.asr_error || ''); setAsrReason(ev.asr_error_reason || '') }
           if ('models_waiting' in ev) setModelsWaiting(!!ev.models_waiting)
+          if ('voice_model_altered' in ev) setVoiceAltered(!!ev.voice_model_altered)
           if (ev.mode === 'idle' && capture.current) {
             capture.current.close()
             capture.current = null
@@ -698,6 +700,9 @@ export default function App() {
           </div>}
           {asrError && <div className="live-notice" role="alert" data-notice="model-failed" data-reason={asrReason}>{T(modelFailedKey(asrReason))}
             {' '}<button onClick={async () => { setAsrError(''); await post('/models/prepare', {}) }}>{T('fatalRetry')}</button>
+          </div>}
+          {voiceAltered && <div className="live-notice warn" role="alert" data-notice="voice-model-altered">{T('voiceModelAltered')}
+            {' '}<button onClick={() => post('/models/prepare', {})}>{connectorText(getUiLang(), 'conModelFetch')}</button>
           </div>}
           {archiving && <div className="live-notice" role="status" data-notice="archiving">{T('archiving')}</div>}
           {tidying && <div className="live-notice" role="status" data-notice="tidying">{T('tidying')}</div>}

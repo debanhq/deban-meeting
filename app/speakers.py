@@ -64,12 +64,12 @@ class SpeakerStore:
     def load_model(self):
         import torch
         torch.set_num_threads(2)
-        from speechbrain.inference.speaker import EncoderClassifier
-        model_dir = models.ensure(models.ECAPA)
-        self.model = EncoderClassifier.from_hparams(
-            source=str(model_dir), savedir=str(model_dir),
-            overrides={"pretrained_path": str(model_dir)},
-        )
+        from . import speaker_model
+        # Marked complete says what the files were once: they are looked at again each time. One
+        # that has changed since is not used, and the person is told.
+        if models.is_ready(models.ECAPA) and not models.intact(models.ECAPA):
+            raise models.Altered(models.ECAPA)
+        self.model = speaker_model.load(models.ensure(models.ECAPA))
         self._torch = torch
         self._encode(np.zeros(16000, dtype=np.float32))  # warm-up on silence
 
@@ -279,7 +279,7 @@ class SpeakerStore:
         try:
             p = self._self_path()
             if p.exists():
-                arr = np.load(p)
+                arr = np.load(p, allow_pickle=False)
                 self.self_emb, self.self_n = arr[:-1], int(arr[-1])
         except Exception:
             self.self_emb, self.self_n = None, 0

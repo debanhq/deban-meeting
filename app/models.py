@@ -42,6 +42,10 @@ _items = {}
 _status = {"active": "", "file": "", "done": 0, "total": 0, "error": "", "updated": 0.0}
 
 
+class Altered(RuntimeError):
+    """A model's file is no longer what was downloaded: it is not loaded."""
+
+
 def file_url(repo, name):
     return f"https://huggingface.co/{repo}/resolve/{REVISIONS[repo]}/{name}?download=true"
 

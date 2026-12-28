@@ -248,11 +248,12 @@ def request_desktop_permission(body: DesktopPermissionIn):
 def models_status():
     return {**models.status(), "asr_error": pipeline.asr_error, "asr_error_reason": pipeline.asr_error_reason,
             "pipeline_ready": pipeline.can_record,
-            "waiting": pipeline.models_waiting}
+            "waiting": pipeline.models_waiting, "voice_model_altered": pipeline.speaker_model_altered}
 
 
 @app.post("/api/models/prepare")
 def models_prepare():
+    pipeline.ask_for_speaker_model_again()
     if pipeline.downloads_held:
         pipeline.release_downloads()  # asked for in Deban's own window
     elif pipeline.ready:
