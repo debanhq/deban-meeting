@@ -41,7 +41,9 @@ print(json.dumps({"record": config.get("record_audio")}))
     def test_old_installation_without_the_setting_keeps_recording(self):
         (self.data / "config.json").write_text(json.dumps({"ui_lang": "ja", "src_lang": "en"}))
         self.assertTrue(self.run_app(self.READ)["record"])
-        self.assertEqual(self.stored(), {"ui_lang": "ja", "src_lang": "en", "record_audio": True})
+        stored = self.stored()
+        stored.pop("first_lang")  # nothing recorded here yet: the other language is settled from the system
+        self.assertEqual(stored, {"ui_lang": "ja", "src_lang": "en", "record_audio": True})
 
     def test_old_installation_with_only_a_database_keeps_recording(self):
         import sqlite3
