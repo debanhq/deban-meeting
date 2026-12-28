@@ -284,6 +284,18 @@ print(json.dumps(out))
 """, env=lambda data: {"MC_AUDIO_FIFO": str(data / "capture.fifo")})
         self.assertEqual(out, [False, True, False, True, False])
 
+    def test_each_sentence_shown_is_noted_in_the_log(self):
+        out = self.run_app("""
+begin()
+feed(16)
+feed(5)
+feed(0.5, computer=0.1)
+print(json.dumps([line.split(" sound ")[1] for line in logged.getvalue().splitlines() if " sound notice=" in line]))
+""")
+        self.assertEqual([entry.split(" t=")[0] for entry in out],
+                         ["notice=no_voice", "notice=computer_not_heard", "notice=no_voice"])
+        self.assertEqual(out[0].split(" t=")[1], "15")
+
     def test_the_log_has_numbers_and_reasons_and_no_words(self):
         out = self.run_app("""
 begin()

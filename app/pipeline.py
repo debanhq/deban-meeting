@@ -246,6 +246,7 @@ class Pipeline:
         self.sys_heard = False  # whether this meeting has had any sound from the computer
         self.sound = sound_watch.SoundWatch()  # levels and time of the running meeting's sound
         self.sound_notice = None    # the one sentence about it that is most worth saying now
+        self._notice_logged = None
         self.lid_reader = None      # whether the lid is shut over the microphone in use (Mac app)
         self.lid_closed = False
         self._lid_looked = 0.0
@@ -1977,7 +1978,15 @@ class Pipeline:
         notice = self._choose_notice()
         if notice != self.sound_notice:
             self.sound_notice = notice
+            self._log_notice(notice)
             bus.publish({"type": "state", "sound_notice": notice}, store=False)
+
+    def _log_notice(self, notice):
+        """Which sentence was up, and when: what the person was told can be read back."""
+        if notice != self._notice_logged:
+            self._notice_logged = notice
+            when = f" t={round(self.sound.recorded())}" if self.meeting_id is not None and self.state != "idle" else ""
+            levels_log.info("meeting %s sound notice=%s%s", self.meeting_id, notice or "none", when)
 
     def sound_channels(self):
         """Each channel's loudness now and whether it is being heard, for the connected
@@ -2018,6 +2027,7 @@ class Pipeline:
 
     def _pub_state(self):
         self.sound_notice = self._choose_notice()
+        self._log_notice(self.sound_notice)
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                      "asr_error_reason": self.asr_error_reason,
                      "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
