@@ -296,6 +296,16 @@ for (name, spans, late) in [("pauses", [(0.5, 0.6), (0.05, 0.3), (0.03, 0.03), (
     out[name] = [last, t.end()]
 }
 
+// The gate on its own: a time no system would give in earnest does not hold back what follows.
+do {
+    var on = true
+    let gate = PauseGate { on }
+    _ = gate.holds(0)
+    on = false
+    Thread.sleep(forTimeInterval: 0.1)
+    out["gate"] = [gate.holds(0.5), gate.holds(0.01), gate.holds(1_000_000), gate.holds(.nan), gate.holds(0.01, 0.5)]
+}
+
 // A quiet computer is checked with the tone and noted; paused, the loudness is left out.
 let quietComputer: (Computer) -> Void = { $0.systemLevel = 0; $0.probeAnswer = .heard }
 t = Trial(quietComputer)
@@ -726,6 +736,9 @@ class MacSystemAudioTests(unittest.TestCase):
             # And what was said from the moment of going on is all there, both ways.
             for kept, pace in zip(seen["keptSound"], seen["pace"]):
                 self.assertGreater(kept, (seen["running"] - 0.3) * pace, (name, seen))
+
+    def test_an_absurd_age_of_a_block_does_not_hold_back_what_follows_a_pause(self):
+        self.assertEqual(self.out["gate"], [True, False, False, False, True])
 
     def test_while_paused_the_checks_note_no_loudness(self):
         checked, paused = self.out["checked"][0]["notes"], self.out["pausedChecks"][0]["notes"]

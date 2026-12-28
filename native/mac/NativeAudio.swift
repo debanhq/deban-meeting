@@ -60,6 +60,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var endReason: EndReason?
     private var activeStream: SCStream?
     private var screenGate: PauseGate?  // for screen recording; the other way has its own
+    private var toldPaused = false      // by the service's own word, which needs no disk
     private var ready = false
     private var pendingBytes = 0
     private var droppingFrames = false
@@ -142,8 +143,6 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     private func recordThroughTap(_ id: Int) -> Bool {
         lock.lock(); ready = true; said = SoundSaid(); lock.unlock()
         announce()
-        // The service leaves this mark beside the pipe while the meeting is paused.
-        let pauseMark = fifo.path + ".paused"
         while true {
             let mic = microphoneStatus()
             if mic != .authorized { say(.microphoneMissing) }
@@ -152,7 +151,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                                      unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
                                      answered: { Self.settings.set(true, forKey: Self.askedKey) },
                                      heard: { Self.settings.set(true, forKey: Self.heardKey) },
-                                     paused: { FileManager.default.fileExists(atPath: pauseMark) })
+                                     paused: pauses)
             lock.lock(); let before = said; lock.unlock()
             capture.start(microphone: mic == .authorized, said: before, send: { [self] tag, samples in
                 send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
@@ -263,9 +262,24 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         return session
     }
 
-    private func markReady(_ stream: SCStream) {
+    /// The service says the meeting is paused, or goes on.
+    func hold(_ on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        toldPaused = on
+    }
+
+    /// Paused by either of the two ways it is said: the word, and the mark beside the pipe.
+    private var pauses: () -> Bool {
         let mark = fifo.path + ".paused"
-        let gate = PauseGate { FileManager.default.fileExists(atPath: mark) }
+        return { [weak self] in
+            var told = false
+            if let self { self.lock.lock(); told = self.toldPaused; self.lock.unlock() }
+            return told || FileManager.default.fileExists(atPath: mark)
+        }
+    }
+
+    private func markReady(_ stream: SCStream) {
+        let gate = PauseGate(pauses)
         lock.lock(); activeStream = stream; screenGate = gate; lock.unlock()
         announce()
         lock.lock(); ready = true; lock.unlock()
@@ -405,8 +419,8 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         // Delivered on a queue, it may come late: judged by when it was taken, not by now.
         lock.lock(); let gate = screenGate; lock.unlock()
         var age = ProcessInfo.processInfo.systemUptime - CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)
-        if !(age >= 0 && age < 10) { age = 0 }
-        if gate?.holds(max(age, CMTimeGetSeconds(sampleBuffer.duration))) ?? false { return }
+        age = max(age, 0)
+        if gate?.holds(age, CMTimeGetSeconds(sampleBuffer.duration)) ?? false { return }
         try? sampleBuffer.withAudioBufferList { buffers, _ in
             for buffer in buffers {
                 guard let data = buffer.mData, buffer.mDataByteSize > 0 else { continue }

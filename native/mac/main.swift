@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         debanLog(internalBenchMark)
 #endif
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
+        orca.holdSound = { [weak self] on in self?.capture?.hold(on) }
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.markPaused = { [recordingMark] on in recordingMark.pause(on) }
         orca.markTextOnly = { [recordingMark] on in recordingMark.textOnly(on) }

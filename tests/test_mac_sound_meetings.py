@@ -38,6 +38,8 @@ final class Meeting {
     private var found: [String] = []
     private var measured: [String] = []
     private var over = false, ran = false, gone = false, readies = 0
+    private var arrived = 0  // samples of either channel
+    func taken() -> Int { lock.lock(); defer { arrived = 0; lock.unlock() }; return arrived }
     private let ended = DispatchSemaphore(value: 0)
 
     init(_ path: String) {
@@ -58,6 +60,9 @@ final class Meeting {
                     if buffer.count < 9 + length { break }
                     if buffer[0] == UInt8(ascii: "R") {
                         lock.lock(); readies += 1; if readies > 1 { gone = true }; lock.unlock()
+                    }
+                    if buffer[0] == UInt8(ascii: "S") || buffer[0] == UInt8(ascii: "M") {
+                        lock.lock(); arrived += length / 4; lock.unlock()
                     }
                     if buffer[0] == UInt8(ascii: "N") {
                         let word = String(decoding: buffer[9..<9 + length], as: UTF8.self)
@@ -374,6 +379,27 @@ do {
     NativeAudioCapture.settings = Memory()
 }
 
+// Told by the service's word that the meeting is paused, with no mark beside the pipe.
+do {
+    NativeAudioCapture.settings = Memory()
+    let computer = Computer()
+    let (capture, path) = app("held", computer)
+    capture.start()
+    let meeting = Meeting(path)
+    Thread.sleep(forTimeInterval: 0.8)
+    var seen: [Int] = []
+    for on in [false, true, false] {
+        capture.hold(on)
+        Thread.sleep(forTimeInterval: 0.3)
+        _ = meeting.taken()
+        Thread.sleep(forTimeInterval: 0.5)
+        seen.append(meeting.taken())
+    }
+    out["held"] = seen
+    capture.stop()
+    meeting.end()
+}
+
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)
 """
 
@@ -426,6 +452,12 @@ class MacSoundMeetingsTests(unittest.TestCase):
         self.assertIn("computer-denied", first["words"])
         self.assertIn("mic-ok", first["words"])
         self.assertIn("computer-denied", second["words"], second)
+
+    def test_told_of_a_pause_without_the_mark_nothing_is_sent_on(self):
+        going, held, again = self.out["held"]
+        self.assertGreater(going, 1000)
+        self.assertEqual(held, 0)
+        self.assertGreater(again, 1000)
 
     def test_without_the_persons_press_nothing_leads_to_screen_recording(self):
         cases = self.out["cases"]

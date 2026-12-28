@@ -83,12 +83,41 @@ def copy_loudest():
 """
 
 
+# The mark that tells the Mac capture of a pause cannot be made: no room left on the disk. The
+# capture here goes on sending, as one that was never told would.
+NO_MARK = r"""
+import os
+from app import shell
+os.environ["MC_AUDIO_FIFO"] = str(config.DATA_DIR / "pipe")
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+told_app = []
+shell.tell_app = told_app.append
+real_open = os.open
+def no_room(path, *a, **k):
+    if str(path).endswith(".paused"):
+        raise OSError(28, "No space left on device")
+    return real_open(path, *a, **k)
+os.open = no_room
+"""
+
+
 class Paused(Case):
     def run_app(self, code, env=None):
         return super().run_app(PRELUDE + code, env)
 
     def test_nothing_of_the_sound_is_kept_or_sent(self):
-        out = self.run_app("""
+        self.nothing_is_kept_or_sent("told_app = []\n")
+
+    def test_nor_when_the_capture_cannot_be_told_by_its_mark(self):
+        out = self.nothing_is_kept_or_sent(NO_MARK)
+        self.assertIn("could not mark the pause", out["log"])
+        # The app is told on the other way, which needs no room: by the service's own word.
+        said = [word for word in out["app"] if word in ("recording", "paused", "idle")]
+        self.assertEqual(said[:3], ["recording", "paused", "recording"])
+
+    def nothing_is_kept_or_sent(self, how):
+        out = self.run_app(how + """
 mid = start()
 give(SAID, 2.0)                                            # still going on when the pause is pressed
 client.post("/api/meeting/pause")
@@ -114,7 +143,7 @@ path = db.query_one("SELECT audio_path FROM meetings WHERE id=?", (mid,))["audio
 print(json.dumps({"before": before, "during": during, "told": told, "levels": levels,
                   "heard": heard, "embedded": embedded, "stretches": stretches,
                   "copy": copy_max, "recording": loudest(pathlib.Path(path)),
-                  "asked": [a for a in asked if "予算" in a][:1] != [], "log": logged.getvalue()}))
+                  "asked": [a for a in asked if "予算" in a][:1] != [], "log": logged.getvalue(), "app": told_app}))
 """)
         self.assertEqual(out["before"], out["during"])
         self.assertNotRegex(out["told"], r"sound t=|peak=|rms=")
@@ -128,6 +157,7 @@ print(json.dumps({"before": before, "during": during, "told": told, "levels": le
         self.assertLess(out["recording"], 0.5)
         lines = [l for l in out["log"].splitlines() if l.startswith("meeting ") and l.endswith((" paused", " resumed"))]
         self.assertEqual(lines, ["meeting 1 paused", "meeting 1 resumed"])
+        return out
 
     def test_what_was_said_before_the_pause_is_written_and_nothing_more(self):
         out = self.run_app("""

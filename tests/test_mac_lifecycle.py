@@ -244,8 +244,11 @@ do {
     orca.policy = { _ in }
     orca.showMark = { told.append($0 ? "mark" : "no mark") }
     orca.markPaused = { told.append($0 ? "paused" : "running") }
+    var held: [Bool] = []
+    orca.holdSound = { held.append($0) }
     for word in orca.words(in: Data("@deban recording\\n@deban paused\\n@deban recording\\n@deban idle\\n".utf8)) { orca.obey(word) }
     out["paused words"] = told
+    out["held"] = held                                  // as each word is read, not waiting for the screen
     var dropped: [[String]] = []
     for language in ["en", "zh", "zh-Hant", "ja"] {
         let mark = RecordingMark()
@@ -655,6 +658,7 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual(out["sound stopped words"], ["mark", "running", "text only", "mark", "paused",
                                                       "mark", "running", "sound too"])
         self.assertEqual(out["paused words"], ["mark", "running", "mark", "paused", "mark", "running", "no mark"])
+        self.assertEqual(out["held"], [False, True, False, False])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.markPaused = ", shell)
         self.assertIn('recordingMark.onResume = { [weak orca] in orca?.tell?("resume") }', shell)

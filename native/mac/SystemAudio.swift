@@ -78,8 +78,11 @@ final class PauseGate {
 
     deinit { timer.cancel() }
 
-    /// Whether a piece whose first sample was taken `age` seconds ago has any of a pause in it.
-    func holds(_ age: Double) -> Bool {
+    /// Whether a piece whose first sample was taken `age` seconds ago, `length` seconds long,
+    /// has any of a pause in it. An age no system would give in earnest is not gone by: it
+    /// would hold back everything after a pause.
+    func holds(_ age: Double, _ length: Double = 0) -> Bool {
+        let age = max(age < 10 ? age : 0, length)
         let now = ProcessInfo.processInfo.systemUptime, held = paused()
         lock.lock(); defer { lock.unlock() }
         if held { seen = now }
@@ -521,7 +524,7 @@ final class TapCapture {
     private func take(_ block: SoundBlock, _ token: Int) {
         // Looked at here, where it is read: what is from a pause is never kept to be sent.
         let length = block.rate > 0 ? Double(max(block.microphone.count, block.system.count)) / block.rate : 0
-        let unsent = gate.holds(max(block.age, length))
+        let unsent = gate.holds(block.age, length)
         lock.lock(); defer { lock.unlock() }
         if token == takingOver && !stopped && (!block.microphone.isEmpty || !block.system.isEmpty) {
             accepted = token

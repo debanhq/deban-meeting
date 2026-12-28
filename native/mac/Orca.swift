@@ -314,6 +314,8 @@ final class Orca: NSObject {
             unread = Data(unread[unread.index(after: end)...])
             let text = String(data: line, encoding: .utf8)
             if let text, text.hasPrefix("@deban "), let word = Word(rawValue: String(text.dropFirst(7))) {
+                // Here, where it is read, and not when the screen gets to it.
+                if [.recording, .textonly, .paused, .idle].contains(word) { holdSound(word == .paused) }
                 found.append(word)
             } else if let text, ["fault-", "mark-", "note-", "speak-"].contains(where: { text.hasPrefix("@deban " + $0) }) {
                 faulted(String(text.dropFirst(7)))
@@ -388,6 +390,9 @@ final class Orca: NSObject {
     /// The mark in the menu bar. The app gives the real one; a check looks instead, and puts
     /// nothing on the screen.
     var showMark: (Bool) -> Void = { _ in }
+    /// Whether the capture is to send nothing: the meeting is paused. The mark beside the pipe
+    /// says so too, but cannot be made on a full disk.
+    var holdSound: (Bool) -> Void = { _ in }
     var markPaused: (Bool) -> Void = { _ in }
     var markTextOnly: (Bool) -> Void = { _ in }  // the sound has stopped for lack of room, the text goes on
     var markLanguage: (String) -> Void = { _ in }
