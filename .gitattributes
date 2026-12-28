@@ -1,0 +1,2 @@
+# Its checksum is tested: the same bytes in every checkout, on Windows too.
+app/simplified.txt text eol=lf

@@ -25,8 +25,11 @@ def service_python(env):
 
 
 def run(code: str, data_dir: pathlib.Path, env=None) -> dict:
-    e = {**os.environ, "MC_DATA_DIR": str(data_dir), **(env or {})}
-    r = subprocess.run([PY, "-c", code], cwd=ROOT, env=e, capture_output=True, text=True, timeout=120)
+    # UTF-8 between the two whatever the system's own is: cp1252, as on an English Windows,
+    # cannot print most of what these say. Files are still read and written as the system would.
+    e = {**os.environ, "PYTHONIOENCODING": "utf-8", "MC_DATA_DIR": str(data_dir), **(env or {})}
+    r = subprocess.run([PY, "-c", code], cwd=ROOT, env=e, capture_output=True, encoding="utf-8", errors="replace",
+                       timeout=120)
     if r.returncode != 0:
         raise AssertionError(f"subprocess failed:\n{r.stderr[-2000:]}")
     return json.loads(r.stdout.strip().splitlines()[-1])

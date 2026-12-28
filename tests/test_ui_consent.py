@@ -1,4 +1,4 @@
-"""Runs the interface tests that need no packages, so CI covers them without extra steps."""
+"""Runs interface tests from the Python suite. What they import needs `npm --prefix ui ci` first."""
 import pathlib
 import shutil
 import subprocess

@@ -243,10 +243,13 @@ out["by_archive"] = on()
 for value in ("yes", "true", 1, None):
     window.post("/api/agent-access", json={"on": value})
 out["by_other_values"] = on()
-out["by_settings_page"] = [window.post("/api/agent-access", json={"on": True}).json()["on"], on(),
-                           window.get("/api/agent-access").json()["on"]]
+turned = window.post("/api/agent-access", json={"on": True})
+out["by_settings_page"] = [turned.status_code, turned.json().get("on"), on()]
+out["shown"] = window.get("/api/agent-access").json()
 out["during_settings_save"] = [window.post("/api/settings", json={"record_audio": False}).status_code, on()]
-out["off"] = window.post("/api/agent-access", json={"on": False}).json()
+turned = window.post("/api/agent-access", json={"on": False})
+out["off"] = [turned.status_code, turned.json().get("on"), on()]
+out["starting_file"] = (config.DATA_DIR / "mcp").exists()
 print(json.dumps(out))
 ''', pathlib.Path(d))
         self.assertEqual(out["refused"], [401, 401, False])
@@ -254,10 +257,18 @@ print(json.dumps(out))
         self.assertFalse(out["by_connector"])
         self.assertFalse(out["by_archive"])
         self.assertFalse(out["by_other_values"])
-        if sys.platform != "win32":
-            self.assertEqual(out["by_settings_page"], [True, True, True])
+        if sys.platform == "win32":  # no switch there yet: nothing turns it on, the settings page included
+            self.assertEqual(out["by_settings_page"], [404, None, False])
+            self.assertEqual(out["shown"], {"available": False, "on": False, "problem": "", "commands": {}})
+            self.assertEqual(out["during_settings_save"], [200, False])
+            self.assertEqual(out["off"], [404, None, False])
+            self.assertFalse(out["starting_file"])
+        else:
+            self.assertEqual(out["by_settings_page"], [200, True, True])
+            self.assertTrue(out["shown"]["on"])
             self.assertEqual(out["during_settings_save"], [200, True])
-            self.assertEqual(out["off"]["on"], False)
+            self.assertEqual(out["off"], [200, False, False])
+            self.assertTrue(out["starting_file"])
 
 
 if __name__ == "__main__":

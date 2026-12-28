@@ -18,17 +18,18 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      # Before the Python tests: some of them run the interface's, which import its packages.
+      - run: npm --prefix ui ci
       - run: uv sync --frozen
       - run: uv run --frozen python -m unittest discover -s tests -v
         env:
           # A new installation asks for the meeting's language where the system's is none of
           # Deban's, and the runner's C.UTF-8 is none: tests that start a meeting need one.
           LANG: en_US.UTF-8
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - run: npm --prefix ui ci
       - run: node --test tests/ui_dictionary.test.mjs tests/ui_reply.test.mjs tests/ui_panel_lang.test.mjs tests/ui_pair_card.test.mjs tests/ui_pause_lines.test.mjs tests/ui_agent.test.mjs
       - run: npm --prefix ui run build

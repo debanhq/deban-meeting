@@ -47,6 +47,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Some of the Python tests run the interface's, which import its packages.
+      - run: npm --prefix ui ci
       - name: Test Python
         run: |
           uv sync --frozen
