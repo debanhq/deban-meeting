@@ -58,7 +58,7 @@ done
 "$PY" -I scripts/flavor.py localize "$FLAVOR" "$APP/Contents/Resources"
 BLIND_ONLY=()
 [ "$FLAVOR" = blind ] && BLIND_ONLY=(-D BLIND_TEST blindtest/Blind.swift)
-swiftc -O -target arm64-apple-macos15.0 ${BLIND_ONLY[@]+"${BLIND_ONLY[@]}"} native/mac/main.swift native/mac/NativeAudio.swift native/mac/SystemAudio.swift native/mac/SystemAudioHAL.swift native/mac/Files.swift native/mac/Quit.swift native/mac/Orca.swift -o "$APP/Contents/MacOS/Deban"
+swiftc -O -target arm64-apple-macos15.0 ${BLIND_ONLY[@]+"${BLIND_ONLY[@]}"} native/mac/main.swift native/mac/NativeAudio.swift native/mac/SystemAudio.swift native/mac/SystemAudioHAL.swift native/mac/Files.swift native/mac/Quit.swift native/mac/Orca.swift native/mac/ServiceEnvironment.swift -o "$APP/Contents/MacOS/Deban"
 # Signed ad-hoc unless a certificate is named in DEBAN_MAC_SIGN_ID: none is ever
 # picked from the keychain. TCC identifies ad-hoc builds by their code hash, which
 # changes on each build; naming the same Developer ID each time keeps the permissions.

@@ -196,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         process.executableURL = python
         process.arguments = ["-u", root.appendingPathComponent("main.pyc").path]
         process.currentDirectoryURL = root
-        var env = ProcessInfo.processInfo.environment
+        var env = ServiceEnvironment.base()  // nothing handed on from whoever started this app
         env["MC_PORT"] = String(port)
         env["MC_DESKTOP_NATIVE_AUDIO"] = "1"
         env["MC_APP_NAME"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
@@ -468,6 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let reopen = Process()
         reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
         reopen.arguments = ["-c", "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec /usr/bin/open \"$@\"", "deban-reopen", String(getpid()), Bundle.main.bundlePath] + arguments
+        reopen.environment = ServiceEnvironment.base()  // a shell takes functions from what it is given
         do { try reopen.run() } catch { NSLog("Deban reopen helper failed: %@", error.localizedDescription) }
     }
 
