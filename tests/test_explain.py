@@ -425,6 +425,27 @@ print(json.dumps(out))
         self.assertEqual(out, {key: [True, True, True] for key in out})
         self.assertEqual(len(out), 12)
 
+    def test_the_rule_names_what_may_not_be_made_up_and_when_to_hold_back(self):
+        rules = self.run_app("""
+from app.engine.reasoning import NO_COMMITMENT
+print(json.dumps(NO_COMMITMENT))
+""")
+        said = {
+            "en": ["progress", "degree of completion", "cause", "date", "number", "promise",
+                   "not been said in the meeting", "reply after checking",
+                   "Only when answering needs a fact", "are answered as usual", "must still differ clearly"],
+            "zh": ["进展", "完成程度", "原因", "日期", "数字", "承诺", "会议里没说过", "确认后再回复",
+                   "只有当回答需要用到会议里没说过的事实", "照常回答", "仍要有明显区别"],
+            "zh-Hant": ["進度", "完成程度", "原因", "日期", "數字", "承諾", "會議中沒說過", "確認後再回覆",
+                        "只有當回答需要用到會議中沒說過的事實", "照常回答", "仍要有明顯區別"],
+            "ja": ["進捗", "完成度", "理由", "日付", "数値", "約束", "会議で発言されていない", "確認してから返事する",
+                   "事実が回答に必要で", "普通に答え", "違いがはっきり"],
+        }
+        self.assertEqual(sorted(rules), sorted(said))
+        for ui, words in said.items():
+            for word in words:
+                self.assertIn(word, rules[ui], f"{ui}: {word}")
+
     def test_alerts_and_suggested_replies_say_who_the_user_is(self):
         out = self.run_app("""
 from app.engine.reasoning import USER_NAME
