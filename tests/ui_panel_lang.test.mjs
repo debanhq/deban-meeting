@@ -45,3 +45,34 @@ test('without a panel the person\'s language is told to the service once', async
   await settle()
   assert.deepEqual(written, ['ja', 'en'])
 })
+
+test('the setting that would do nothing is shut and says why', async () => {
+  const { readFileSync } = await import('node:fs')
+  const settings = readFileSync(new URL('../ui/src/views/Settings.jsx', import.meta.url), 'utf8')
+  assert.match(settings, /<select id="ui-language" value=\{getUiLang\(\)\} disabled=\{!!getPanelLang\(\)\}/)
+  assert.match(settings, /getPanelLang\(\) && <div className="hint">\{T\('uiLangFollowsPanel'\)\}/)
+  const i18n = await fresh(3)
+  assert.equal(i18n.getPanelLang(), '')
+  i18n.setPanelLang('en')
+  assert.equal(i18n.getPanelLang(), 'en')
+  assert.equal(i18n.T('uiLangFollowsPanel'), 'Language follows the panel in Orca.')
+})
+
+test('a paused meeting is said in the settled words', async () => {
+  const i18n = await fresh(4)
+  const said = {
+    zh: ['已暂停，不会记录。', '麦克风仍连着，系统标记会亮着。'],
+    'zh-Hant': ['已暫停，不會記錄。', '麥克風仍連著，系統標記會亮著。'],
+    ja: ['一時停止中です。記録されません。', 'マイクは接続されたままのため、システムの表示は点いたままになります。'],
+    en: ['Paused. Nothing is being recorded.', ' The microphone stays connected, so the system’s indicator stays on.'],
+  }
+  for (const [language, [first, second]] of Object.entries(said)) {
+    i18n.setUiLang(language)
+    assert.equal(i18n.T('pausedNote'), first, language)
+    assert.equal(i18n.T('pausedNoteMic'), second, language)
+  }
+  const { readFileSync } = await import('node:fs')
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  assert.match(app, /const micKept = micOn && !sound\.microphone && !micProblem && !micLost/)
+  assert.match(app, /\{T\('pausedNote'\)\}\{micKept && T\('pausedNoteMic'\)\}/)
+})

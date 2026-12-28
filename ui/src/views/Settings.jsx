@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { isImeKey } from '../keyboard.js'
-import { T, getUiLang, setUiLang } from '../i18n.js'
+import { T, getPanelLang, getUiLang, setUiLang } from '../i18n.js'
 import { api, post, put, del } from '../api.js'
 import { authFetch, signedUrl } from '../auth.js'
 import InfoTip from '../components/InfoTip.jsx'
@@ -117,11 +117,12 @@ export default function Settings({ mode, llmOn, initialTab }) {
       <div className="card set-card">
         <div className="form-row">
           <label htmlFor="ui-language">{T('setSecLang')}</label>
-          <select id="ui-language" value={getUiLang()} onChange={(event) => setUiLang(event.target.value)}>
+          <select id="ui-language" value={getUiLang()} disabled={!!getPanelLang()} onChange={(event) => setUiLang(event.target.value)}>
             <option value="en">English</option><option value="ja">日本語</option>
             <option value="zh">简体中文</option><option value="zh-Hant">繁體中文</option>
           </select>
         </div>
+        {getPanelLang() && <div className="hint">{T('uiLangFollowsPanel')}</div>}
       </div>
       <div className="card set-card">
       <h3>{T('setSecRecord')}</h3>

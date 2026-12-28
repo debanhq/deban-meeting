@@ -270,8 +270,11 @@ try {
   await ask('POST', `/v1/meeting/${running}/resume`, {})
   await call('/api/meeting/pause', { method: 'POST' })
   await pill('已暂停')
+  // The microphone was turned off above, so nothing is said of one staying connected.
+  assert.equal((await page.locator('[data-notice="paused"]').innerText()).trim(), '已暂停，不会记录。')
   assert.equal((await ask('POST', `/v1/meeting/${running}/resume`, {})).body.error, 'paused_in_deban')
   await call('/api/meeting/resume', { method: 'POST' })
+  await page.locator('[data-notice="paused"]').waitFor({ state: 'detached' })
   await ask('POST', `/v1/meeting/${running}/end`, {})
   await call('/api/connector/disconnect', { method: 'POST' })
   await until('shut', shut)

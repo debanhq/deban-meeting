@@ -590,6 +590,8 @@ export default function App() {
     : recordingOff ? T(recordingOff)
     : mode === 'recording' ? T('listening') : mode === 'paused' ? (pausedByApp ? connectorText(getUiLang(), 'conPaused') : T('paused')) : T('idle')
   const pillCls = conn === 'dead' || !ready || recordingOff ? 'warn' : mode === 'recording' ? 'rec' : ''
+  // Whether a microphone stays connected through a pause, which the system goes on showing.
+  const micKept = micOn && !sound.microphone && !micProblem && !micLost
 
   const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem('mc.navHidden') === '1' } catch { return false } })
 
@@ -686,6 +688,9 @@ export default function App() {
               : T(mode === 'idle' ? 'diskLowIdle' : 'diskLow', stopLine)}
             {roomStop?.saved && <>{' '}{T('diskRecordedSaved')}</>}
             {unsaved === 0 && mode !== 'idle' && <>{' '}{T('diskTextSaved')}</>}
+          </div>}
+          {mode === 'paused' && view === 'live' && <div className="live-notice" role="status" data-notice="paused">
+            {T('pausedNote')}{micKept && T('pausedNoteMic')}
           </div>}
           {locked && <div className="live-notice" role="alert" data-notice="locked">{T('accessRefused')}</div>}
           {notSaved && <div className="live-notice warn" role="alert" data-notice="not-saved" data-reason={notSaved}>

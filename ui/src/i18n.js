@@ -467,6 +467,7 @@ export function onLangChange(fn) {
 let panel = ''
 let known = false  // whether the service has said which holds
 export function getUiLang() { return panel || lang }
+export function getPanelLang() { return panel }
 function syncServerLang(l) {
   try { authFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ui_lang: l }) }).catch(() => {}) } catch {}
 }

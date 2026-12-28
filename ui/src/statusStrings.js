@@ -3,6 +3,9 @@
 // Traditional Chinese is written out here rather than converted from Simplified.
 export const STATUS_STRINGS = {
   zh: {
+    uiLangFollowsPanel: '语言跟随 Orca 里的面板。',
+    pausedNote: '已暂停，不会记录。',
+    pausedNoteMic: '麦克风仍连着，系统标记会亮着。',
     modelFailedShort: '语音模型准备失败',
     modelFailed: '语音模型准备失败。请点“重试”。还是不行的话，请退出 {app} 再打开。',
     modelFailed_download: '语音模型没有下载完整，或者文件损坏了。请检查网络和磁盘空间，再点“重试”。只会重新下载缺少或损坏的文件。',
@@ -69,6 +72,9 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会后总结不完整',
   },
   'zh-Hant': {
+    uiLangFollowsPanel: '語言跟隨 Orca 裡的面板。',
+    pausedNote: '已暫停，不會記錄。',
+    pausedNoteMic: '麥克風仍連著，系統標記會亮著。',
     modelFailedShort: '語音模型準備失敗',
     modelFailed: '語音模型準備失敗。請按「重試」。還是不行的話，請結束 {app} 再重新開啟。',
     modelFailed_download: '語音模型沒有下載完整，或是檔案損壞了。請檢查網路和磁碟空間，再按「重試」。只會重新下載缺少或損壞的檔案。',
@@ -135,6 +141,9 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '會後總結不完整',
   },
   ja: {
+    uiLangFollowsPanel: '言語は Orca のパネルに合わせます。',
+    pausedNote: '一時停止中です。記録されません。',
+    pausedNoteMic: 'マイクは接続されたままのため、システムの表示は点いたままになります。',
     modelFailedShort: '音声モデルを準備できませんでした',
     modelFailed: '音声モデルを準備できませんでした。「再試行」を押してください。それでも準備できない場合は、{app} を終了して開き直してください。',
     modelFailed_download: '音声モデルのダウンロードが完了していないか、ファイルが壊れています。ネットワークとディスクの空き容量を確認してから「再試行」を押してください。足りないファイルと壊れたファイルだけをダウンロードし直します。',
@@ -201,6 +210,9 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会議まとめに抜けがあります',
   },
   en: {
+    uiLangFollowsPanel: 'Language follows the panel in Orca.',
+    pausedNote: 'Paused. Nothing is being recorded.',
+    pausedNoteMic: ' The microphone stays connected, so the system’s indicator stays on.',
     modelFailedShort: 'The speech model could not be prepared',
     modelFailed: 'The speech model could not be prepared. Press Retry. If it still fails, quit {app} and open it again.',
     modelFailed_download: 'The speech model did not download completely, or a file is damaged. Check your connection and free disk space, then press Retry. Only missing or damaged files are downloaded again.',
