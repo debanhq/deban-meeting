@@ -812,6 +812,33 @@ class Connector:
             raise Refused(404, "not_found")  # another's meeting looks like none at all
         return row
 
+    @staticmethod
+    def _problem(error: dict) -> dict:
+        """Why Deban could not start, in one of a few words for the app's page. Nothing
+        of the error's own text, which can name a folder of the person's."""
+        code = error.get("code")
+        if code == "backup_failed":
+            if error.get("reason") == "space":
+                return {"problem": "backup_space", "need_bytes": int(error.get("need") or 0)}
+            return {"problem": "backup_failed"}
+        if error.get("damaged"):
+            return {"problem": "data_damaged"}
+        return {"problem": {"db_too_new": "data_too_new", "db_error": "data_error"}.get(code, "unknown")}
+
+    def _holding(self) -> dict:
+        """What quitting now would cut short or lose, for a Deban the plugin started
+        and nobody has opened, the only one it may quit."""
+        from .pipeline import pipeline
+        if not self.lifecycle.quittable():
+            return {}
+        if pipeline.meeting_id is not None and pipeline.state != "idle":
+            return {"holding": "recording"}
+        if pipeline.archiving_ids:
+            return {"holding": "finishing"}
+        if pipeline.recordings_waiting() or pipeline.unsaved:
+            return {"holding": "unsaved"}
+        return {"holding": None}
+
     def status(self, connection_id: str) -> dict:
         """Nothing here says whether a meeting that is not the app's is running."""
         from .pipeline import pipeline
@@ -827,7 +854,8 @@ class Connector:
                 # A connected AI service whose notice was never answered: nothing is sent to it.
                 "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
-                **({"start_failed": True} if pipeline.boot_error else {})}  # why is said in Deban's window
+                **self._holding(),
+                **({"start_failed": True, **self._problem(pipeline.boot_error)} if pipeline.boot_error else {})}
 
     def _models(self) -> dict:
         from . import models
