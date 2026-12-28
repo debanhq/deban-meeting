@@ -2,6 +2,7 @@
 //   node --test tests/ui_dictionary.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -22,6 +23,14 @@ test('real readings pass', () => {
     ['来週の会議室を予約しました', [['来週', 'らいしゅう'], ['の'], ['会議', 'かいぎ'], ['室', 'しつ'], ['を'], ['予約', 'よやく'], ['しました']]],
     ['資料を送って行きます', [['資料', 'しりょう'], ['を'], ['送', 'おく'], ['って'], ['行', 'い'], ['きます']]],
   ]) assert.deepEqual(check(sentence, pieces), pieces, sentence)
+})
+
+test('the fixed holding sentence keeps its reading', () => {
+  // Read from the program, so that what is stored is what is checked.
+  const source = readFileSync(join(import.meta.dirname, '../app/engine/reasoning.py'), 'utf8')
+  const pieces = JSON.parse(source.match(/^HOLD_LINE_RUBY = (.*)$/m)[1])
+  const sentence = source.match(/^HOLD_LINE = \{"ja": "([^"]*)"/m)[1]
+  assert.deepEqual(check(sentence, pieces), pieces)
 })
 
 test('wrong readings are caught', () => {
