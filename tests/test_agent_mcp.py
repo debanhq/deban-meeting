@@ -1,5 +1,6 @@
 """The program an agent starts to look up meetings (app/agent_mcp.py), against a
 database made by the app's own code with made-up meetings."""
+import io
 import json
 import os
 import pathlib
@@ -531,6 +532,16 @@ class ProtocolTests(Base):
         self.assertEqual(replies[-1], {"jsonrpc": "2.0", "id": 4, "result": {}})
         self.assertEqual([r["error"]["code"] for r in replies[-4:-1]], [-32602] * 3)
         self.assertTrue(all("error" in r for r in replies[:-1]))
+
+    def test_without_a_stderr_nothing_is_said_among_the_answers(self):
+        def broken(records, args):
+            raise KeyError("x")
+        out = io.StringIO()
+        # As under pythonw.exe started with no stderr: print(file=None) would go to stdout.
+        with mock.patch.object(sys, "stderr", None), mock.patch.object(sys, "stdout", out):
+            self.assertEqual(agent_mcp.main([]), 2)
+            self.assertTrue(agent_mcp.call(self.data, broken, {})[1])
+        self.assertEqual(out.getvalue(), "")
 
     def test_without_the_data_folder_named_nothing_is_read(self):
         with tempfile.TemporaryDirectory() as home:

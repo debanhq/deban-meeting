@@ -747,6 +747,13 @@ TOOLS = [
 _BY_NAME = {tool[0].__name__: tool[0] for tool in TOOLS}
 
 
+def complain(text):
+    """To stderr. Started by pythonw.exe without one, there is none, and print would
+    then write on stdout, among the answers to the agent."""
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+
+
 def call(data, tool, args):
     """(text, is it an error). The switch comes before everything else."""
     stored = settings(data)
@@ -765,7 +772,7 @@ def call(data, tool, args):
             return "That took too long. Give a range of dates, or try another word.", True
         return "The meetings could not be read just now. Try again in a moment.", True
     except Exception as error:  # nothing of it is passed on: it can hold a path or a line
-        print(f"deban: a request failed ({type(error).__name__})", file=sys.stderr)
+        complain(f"deban: a request failed ({type(error).__name__})")
         return "The meetings could not be read just now. Try again in a moment.", True
 
 
@@ -842,7 +849,7 @@ def serve(data, source, sink):
 def main(argv):
     if len(argv) != 2 or argv[0] != "--data" or not argv[1]:
         # No folder is guessed: what may be read is only what was named.
-        print("usage: agent_mcp --data <Deban Meeting's data folder>", file=sys.stderr)
+        complain("usage: agent_mcp --data <Deban Meeting's data folder>")
         return 2
     data = pathlib.Path(argv[1])
     try:
