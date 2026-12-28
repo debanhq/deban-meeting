@@ -246,6 +246,26 @@ do {
     orca.markPaused = { told.append($0 ? "paused" : "running") }
     for word in orca.words(in: Data("@deban recording\\n@deban paused\\n@deban recording\\n@deban idle\\n".utf8)) { orca.obey(word) }
     out["paused words"] = told
+    var dropped: [[String]] = []
+    for language in ["en", "zh", "zh-Hant", "ja"] {
+        let mark = RecordingMark()
+        mark.make = { nil }
+        mark.speak(language)
+        func look() -> [String] { [mark.symbol] + mark.menu().items.filter { !$0.isSeparatorItem }.map { $0.title } }
+        mark.show(true); mark.textOnly(true); dropped.append(look())
+        mark.pause(true); dropped.append(look())
+        mark.pause(false); dropped.append(look())
+        mark.show(false); mark.show(true); dropped.append(look())
+    }
+    out["sound stopped"] = dropped
+    var heard: [String] = []
+    let third = Orca(arguments: plugin)
+    third.policy = { _ in }
+    third.showMark = { heard.append($0 ? "mark" : "no mark") }
+    third.markPaused = { heard.append($0 ? "paused" : "running") }
+    third.markTextOnly = { heard.append($0 ? "text only" : "sound too") }
+    for word in third.words(in: Data("@deban textonly\\n@deban paused\\n@deban recording\\n".utf8)) { third.obey(word) }
+    out["sound stopped words"] = heard
     var spoken: [String] = []
     let other = Orca(arguments: plugin)
     other.markLanguage = { spoken.append($0) }
@@ -261,7 +281,7 @@ out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
     .map { Orca.keptByThePlugin(bundle: "/Users/u/" + $0, home: "/Users/u") }
 out["menu"] = ["en", "zh", "zh-Hant", "ja"].map { language -> [String] in
     let words = RecordingMark.words(language)
-    return [words.meeting, words.end, words.still, words.paused, words.resume]
+    return [words.meeting, words.end, words.still, words.paused, words.resume, words.textOnly]
 }
 // Asking about sound is the app's to do: the words only reach whatever it gave. A check gives
 // its own, which asks macOS nothing.
@@ -618,6 +638,22 @@ class MacLifecycleTests(unittest.TestCase):
             self.assertTrue(wrong[1].endswith(paused) and resume in wrong, wrong)
         self.assertEqual(out["paused pressed"], ["resume"] * 4)
         self.assertEqual(out["spoken"], ["ja", "zh-Hant", "en"])
+
+    def test_with_the_sound_stopped_the_menu_bar_warns_and_says_the_text_goes_on(self):
+        out = self.results["release"]
+        menus = out["sound stopped"]
+        lines = (("Recording has stopped, the transcript goes on", "Paused", "Meeting in progress"),
+                 ("录音已停，文字还在记", "已暂停", "会议进行中"),
+                 ("錄音已停，逐字稿還在記", "已暫停", "會議進行中"),
+                 ("録音は停止し、文字起こしは続いています", "一時停止中", "会議中"))
+        for number, (stopped, paused, meeting) in enumerate(lines):
+            text, held, again, fresh = menus[number * 4:number * 4 + 4]
+            self.assertEqual([text[0], again[0]], ["exclamationmark.triangle.fill"] * 2)
+            self.assertTrue(text[1].endswith("· " + stopped) and again[1].endswith("· " + stopped), text)
+            self.assertEqual((held[0], held[1].split("· ")[1]), ("pause.circle.fill", paused))
+            self.assertEqual((fresh[0], fresh[1].split("· ")[1]), ("record.circle.fill", meeting))
+        self.assertEqual(out["sound stopped words"], ["mark", "running", "text only", "mark", "paused",
+                                                      "mark", "running", "sound too"])
         self.assertEqual(out["paused words"], ["mark", "running", "mark", "paused", "mark", "running", "no mark"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.markPaused = ", shell)
@@ -632,7 +668,7 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual((asked["onScreen"], asked["asked"], len(asked["titles"])), (False, 1, 4))
         self.assertTrue(out["kept, launched"]["windowless"])
         self.assertFalse(out["kept, opened"]["windowless"])   # opened by the person: an ordinary app
-        self.assertEqual([len(set(row)) for row in out["menu"]], [5, 5, 5, 5])
+        self.assertEqual([len(set(row)) for row in out["menu"]], [6, 6, 6, 6])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("if orca.windowless {", shell)   # no alert box either
 

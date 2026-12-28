@@ -33,7 +33,7 @@ final class Orca: NSObject {
     static let every: TimeInterval = 5
     /// The service's words, as app/shell.py writes them after "@deban ".
     enum Word: String {
-        case show, hide, keep, recording, paused, idle
+        case show, hide, keep, recording, textonly, paused, idle
         case putaway  // nothing is wanted in the window Deban brought up by itself
         case setupNeeded = "setup-needed"  // the service has no first use on record
         case gone, quit  // leave: on its own, or because the plugin's panel asked
@@ -347,7 +347,8 @@ final class Orca: NSObject {
             }
         case .setupDone: setupDone()
         case .theirs: adopt()
-        case .recording: showMark(true); markPaused(false); indicate(true)
+        case .recording: showMark(true); markPaused(false); markTextOnly(false); indicate(true)
+        case .textonly: showMark(true); markPaused(false); markTextOnly(true); indicate(true)
         case .paused: showMark(true); markPaused(true); indicate(true)
         case .idle: showMark(false); indicate(false)
         case .beganEnglish, .beganChinese, .beganTraditional, .beganJapanese:
@@ -388,6 +389,7 @@ final class Orca: NSObject {
     /// nothing on the screen.
     var showMark: (Bool) -> Void = { _ in }
     var markPaused: (Bool) -> Void = { _ in }
+    var markTextOnly: (Bool) -> Void = { _ in }  // the sound has stopped for lack of room, the text goes on
     var markLanguage: (String) -> Void = { _ in }
     var soundWord: (Word) -> Void = { _ in }  // the app's to answer: only it asks macOS anything
     var questionPending: () -> Void = {}  // "keep recording" is offered in the mark's menu
@@ -667,7 +669,7 @@ final class RecordingMark: NSObject {
     private var item: NSStatusItem?
     private var language = RecordingMark.preferred
     private var asked = false
-    private var recording = false, paused = false
+    private var recording = false, paused = false, soundStopped = false
     private var fault: (title: String, putAside: Bool, open: Bool)?
     var onEnd: () -> Void = {}
     var onResume: () -> Void = {}
@@ -683,15 +685,16 @@ final class RecordingMark: NSObject {
         return ["zh", "ja"].first { first.hasPrefix($0) } ?? "en"
     }
 
-    // "Paused" and "Resume" are the window's own words for them (ui/src/i18n.js).
+    // "Paused" and "Resume" are the window's own words for them (ui/src/i18n.js), and "the
+    // transcript goes on" those of the question asked with the recording off.
     static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String, open: String,
-                                              paused: String, resume: String) {
+                                              paused: String, resume: String, textOnly: String) {
         let app = Orca.appName
         switch language {
-        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)", "已暂停", "继续")
-        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)", "已暫停", "繼續")
-        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く", "一時停止中", "再開")
-        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)", "Paused", "Resume")
+        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)", "已暂停", "继续", "录音已停，文字还在记")
+        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)", "已暫停", "繼續", "錄音已停，逐字稿還在記")
+        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く", "一時停止中", "再開", "録音は停止し、文字起こしは続いています")
+        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)", "Paused", "Resume", "Recording has stopped, the transcript goes on")
         }
     }
 
@@ -709,7 +712,8 @@ final class RecordingMark: NSObject {
         let words = Self.words(language)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let title = menu.addItem(withTitle: recording ? "\(Orca.appName) · \(paused ? words.paused : words.meeting)" : Orca.appName,
+        let now = paused ? words.paused : soundStopped ? words.textOnly : words.meeting
+        let title = menu.addItem(withTitle: recording ? "\(Orca.appName) · \(now)" : Orca.appName,
                                  action: nil, keyEquivalent: "")
         title.isEnabled = false
         if let fault { menu.addItem(withTitle: fault.title, action: nil, keyEquivalent: "").isEnabled = false }
@@ -748,7 +752,7 @@ final class RecordingMark: NSObject {
 
     func show(_ on: Bool) {
         recording = on
-        if !on { asked = false; paused = false }
+        if !on { asked = false; paused = false; soundStopped = false }
         refresh()
     }
 
@@ -758,9 +762,15 @@ final class RecordingMark: NSObject {
         refresh()
     }
 
-    /// The shape in the menu bar, so that a pause is told apart without colour.
+    func textOnly(_ on: Bool) {
+        soundStopped = on
+        refresh()
+    }
+
+    /// The shape in the menu bar, so that a pause and a warning are told apart without colour.
     var symbol: String {
-        fault != nil ? "exclamationmark.triangle.fill" : paused ? "pause.circle.fill" : "record.circle.fill"
+        fault != nil || (soundStopped && !paused) ? "exclamationmark.triangle.fill"
+            : paused ? "pause.circle.fill" : "record.circle.fill"
     }
 
     func warn(_ title: String?, putAside: Bool, open: Bool = false) {
@@ -778,7 +788,8 @@ final class RecordingMark: NSObject {
             item = make()
             item?.behavior = []  // not one the person can drag out of the menu bar by mistake
         }
-        let held = paused ? "\(Orca.appName): \(Self.words(language).paused)" : Orca.appName
+        let held = paused ? "\(Orca.appName): \(Self.words(language).paused)"
+            : soundStopped ? "\(Orca.appName): \(Self.words(language).textOnly)" : Orca.appName
         item?.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: held)
         item?.button?.toolTip = fault.map { "\(Orca.appName): \($0.title)" } ?? held
         item?.menu = menu()

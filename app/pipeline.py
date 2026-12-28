@@ -815,6 +815,8 @@ class Pipeline:
                     again.append((held_mid, held))
         for held_mid, held in ([(mid, part)] if part else []) + again:
             threading.Thread(target=self._write_part, args=(held_mid, held), daemon=True, name="recording-part").start()
+        if stopped:
+            self.tell_shell()
         if stopped and self.sound_trouble:  # a meeting with no window on screen: it comes, to say so
             self.sound_trouble(mid, "no-room")
         if changed or stopped:
@@ -1967,17 +1969,18 @@ class Pipeline:
         if os.environ.get("MC_SHELL_WINDOW") != "1" or not shell.from_app():
             return
         with self._shell_lock:
-            word = "idle" if self.meeting_id is None else "paused" if self.state == "paused" else "recording"
+            word = ("idle" if self.meeting_id is None else "paused" if self.state == "paused"
+                    else "textonly" if self.room_stop else "recording")  # textonly: no sound kept for lack of room
             began = self._shell_word == "idle"
             if word != self._shell_word:
                 self._shell_word = word
                 shell.tell_app(word)
             if word != "idle":
                 language = localization.language()
-                if began:  # once for each meeting, whoever began it
+                if began and word != "textonly":  # once for each meeting, whoever began it
                     shell.tell_app("began-" + language)
-                elif language != self._shell_language:  # changed with the meeting going
-                    shell.tell_app("speak-" + language)
+                elif began or language != self._shell_language:  # changed with the meeting going
+                    shell.tell_app("speak-" + language)  # "a recording has started" is not said of this one
                 self._shell_language = language
 
     def forget_unsaved(self):

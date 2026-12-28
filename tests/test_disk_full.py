@@ -53,6 +53,35 @@ class DiskCase(Case):
         return self.run_app(ROOM + code, data_dir)
 
 
+class MenuBarTests(DiskCase):
+    def test_the_menu_bar_is_told_that_the_sound_has_stopped_and_the_text_goes_on(self):
+        out = self.run_disk("""
+from app import localization, shell
+words = []
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+shell.tell_app = words.append
+localization.language = lambda: "ja"
+def told():
+    said = [w for w in words if w.startswith(("recording", "textonly", "paused", "idle", "began", "speak"))]
+    del words[:]
+    return said
+seen = []
+config.update({"record_audio": True})
+mid = begin(); seen.append(told())
+left[0] = LOW; look(); seen.append(told())                     # stopped during the meeting
+client.post("/api/meeting/pause"); seen.append(told())
+client.post("/api/meeting/resume"); seen.append(told())
+client.post("/api/meeting/end"); seen.append(told())
+begin(); seen.append(told())                                   # never recorded: not said to have started
+client.post("/api/meeting/end"); told()
+begin(record=False); seen.append(told())                       # not asked to be recorded: as ever
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, [["recording", "began-ja"], ["textonly"], ["paused"], ["textonly"], ["idle"],
+                               ["textonly", "speak-ja"], ["recording", "began-ja"]])
+
+
 class StartedBelowTheLineTests(DiskCase):
     def test_the_meeting_is_not_recorded_the_setting_stays_and_the_text_is_kept(self):
         out = self.run_disk("""

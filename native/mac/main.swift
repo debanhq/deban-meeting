@@ -106,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.markPaused = { [recordingMark] on in recordingMark.pause(on) }
+        orca.markTextOnly = { [recordingMark] on in recordingMark.textOnly(on) }
         orca.questionPending = { [recordingMark] in recordingMark.question() }
         orca.soundWord = { [weak self] word in self?.sound(word) }
         orca.showFault = { [recordingMark] title, putAside, open in recordingMark.warn(title, putAside: putAside, open: open) }
