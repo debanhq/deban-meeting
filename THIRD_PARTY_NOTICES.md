@@ -169,15 +169,25 @@ Packages that carry no licence file of their own: CTranslate2 (MIT, by the OpenN
 
 | Library | Comes with | Licence | Source |
 | --- | --- | --- | --- |
-| FFmpeg (libavcodec, libavformat, libavutil and others) | PyAV (`av`) | the build identifies itself as LGPL-3.0-or-later | https://ffmpeg.org, built by https://github.com/PyAV-Org/pyav-ffmpeg |
-| x264 | PyAV | GPL-2.0-or-later | https://code.videolan.org/videolan/x264 |
-| x265 | PyAV | GPL-2.0-or-later | https://bitbucket.org/multicoreware/x265_git |
+| FFmpeg 8.1.3 (libavcodec, libavformat, libavutil and others) | PyAV (`av`) | the build identifies itself as LGPL-3.0-or-later; it links x264 and x265, which are GPL | https://ffmpeg.org, built by https://github.com/PyAV-Org/pyav-ffmpeg |
+| x264 (core 165, commit `b35605ac`) | PyAV | GPL-2.0-or-later | https://code.videolan.org/videolan/x264 |
+| x265 4.3 | PyAV | GPL-2.0-or-later | https://github.com/Multicorewareinc/x265 |
 | LAME | PyAV, libsndfile | LGPL-2.0-or-later | https://lame.sourceforge.io |
 | dav1d, SVT-AV1, libvpx, libvmaf, libwebp, Opus | PyAV | BSD-style licences; see each project | https://github.com/PyAV-Org/pyav-ffmpeg |
 | libsndfile 1.2.2, with libFLAC, Ogg, Vorbis, Opus and mpg123 | `soundfile` | LGPL-2.1-or-later (libsndfile, mpg123); BSD-style (the others) | https://github.com/bastibe/libsndfile-binaries; the LGPL-2.1 text is inside the app at `_soundfile_data/COPYING` |
 | OpenBLAS, LAPACK, libgfortran, libgcc, libquadmath | SciPy | BSD; GPL-3.0 with the GCC runtime library exception; LGPL-2.1-or-later | listed in SciPy's `LICENSE.txt` inside the app |
 | libjpeg, libtiff, libwebp, libpng, FreeType, HarfBuzz, libavif and others | Pillow | see each | listed in Pillow's `LICENSE` inside the app |
 | OpenMP runtime (`libomp`), libc++ | PyTorch, TorchAudio | Apache-2.0 with LLVM exception | https://llvm.org |
+
+### Source code of the GPL libraries
+
+The macOS and Windows apps of 1.0.3, 1.0.5 and 1.0.6 carry x264, x265 and an FFmpeg that links them, from the official PyAV 18.1.1 wheels, whose binaries were built by pyav-ffmpeg 8.1.3-1. Their source code is attached to the same [release page](https://github.com/debanhq/deban-meeting/releases) as the installers of each of these versions:
+
+- `ffmpeg-8.1.3.tar.xz`
+- `x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2`
+- `x265_4.3.tar.gz`
+- `pyav-ffmpeg-8.1.3-1.tar.gz` (build scripts, configure options and the patches applied to FFmpeg and x265)
+- `GPL-2.0.txt`
 
 ## Windows only
 
