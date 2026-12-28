@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { IcChev } from './Icons.jsx'
 
-export default function PillSelect({ prefix, value, options, onChange }) {
+// `quiet`: the usual value, which the button does not spell out.
+export default function PillSelect({ prefix, value, options, onChange, title, quiet }) {
   const [open, setOpen] = useState(false)
   const cur = options.find((o) => String(o.value) === String(value))
   return (
     <div className="pillselect">
-      <button className="ps-btn" onClick={() => setOpen((o) => !o)}>
-        {prefix}{cur ? cur.label : ''} <IcChev size={10} />
+      <button type="button" className="ps-btn" title={title} aria-label={title ? `${title}: ${cur ? cur.label : ''}` : undefined}
+              aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {prefix}{cur && value !== quiet ? cur.label : ''} <IcChev size={10} />
       </button>
       {open && (
         <>

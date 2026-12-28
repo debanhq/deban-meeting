@@ -37,3 +37,8 @@ export const IcThumbUp = ({ filled, ...p }) => <I {...p} fill={filled ? 'current
 export const IcThumbDown = ({ filled, ...p }) => <I {...p} fill={filled ? 'currentColor' : 'none'} d={<path d={THUMB} transform="rotate(180 12 12)" />} />
 export const IcPanelL = (p) => <I {...p} d={<><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></>} />
 export const IcPanelR = (p) => <I {...p} d={<><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M14.5 4.5v15"/></>} />
+export const IcCalendar = (p) => <I {...p} d={<><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/></>} />
+export const IcToday = (p) => <I {...p} d={<><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/><circle cx="12" cy="15" r="2.2" fill="currentColor" stroke="none"/></>} />
+export const IcSort = (p) => <I {...p} d={<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 11h6M13 16h4"/>} />
+export const IcBack = (p) => <I {...p} d={<path d="M15 5l-7 7 7 7"/>} />
+export const IcNext = (p) => <I {...p} d={<path d="m9 5 7 7-7 7"/>} />

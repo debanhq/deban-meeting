@@ -1,9 +1,9 @@
-// How History puts meetings into days. Run with `node --test tests/ui_days.test.mjs`
+// How the meetings page puts meetings into days. Run with `node --test tests/ui_days.test.mjs`
 // (also run by test_ui_consent.py).
 process.env.TZ = 'America/New_York'  // a zone with clock changes
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { byDay, dayGroups, dayKey, dayOf, dayRange, listTitle, meetingDays, sortMeetings } from '../ui/src/days.js'
+import { byDay, dayGroups, dayKey, dayOf, dayRange, fromDay, listTitle, searchRange, sortMeetings, tally } from '../ui/src/days.js'
 
 const at = (...parts) => new Date(...parts).getTime() / 1000
 const meeting = (id, started_at, more = {}) => ({ id, started_at, duration: 60, utterances: 1, ...more })
@@ -11,8 +11,9 @@ const meeting = (id, started_at, more = {}) => ({ id, started_at, duration: 60, 
 test('a meeting belongs to the local day it began', () => {
   assert.equal(dayOf(at(2026, 11, 29, 0, 0)), '2026-12-29')
   assert.equal(dayOf(at(2026, 11, 29, 23, 59)), '2026-12-29')
-  assert.deepEqual([...meetingDays([meeting(1, at(2026, 0, 5, 23, 30)), meeting(2, at(2026, 0, 5, 1, 0)), meeting(3, at(2026, 0, 6, 0, 10))])],
-    ['2026-01-05', '2026-01-06'])
+  const list = [meeting(1, at(2026, 0, 5, 23, 30)), meeting(2, at(2026, 0, 5, 1, 0)), meeting(3, at(2026, 0, 6, 0, 10))]
+  assert.deepEqual(tally(list, (day) => day === '2026-01-05'), [2, 2])
+  assert.deepEqual(tally(list, (day) => day.startsWith('2026-01')), [3, 3])
 })
 
 test('a day with a clock change is asked for whole', () => {
@@ -23,6 +24,18 @@ test('a day with a clock change is asked for whole', () => {
     assert.equal(dayOf(to - 1), key)
     assert.notEqual(dayOf(to), key)
   }
+})
+
+test('the list starts at the chosen day and goes on, and a search looks at the same days', () => {
+  const list = [meeting(1, at(2026, 0, 4, 9)), meeting(2, at(2026, 0, 5, 23, 59)), meeting(3, at(2026, 0, 6, 0, 0))]
+  const ids = (day, sort) => fromDay(list, day, sort).map((m) => m.id)
+  assert.deepEqual(ids(null, 'newest'), [1, 2, 3])  // today: all of them
+  assert.deepEqual(ids('2026-01-05', 'newest'), [1, 2])
+  assert.deepEqual(ids('2026-01-05', 'longest'), [1, 2])
+  assert.deepEqual(ids('2026-01-05', 'oldest'), [2, 3])
+  assert.deepEqual(searchRange(null, 'newest'), [null, null])
+  assert.deepEqual(searchRange('2026-01-05', 'newest'), [null, at(2026, 0, 6)])
+  assert.deepEqual(searchRange('2026-01-05', 'oldest'), [at(2026, 0, 5), null])
 })
 
 test('within days a starred meeting keeps its place; the other orders put it first', () => {
@@ -37,8 +50,12 @@ test('within days a starred meeting keeps its place; the other orders put it fir
     [['2026-01-06', [2]], ['2026-01-05', [1]], ['2026-01-04', [3]]])
 })
 
-test('the list leaves the time out of a title made of the time and the first words', () => {
+test('the list leaves the time out of a title that begins with it', () => {
   assert.equal(listTitle({ title: '2026-12-29 10:00 预算还没定…', title_by: 'auto' }), '预算还没定…')
   assert.equal(listTitle({ title: '2026-12-29 10:00 复盘', title_by: 'user' }), '2026-12-29 10:00 复盘')
-  assert.equal(listTitle({ title: '会议 2026-12-29 10:00', title_by: '' }), '会议 2026-12-29 10:00')
+  assert.equal(listTitle({ title: '会议 2026-12-29 10:00', title_by: '' }), '会议')
+  assert.equal(listTitle({ title: 'Meeting 2026-12-29 10:00 (not closed properly)', title_by: '' }), 'Meeting (not closed properly)')
+  assert.equal(listTitle({ title: '会議 2026-12-29 10:00（正常終了せず）', title_by: '' }), '会議（正常終了せず）')
+  assert.equal(listTitle({ title: '会议 2026-12-29 10:00', title_by: 'user' }), '会议 2026-12-29 10:00')
+  assert.equal(listTitle({ title: '周会', title_by: '' }), '周会')
 })

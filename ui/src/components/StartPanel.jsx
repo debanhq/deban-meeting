@@ -3,12 +3,15 @@ import { isImeKey } from '../keyboard.js'
 import { T } from '../i18n.js'
 import { api, post, upload, uploadErrorKey } from '../api.js'
 import { memberTip } from './splitFlow.js'
-import { IcUpload, IcDoc, IcX, IcUsers, IcLive, IcLanguage, IcMic, IcSpark, IcTranslate } from './Icons.jsx'
+import { IcUpload, IcDoc, IcX, IcUsers, IcLanguage, IcWave } from './Icons.jsx'
 import { modal } from './Modal.jsx'
 import PrioBadge from './PrioBadge.jsx'
 import { needsProxyNote } from '../liveStatus.js'
 
+// The record button and, under it, what can be set before a meeting: who, which
+// documents, which languages, and the sound. None of it has to be filled in.
 export default function StartPanel({ onStart, starting, llmOn, llmError, llmLocal, aiPending }) {
+  const [open, setOpen] = useState('')  // '', 'people', 'docs', 'lang' or 'sound'
   const [selected, setSelected] = useState([])
   const [prios, setPrios] = useState({})
   const [brief, setBrief] = useState('')
@@ -144,40 +147,43 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     setDrawer('people')
   }
 
+  const option = (name, label, icon, count, off) => (
+    <button type="button" className={'opt' + (off ? ' off' : '') + (open === name ? ' open' : '')} data-option={name}
+            title={label} aria-label={label} aria-expanded={open === name} onClick={() => setOpen(open === name ? '' : name)}>
+      {icon}{count ? <span className="count">{count}</span> : null}
+    </button>
+  )
+  const onOff = (label, checked, change, disabled) => (
+    <div className="pop-row" title={disabled ? T('aiUnavailable') : undefined}>
+      <span>{label}</span>
+      <label className="switch">
+        <input type="checkbox" aria-label={label} checked={checked} disabled={disabled} onChange={(e) => change(e.target.checked)} />
+        <span className="tr" />
+      </label>
+    </div>
+  )
+
   return (
     <div className="start-panel">
-      <div className="form-row">
-        <label>{T('prevMeeting')}</label>
-        <div style={{ flex: 1 }}>
-          {prevId ? (
-            <span className="ctx-chip series on">↩ {prev?.title || `#${prevId}`}
-              <span className="chip-x" onClick={() => pickPrev(null)}><IcX size={11} /></span>
-            </span>
-          ) : (
-            <button className="ghost" style={{ padding: '5px 10px' }} onClick={choosePrev}>↩ {T('prevPick')}</button>
-          )}
-          {prevId ? <button className="ghost" style={{ padding: '5px 8px', marginLeft: 4 }} onClick={choosePrev}>…</button> : null}
-          {!prevId && suggested && (
-            <div className="prev-suggest">
-              <span>{T('prevSuggest', suggested.title || `#${suggested.id}`, new Date(suggested.started_at * 1000).toLocaleDateString())}</span>
-              <button className="ghost" style={{ padding: '3px 10px' }} onClick={() => pickPrev(suggested.id)}>{T('yes')}</button>
-            </div>
-          )}
-          {prev && (
-            <div className="prev-brief">
-              <span className="pb-t">{new Date(prev.started_at * 1000).toLocaleDateString()}</span>
-              <span className="pb-s">
-                {prev.decisions.length > 0 && `✔${prev.decisions.length} `}
-                {prev.todos.length > 0 && `☐${prev.todos.length} `}
-              </span>
-              <div className="hint" style={{ margin: '3px 0 0' }}>{T('prevBriefHint')}</div>
-            </div>
-          )}
-        </div>
+      <button type="button" className="start-btn" disabled={starting} onClick={() => {
+        setOpen('')
+        onStart({ context_ids: selected.map((c) => c.id), context_prios: prios, brief, participants: chosen, record, unknown,
+                  translate: llmOn && translate, mic, prev_meeting_id: prevId })
+      }}>
+        <span className="rec-dot" />{T('recMeeting')}
+      </button>
+      {window.__DEBAN_DESKTOP__ !== true && <p className="hint capture-hint">{T('captureChooserHint')}</p>}
+      <div className="opts">
+        {option('people', T('participants'), <IcUsers size={18} />, chosen.length + unknown || (prevId ? '↩' : 0))}
+        {option('docs', T('attachContext'), <IcDoc size={18} />, selected.length || (brief.trim() ? '✎' : 0))}
+        {option('lang', T('langSrc'), <IcLanguage size={18} />)}
+        {option('sound', T('recordThis'), <IcWave size={18} />, 0, !record)}
       </div>
-      <div className="form-row" style={{ alignItems: 'flex-start' }}>
-        <label style={{ paddingTop: 7 }}>{T('participants')}</label>
-        <div style={{ flex: 1 }}>
+      <input ref={fileRef} type="file" style={{ display: 'none' }}
+             accept=".pdf,.md,.markdown,.txt,.docx,.pptx"
+             onChange={(e) => { doUpload(e.target.files[0]); e.target.value = '' }} />
+      {open === 'people' && (
+        <div className="opt-pop" role="group" aria-label={T('participants')}>
           {(chosen.length > 0 || unknown > 0) && (
             <div className="attached-row">
               {chosen.map((id) => {
@@ -196,19 +202,31 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
             </div>
           )}
           <div className="ctx-actions">
-            <button className="ghost" onClick={openPeople}><IcUsers size={13} /> {T('pickPeople')}</button>
+            <button type="button" className="ghost" onClick={openPeople}><IcUsers size={13} /> {T('pickPeople')}</button>
+            {prevId ? (
+              <>
+                <span className="ctx-chip series on">↩ {prev?.title || `#${prevId}`}
+                  <span className="chip-x" onClick={() => pickPrev(null)}><IcX size={11} /></span>
+                </span>
+                <button type="button" className="ghost" onClick={choosePrev}>…</button>
+              </>
+            ) : (
+              <button type="button" className="ghost" onClick={choosePrev}>↩ {T('prevPick')}</button>
+            )}
           </div>
-
+          {!prevId && suggested && (
+            <div className="prev-suggest">
+              <span>{T('prevSuggest', suggested.title || `#${suggested.id}`, new Date(suggested.started_at * 1000).toLocaleDateString())}</span>
+              <button type="button" className="ghost" onClick={() => pickPrev(suggested.id)}>{T('yes')}</button>
+            </div>
+          )}
+          {prev && <div className="hint">{T('prevBriefHint')}</div>}
         </div>
-      </div>
-      <div className="form-row" style={{ alignItems: 'flex-start' }}>
-        <label style={{ paddingTop: 8 }}>{T('brief')}</label>
-        <textarea rows={4} value={brief} placeholder={T('briefPh')} maxLength={2000}
-                  onChange={(e) => setBrief(e.target.value)} style={{ flex: 1 }} />
-      </div>
-      <div className="form-row" style={{ alignItems: 'flex-start' }}>
-        <label style={{ paddingTop: 6 }}>{T('attachContext')}{selected.length > 0 ? <span className="ctx-count">{selected.length}/{MAX_CTX}</span> : null}</label>
-        <div style={{ flex: 1 }}>
+      )}
+      {open === 'docs' && (
+        <div className="opt-pop" role="group" aria-label={T('attachContext')}>
+          <textarea rows={4} value={brief} placeholder={T('briefPh')} aria-label={T('brief')} maxLength={2000}
+                    onChange={(e) => setBrief(e.target.value)} />
           {selected.length > 0 && (
             <div className="attached-row">
               {selected.map((c) => (
@@ -220,17 +238,44 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
             </div>
           )}
           <div className="ctx-actions">
-            <input ref={fileRef} type="file" style={{ display: 'none' }}
-                   accept=".pdf,.md,.markdown,.txt,.docx,.pptx"
-                   onChange={(e) => { doUpload(e.target.files[0]); e.target.value = '' }} />
-            <button className="ghost" disabled={selected.length >= MAX_CTX} title={selected.length >= MAX_CTX ? T('ctxLimit') : undefined}
+            <button type="button" className="ghost" disabled={selected.length >= MAX_CTX} title={selected.length >= MAX_CTX ? T('ctxLimit') : undefined}
                     onClick={() => fileRef.current.click()}><IcUpload size={13} /> {T('uploadFile').replace('＋ ', '')}</button>
-            <button className="ghost" disabled={selected.length >= MAX_CTX} title={selected.length >= MAX_CTX ? T('ctxLimit') : undefined}
+            <button type="button" className="ghost" disabled={selected.length >= MAX_CTX} title={selected.length >= MAX_CTX ? T('ctxLimit') : undefined}
                     onClick={openLib}><IcDoc size={13} /> {T('importLib')}</button>
-            {selected.length >= MAX_CTX ? <span className="hint" style={{ margin: 0, alignSelf: 'center' }}>{T('ctxLimit')}</span> : null}
           </div>
+          {selected.length >= MAX_CTX ? <div className="hint">{T('ctxLimit')}</div> : null}
         </div>
-      </div>
+      )}
+      {open === 'lang' && (
+        <div className="opt-pop" role="group" aria-label={T('langSrc')}>
+          <div className="pop-row">
+            <span>{T('langSrc')}</span>
+            <select aria-label={T('langSrc')} value={srcLang} onChange={(e) => saveLanguage({ src_lang: e.target.value })}>
+              <option value="en">English</option><option value="ja">日本語</option>
+              <option value="zh">{T('langChinese')}</option>
+            </select>
+          </div>
+          {onOff(T('translateThis'), llmOn && translate, saveTranslateDefault, !llmOn)}
+          {!llmOn && !aiPending && <div className="hint">{llmError ? T('aiCheckFailed', llmError) + (needsProxyNote(llmError, llmLocal) ? ' ' + T('proxyNote') : '') : T('aiUnavailable')}</div>}
+          {llmOn && (
+            <div className="pop-row">
+              <span style={{ opacity: !translate ? .5 : 1 }}>{T('langOut')}</span>
+              <select aria-label={T('langOut')} value={outLang} disabled={!translate}
+                      onChange={(e) => saveLanguage({ out_lang: e.target.value })}>
+                {[['en', 'English'], ['ja', '日本語'], ['zh-Hant', '繁體中文'], ['zh', '简体中文']].map(([v, lb]) => (
+                  <option key={v} value={v}>{lb}</option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+      {open === 'sound' && (
+        <div className="opt-pop" role="group" aria-label={T('recordThis')}>
+          {onOff(T('recordThis'), record, saveRecordDefault)}
+          {onOff(T('micEnabled'), mic, setMic)}
+        </div>
+      )}
       {drawer === 'people' && (
         <>
           <div className="drawer-backdrop" onClick={() => setDrawer(null)} />
@@ -297,57 +342,6 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
           </div>
         </>
       )}
-      <div className="form-row meeting-record-row">
-        <label><IcMic size={15} /> {T('recordThis')}</label>
-        <label className="switch">
-          <input type="checkbox" checked={record} onChange={(e) => saveRecordDefault(e.target.checked)} />
-          <span className="tr" />
-        </label>
-      </div>
-      <section className="translation-setup">
-        <div className="translation-setup-head"><IcSpark size={16} /> {T('translateThis')}</div>
-        <div className="form-row">
-          <label><IcMic size={15} /> {T('micEnabled')}</label>
-          <label className="switch">
-            <input type="checkbox" aria-label={T('micEnabled')} checked={mic} onChange={(e) => setMic(e.target.checked)} />
-            <span className="tr" />
-          </label>
-        </div>
-        <div className="form-row" title={!llmOn ? T('aiUnavailable') : undefined}>
-          <label>{T('translateThis')}</label>
-          <label className="switch">
-            <input type="checkbox" checked={llmOn && translate} disabled={!llmOn} onChange={(e) => saveTranslateDefault(e.target.checked)} />
-            <span className="tr" />
-          </label>
-        </div>
-        {!llmOn && !aiPending && <div className="hint">{llmError ? T('aiCheckFailed', llmError) + (needsProxyNote(llmError, llmLocal) ? ' ' + T('proxyNote') : '') : T('aiUnavailable')}</div>}
-        <div className="form-row">
-          <label><IcLanguage size={15} /> {T('langSrc')}</label>
-          <select value={srcLang} onChange={(e) => saveLanguage({ src_lang: e.target.value })}>
-            <option value="en">English</option><option value="ja">日本語</option>
-            <option value="zh">{T('langChinese')}</option>
-          </select>
-        </div>
-        {llmOn && (
-        <div className="form-row">
-          <label style={{ opacity: !translate ? .5 : 1 }}><IcTranslate size={15} /> {T('langOut')}</label>
-          <select value={outLang} disabled={!translate}
-                  onChange={(e) => saveLanguage({ out_lang: e.target.value })}>
-            {[['en', 'English'], ['ja', '日本語'], ['zh-Hant', '繁體中文'], ['zh', '简体中文']].map(([v, lb]) => (
-              <option key={v} value={v}>{lb}</option>
-            ))}
-          </select>
-        </div>
-        )}
-      </section>
-      <div style={{ marginTop: 16 }}>
-        <button className="primary start-btn" style={{ width: '100%', padding: '11px 0', fontSize: 14 }}
-                disabled={starting} onClick={() => onStart({ context_ids: selected.map((c) => c.id), context_prios: prios, brief, participants: chosen, record, unknown,
-                                          translate: llmOn && translate, mic, prev_meeting_id: prevId })}>
-          <IcLive size={15} /> {T('startMeeting')}
-        </button>
-        {window.__DEBAN_DESKTOP__ !== true && <p className="hint" style={{ marginTop: 8 }}>{T('captureChooserHint')}</p>}
-      </div>
     </div>
   )
 }

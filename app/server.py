@@ -481,6 +481,12 @@ def meeting_auto_end(t: TranslateIn):
     return {"ok": True, "auto_end": pipeline.cur_auto_end}
 
 
+@app.get("/api/meeting/levels")
+def meeting_levels():
+    """How loud each channel is now, for the window's two meters. Nothing of the sound."""
+    return pipeline.sound_channels() if pipeline.state == "recording" else {}
+
+
 @app.post("/api/meeting/pause")
 def meeting_pause():
     pipeline.pause()

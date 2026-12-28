@@ -32,8 +32,28 @@ export const dateLocale = (lang) => LOCALES[lang] || 'en-US'
 export function dayLabel(key, lang, now = new Date()) {
   const [y, m, d] = key.split('-').map(Number)
   return new Intl.DateTimeFormat(dateLocale(lang), {
-    ...(y === now.getFullYear() ? {} : { year: 'numeric' }), month: 'numeric', day: 'numeric', weekday: 'short',
+    ...(y === now.getFullYear() ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', weekday: 'short',
   }).format(new Date(y, m - 1, d))
+}
+
+// The list starts at the chosen day and goes on: back in time, or forward when the
+// oldest come first. With no day chosen it is today, and everything.
+export function fromDay(meetings, day, sort) {
+  if (!day) return meetings
+  return meetings.filter((m) => sort === 'oldest' ? dayOf(m.started_at) >= day : dayOf(m.started_at) <= day)
+}
+
+// The same, as the range a search is confined to: [from, to), either end open.
+export function searchRange(day, sort) {
+  if (!day) return [null, null]
+  const [from, to] = dayRange(day)
+  return sort === 'oldest' ? [from, null] : [null, to]
+}
+
+// How many meetings, and their minutes, among those `match` takes.
+export function tally(meetings, match) {
+  const taken = meetings.filter((m) => match(dayOf(m.started_at)))
+  return [taken.length, Math.round(taken.reduce((sum, m) => sum + (m.duration || 0), 0) / 60)]
 }
 
 // Newest and oldest are read day by day; the other orders are one list. Starred
@@ -51,6 +71,11 @@ export function sortMeetings(list, sort) {
   })
 }
 
-// A title of the time and the first words is shown in the list without the time,
-// which the row already says.
-export const listTitle = (m) => m.title_by === 'auto' ? String(m.title || '').replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '') : m.title
+// A title that starts with the time, or is only the time, is shown in the list
+// without it: the row and its day already say when.
+const DEFAULT_TITLE = /^(会议|會議|会議|Meeting) \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?= |（|$)/
+export function listTitle(m) {
+  const title = String(m.title || '')
+  if (m.title_by === 'auto') return title.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '')
+  return m.title_by ? title : title.replace(DEFAULT_TITLE, '$1')
+}

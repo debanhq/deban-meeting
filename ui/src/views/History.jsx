@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { T, getUiLang } from '../i18n.js'
-import MonthCalendar from '../components/MonthCalendar.jsx'
-import DayList, { DayHead, fmtDur } from '../components/DayList.jsx'
-import { dayRange, meetingDays } from '../days.js'
+import { clockOf, fmtDur } from '../components/DayList.jsx'
+import { dayLabel, dayOf, listTitle } from '../days.js'
 import { api, post, del } from '../api.js'
+import { authFetch } from '../auth.js'
+import { copyFetched } from '../copyText.js'
 import { SignedAudio, SignedLink } from '../components/Signed.jsx'
 import Transcript from '../components/Transcript.jsx'
 import TopicList from '../components/TopicList.jsx'
-import { IcSearch, IcDownload, IcChev, IcThumbUp, IcThumbDown } from '../components/Icons.jsx'
+import { IcBack, IcCopy, IcDownload, IcThumbUp, IcThumbDown } from '../components/Icons.jsx'
 import SpeakerChip from '../components/SpeakerChip.jsx'
 import { modal } from '../components/Modal.jsx'
 import DocViewer from '../components/DocViewer.jsx'
@@ -15,7 +16,6 @@ import MeetingMemo from '../components/MeetingMemo.jsx'
 import { Cites, laneLabel, pick, StanceReply } from '../components/InterventionCard.jsx'
 import { useCardLang, LangToggle, useTranslateEnabled, pickText } from '../components/contentLang.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
-import PillSelect from '../components/PillSelect.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
 import { nextAnonNo } from './Live.jsx'
 import { splitFlow, deleteUtt, memberTip } from '../components/splitFlow.js'
@@ -23,15 +23,9 @@ import { clock, summaryReasonKey, needsProxyNote } from '../liveStatus.js'
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function History({ onRenamed, mode, histTick, openId, onOpened, openIv, onOpenedIv, listHidden, summarizing = [], llmLocal }) {
-  const [list, setList] = useState([])
-  const [loaded, setLoaded] = useState(null)  // "no meetings" only once that is known; false: unreadable
-  const [sel, setSel] = useState(null)
+// One meeting, after it: what was said on the left, what came of it on the right.
+export default function History({ id: sel, onBack, onOpen: setSel, onChanged, onRenamed, histTick, openIv, onOpenedIv, summarizing = [], llmLocal, navButton }) {
   const [detail, setDetail] = useState(null)
-  const [q, setQ] = useState('')
-  const [hits, setHits] = useState(null)
-  const [sort, setSort] = useState('newest')
-  const [day, setDay] = useState(null)  // the one day shown, chosen in the calendar
   const [filter, setFilter] = useState('')
   const [split, setSplit] = useState(() => { try { const v = parseFloat(localStorage.getItem('mc.histSplit')); return v >= 0.25 && v <= 0.75 ? v : 0.58 } catch { return 0.58 } })
   const hdBodyRef = useRef(null)
@@ -54,21 +48,11 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
   const segRefs = useRef({})
 
   const setDetailSafe = (d) => setDetail(d && !d.error ? d : null)
-  const reloadDetail = () => { if (sel) api(`/meeting/${sel}`).then(setDetailSafe) }
-  const reload = () => {
-    api('/history').then((l) => { if (l) setList(l); setLoaded((was) => Boolean(l) || was === true) })
-  }
-  useEffect(() => { reload() }, [])
-  useEffect(() => { if (openId) { setSel(openId); onOpened && onOpened() } }, [openId])
-  useEffect(() => {
-    if (!histTick) return
-    reload()
-    if (sel) api(`/meeting/${sel}`).then(setDetailSafe)
-  }, [histTick])
+  const reloadDetail = () => { api(`/meeting/${sel}`).then(setDetailSafe) }
+  useEffect(() => { if (histTick) reloadDetail() }, [histTick])
 
   useEffect(() => {
-    if (!sel) { setDetail(null); setRoster(null); return }
-    setFilter('')
+    setDetail(null); setRoster(null); setFilter('')
     api(`/meeting/${sel}`).then(setDetailSafe)
     api(`/meeting/${sel}/roster`).then((r) => setRoster(r && !r.error ? r : null))
     setAudioSegs([]); segRefs.current = {}
@@ -102,7 +86,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
   const refreshAll = () => {
     api(`/meeting/${sel}`).then(setDetailSafe)
     api(`/meeting/${sel}/roster`).then((r) => setRoster(r && !r.error ? r : null))
-    reload()
+    onChanged()
   }
 
   const rosterEdit = async (action, sid) => {
@@ -129,32 +113,20 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
 
   const starMtg = async (m) => {
     await post(`/meeting/${m.id}/star`, { starred: !m.starred })
-    reload()
-    if (sel === m.id) api(`/meeting/${sel}`).then(setDetailSafe)
+    reloadDetail()
+    onChanged()
   }
 
   const [dlOpen, setDlOpen] = useState(false)
-
-  useEffect(() => {
-    if (!q.trim()) { setHits(null); return }
-    let current = true  // an answer for another day or other words is dropped
-    const range = day ? dayRange(day) : null
-    const within = range ? `&from=${range[0]}&to=${range[1]}` : ''
-    const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}${within}`).then((r) => { if (current) setHits(r) }), 300)
-    return () => { current = false; clearTimeout(t) }
-  }, [q, day])
-
-  const renameMtg = async (m) => {
-    const t = await modal.prompt({ title: T('rename'), message: T('mtgName'), value: m.title, maxLength: 40 })
-    if (t && t.trim()) { await post(`/meeting/${m.id}/rename`, { title: t.trim() }); reload() }
+  const [copied, setCopied] = useState(false)
+  // The whole record as the Markdown download has it.
+  const copyMeeting = async () => {
+    const text = authFetch(`/api/export/${sel}.md`).then((r) => { if (!r.ok) throw new Error('export'); return r.text() })
+    if (!await copyFetched(text)) { await modal.confirm({ message: T('copyTextFailed'), okText: T('ok') }); return }
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
   }
-  const deleteMtg = async (m) => {
-    if (!await modal.confirm({ title: T('del'), message: T('delConfirm', m.title || `#${m.id}`), danger: true })) return
-    const r = await del(`/meeting/${m.id}`)
-    if (r && r.error) { await modal.confirm({ message: T('archBusy'), okText: T('ok') }); return }
-    if (sel === m.id) setSel(null)
-    reload()
-  }
+
   const onReassign = async (u) => {
     const { pickSpeaker } = await import('../components/splitFlow.js')
     const v = await pickSpeaker(api, modal, T, u.spk, sel, post)
@@ -260,81 +232,35 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
   const todos = d ? JSON.parse(d.meeting.todos || '[]') : []
   const decisions = d ? JSON.parse(d.meeting.decisions || '[]') : []
 
+  const back = <button type="button" className="icon-btn" onClick={onBack} title={T('back')} aria-label={T('back')}><IcBack size={17} /></button>
   return (
-    <div className={'history' + (listHidden ? ' list-hidden' : '')}>
-      <div className="hist-list">
-        <div className="hist-tools">
-          <div className="searchwrap">
-            <IcSearch size={15} />
-            <input placeholder={T('searchPh')} value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          {hits === null && (
-            <PillSelect prefix="↓ " value={sort} onChange={setSort}
-                        options={[
-                          { value: 'newest', label: T('sortNewest') },
-                          { value: 'oldest', label: T('sortOldest') },
-                          { value: 'longest', label: T('sortLongest') },
-                          { value: 'utts', label: T('sortUtts') },
-                          { value: 'responds', label: T('sortResponds') },
-                        ]} />
-          )}
-        </div>
-        <MonthCalendar lang={getUiLang()} days={meetingDays(list)} selected={day} onSelect={setDay} />
-        {day && hits !== null && <DayHead day={day} lang={getUiLang()} onClear={() => setDay(null)} />}
-        {hits !== null && hits.map((h, i) => (
-          <div className="hist-item" key={'h' + i} onClick={() => { setQ(''); setSel(h.meeting_id) }}>
-            <div className="t">{h.title || `#${h.meeting_id}`}</div>
-            <div className="s">{h.snippet || new Date(h.started_at * 1000).toLocaleString()}</div>
-          </div>
-        ))}
-        {hits === null && <DayList meetings={list} sort={sort} day={day} lang={getUiLang()} selectedId={sel}
-                                   onOpen={setSel} onClearDay={() => setDay(null)} onStar={starMtg} onRename={renameMtg} onDelete={deleteMtg} />}
-        {hits === null && !list.length && <div className="empty">{T(loaded ? 'noMeetings' : loaded === false ? 'historyFailed' : 'historyLoading')}</div>}
-      </div>
+    <div className="history">
       <div className={'hist-detail' + (d ? ' split' : '')}>
-        {!d && loaded && (() => {
-          const now = new Date()
-          const sameDay = (t) => { const x = new Date(t * 1000); return x.toDateString() === now.toDateString() }
-          const sameMonth = (t) => { const x = new Date(t * 1000); return x.getFullYear() === now.getFullYear() && x.getMonth() === now.getMonth() }
-          const agg = (f) => {
-            const ms = list.filter((m) => f(m.started_at))
-            return [ms.length, Math.round(ms.reduce((a, m) => a + (m.duration || 0), 0) / 60)]
-          }
-          const [tn, tm] = agg(sameDay)
-          const [mn, mm] = agg(sameMonth)
-          return (
-            <div className="hist-empty-stats">
-              <div className="card stat">
-                <div className="k">{T('statToday')}</div>
-                <div className="v">{tn}<small>{T('mtgUnit')}</small></div>
-                <div className="hint" style={{ margin: 0 }}>{tm} {T('minUnit')}</div>
-              </div>
-              <div className="card stat">
-                <div className="k">{T('statThisMonth')}</div>
-                <div className="v">{mn}<small>{T('mtgUnit')}</small></div>
-                <div className="hint" style={{ margin: 0 }}>{mm} {T('minUnit')}</div>
-              </div>
-            </div>
-          )
-        })()}
+        {!d && <div className="detail-head">{navButton}{back}</div>}
         {d && (
           <>
             <div className="detail-head">
-              <h2>{d.meeting.title || `#${d.meeting.id}`}</h2>
+              {navButton}{back}
+              <div className="dh-title">
+                <h2>{listTitle(d.meeting) || `#${d.meeting.id}`}</h2>
+                <span className="date">{dayLabel(dayOf(d.meeting.started_at), getUiLang())} {clockOf(d.meeting.started_at, getUiLang())}{d.meeting.duration ? ` · ${fmtDur(d.meeting.duration)}` : ''}</span>
+              </div>
               {trEnabled ? <LangToggle lang={cardLang} onToggle={toggleCardLang} /> : null}
-              <span className={'star-toggle' + (d.meeting.starred ? ' on' : '')}
-                    title={d.meeting.starred ? T('unstar') : T('star')}
-                    onClick={() => starMtg(d.meeting)}>{d.meeting.starred ? '★' : '☆'}</span>
               {d.prev_title ? (
                 <span className="series-chip on" title={T('prevMeeting')} onClick={() => setSel(d.meeting.prev_meeting_id)}>
                   ↩ {T('prevMeeting')}: {d.prev_title}
                 </span>
               ) : null}
-              <span className="date">{new Date(d.meeting.started_at * 1000).toLocaleString()}{d.meeting.duration ? ` · ${fmtDur(d.meeting.duration)}` : ''}</span>
               <span style={{ flex: 1 }} />
-                <div className="dl-menu-wrap">
-                <button onClick={() => setDlOpen((o) => !o)}>
-                  <IcDownload size={13} /> {T('download')} <IcChev size={12} />
+              <button type="button" className={'icon-btn star-toggle' + (d.meeting.starred ? ' on' : '')}
+                      title={d.meeting.starred ? T('unstar') : T('star')} aria-label={d.meeting.starred ? T('unstar') : T('star')}
+                      onClick={() => starMtg(d.meeting)}>{d.meeting.starred ? '★' : '☆'}</button>
+              <button type="button" className="icon-btn" onClick={copyMeeting} title={T(copied ? 'copied' : 'copy')} aria-label={T(copied ? 'copied' : 'copy')}>
+                {copied ? '✓' : <IcCopy size={16} />}
+              </button>
+              <div className="dl-menu-wrap">
+                <button type="button" className="icon-btn" onClick={() => setDlOpen((o) => !o)} title={T('download')} aria-label={T('download')} aria-expanded={dlOpen}>
+                  <IcDownload size={16} />
                 </button>
                 {dlOpen && (
                   <>
@@ -417,10 +343,6 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
             </div>
             <div className="col-resizer hd-resizer" onMouseDown={startSplit} />
             <div className="hd-right" style={{ flex: `${1 - split} 1 0%` }}>
-            <div className="section-title">📝 {T('memo')}</div>
-            <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
-              <MeetingMemo meetingId={d.meeting.id} />
-            </div>
             {(d.recording === 'copy' || d.recording === 'copy_part') && (
               <div className="card summary-failed" role="alert" data-notice="recording-in-copy">
                 <strong>{d.recording === 'copy' ? T('unrecoveredBanner', 1) : T(d.recording_held ? 'recordingHeldBanner' : 'copyPartBanner')}</strong>
@@ -493,6 +415,10 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
                 </div>
               </>
             )}
+            <div className="section-title">📝 {T('memo')}</div>
+            <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
+              <MeetingMemo meetingId={d.meeting.id} />
+            </div>
             {nearMisses.length > 0 && (
               <>
                 <div className="section-title">{T('nearMiss')} · {nearMisses.length}</div>

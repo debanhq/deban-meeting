@@ -412,17 +412,17 @@ Object.assign(I18N.en, {
 
 Object.assign(I18N.zh, {
   desktopAudioLost: '系统音频采集已停止，会议正在保存。请检查系统权限和音频设备。',
-  desktopWelcome: '欢迎使用 {app}', desktopPermissionIntro: '请设置会议所需的系统权限。会议中会采集系统声音，包括其他应用播放的声音。',
+  desktopPermissionIntro: '请设置会议所需的系统权限。会议中会采集系统声音，包括其他应用播放的声音。',
   desktopScreen: '系统音频',
   desktopMic: '麦克风',
   desktopGranted: '已允许', desktopContinue: '继续',
   obMicDenied: '没有允许使用麦克风。', obSize: (n) => `约 ${n} MB`,
-  obWaiting: '等待系统对话框…', obOptional: '可选', obStart: '开始使用', obModel: '语音模型', obModelWait: '正在准备…', obModelErr: '模型准备失败，请重试。',
+  obWaiting: '等待系统对话框…', obOptional: '可选', obStart: '开始', obModel: '语音模型', obModelWait: '正在准备…', obModelErr: '模型准备失败，请重试。',
   desktopPermissionError: '无法检查权限，请在系统设置中查看。', desktopPermissionLater: '也可以稍后在系统设置中更改。',
 })
 Object.assign(I18N.ja, {
   desktopAudioLost: 'システム音声の取得が停止したため、会議を保存しています。システム権限と音声デバイスを確認してください。',
-  desktopWelcome: '{app} へようこそ', desktopPermissionIntro: '会議に必要なシステム権限を設定してください。会議中は他のアプリを含むシステム音声を取得します。',
+  desktopPermissionIntro: '会議に必要なシステム権限を設定してください。会議中は他のアプリを含むシステム音声を取得します。',
   desktopScreen: 'システム音声',
   desktopMic: 'マイク',
   desktopGranted: '許可済み', desktopContinue: '続ける',
@@ -432,7 +432,7 @@ Object.assign(I18N.ja, {
 })
 Object.assign(I18N.en, {
   desktopAudioLost: 'System audio capture stopped. The meeting is being saved. Check system permissions and audio devices.',
-  desktopWelcome: 'Welcome to {app}', desktopPermissionIntro: 'Set up the permissions needed for meetings. System audio, including audio from other apps, is captured during a meeting.',
+  desktopPermissionIntro: 'Set up the permissions needed for meetings. System audio, including audio from other apps, is captured during a meeting.',
   desktopScreen: 'System audio',
   desktopMic: 'Microphone',
   desktopGranted: 'Allowed', desktopContinue: 'Continue',
@@ -441,10 +441,25 @@ Object.assign(I18N.en, {
   desktopPermissionError: 'Could not check permissions. Check your system settings.', desktopPermissionLater: 'You can change these permissions later in system settings.',
 })
 
-// History's calendar.
-Object.assign(I18N.zh, { calPrev: '上个月', calNext: '下个月', calAll: '显示全部' })
-Object.assign(I18N.ja, { calPrev: '前の月', calNext: '次の月', calAll: 'すべて表示' })
-Object.assign(I18N.en, { calPrev: 'Previous month', calNext: 'Next month', calAll: 'Show all' })
+// The meetings page and the running meeting's bar. These stand over what is above.
+Object.assign(I18N.zh, {
+  navMeetings: '会议', recMeeting: '录会议', back: '返回', sortBy: '排序', sysLevel: '电脑声音',
+  calPrev: '上个月', calNext: '下个月', calToday: '回到今天',
+  briefPh: '议题、背景、术语；或“聊到预算时提醒我”',
+  prevBriefHint: '上一场的要点、决定、待办和笔记会发给 AI。',
+})
+Object.assign(I18N.ja, {
+  navMeetings: '会議', recMeeting: '会議を録音', back: '戻る', sortBy: '並べ替え', sysLevel: 'パソコンの音声',
+  calPrev: '前の月', calNext: '次の月', calToday: '今日に戻る',
+  briefPh: '議題・背景・用語。「予算の話になったら教えて」も可',
+  prevBriefHint: '前回の要点・決定・TODO・メモは AI に送られます。',
+})
+Object.assign(I18N.en, {
+  navMeetings: 'Meetings', recMeeting: 'Record', back: 'Back', sortBy: 'Sort', sysLevel: 'Computer sound',
+  calPrev: 'Previous month', calNext: 'Next month', calToday: 'Back to today',
+  briefPh: 'Agenda, background, terms; or “alert me when budget comes up”',
+  prevBriefHint: 'Last meeting’s points, decisions, to-dos and notes are sent to the AI.',
+})
 
 for (const code of ['zh', 'ja', 'en']) Object.assign(I18N[code], CONSENT_STRINGS[code], EXPLAIN_STRINGS[code], CAPTURE_STRINGS[code], STATUS_STRINGS[code])
 I18N['zh-Hant'] = I18N.zh

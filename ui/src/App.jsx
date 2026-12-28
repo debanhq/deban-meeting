@@ -11,7 +11,7 @@ import { answerSoundQuestions, macBridge, openScreenRecordingSettings } from './
 import { useNarrow } from './narrow.js'
 import { copyFetched } from './copyText.js'
 import Live from './views/Live.jsx'
-import History from './views/History.jsx'
+import Meetings from './views/Meetings.jsx'
 import Library from './views/Library.jsx'
 import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
@@ -20,7 +20,7 @@ import InterventionCard from './components/InterventionCard.jsx'
 import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
-import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
+import { IcCalendar, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
 
 function beep(times) {
   try {
@@ -34,8 +34,10 @@ function beep(times) {
   } catch {}
 }
 
+// "meetings" is the calendar page; "live" is the running meeting, and that same page
+// when none runs.
 const NAV = [
-  ['live', IcLive], ['history', IcHistory], ['people', IcUsers], ['library', IcDoc],
+  ['meetings', IcCalendar, 'navMeetings'], ['people', IcUsers, 'people'], ['library', IcDoc, 'library'],
 ]
 
 function IvDock({ children, resetKey }) {
@@ -197,14 +199,6 @@ export default function App() {
   const [meetingId, setMeetingId] = useState(null)
   const [startedAt, setStartedAt] = useState(null)
   const [liveTitle, setLiveTitle] = useState('')
-  const [titleEdit, setTitleEdit] = useState(null)
-  const commitTitle = async () => {
-    const v = (titleEdit || '').trim()
-    setTitleEdit(null)
-    if (!v || !meetingId) return
-    await post(`/meeting/${meetingId}/rename`, { title: v })
-    setLiveTitle(v)
-  }
   const [toast, setToast] = useState('')
   const [warning, setWarning] = useState(null)  // why the last meeting ended on its own
   const [notSaved, setNotSaved] = useState('')  // a recording that was not saved: held by the service until closed
@@ -220,8 +214,10 @@ export default function App() {
   const [unfinished, setUnfinished] = useState(0)  // stretches of speech not written down yet
   const [rosterTick, setRosterTick] = useState(0)
   const [histTick, setHistTick] = useState(0)
-  const [histOpenId, setHistOpenId] = useState(null)
-  const [histOpenIv, setHistOpenIv] = useState(null)
+  const [openId, setOpenId] = useState(null)
+  const [openIv, setOpenIv] = useState(null)
+  const [homeTick, setHomeTick] = useState(0)  // the meetings icon: back to the calendar page
+  const lastMode = useRef('idle')
   const [utts, setUtts] = useState([])
   const [pauses, setPauses] = useState([])  // of the running meeting
   const [suggests, setSuggests] = useState({})
@@ -336,7 +332,9 @@ export default function App() {
           if ('mic' in ev) setMicOn(ev.mic !== false)
           if ('auto_end' in ev) setAutoEnd(ev.auto_end !== false)
           if ('roster_locked' in ev) setRosterLocked(!!ev.roster_locked)
-          if (ev.mode === 'recording') setView((v) => (v === 'history' ? 'live' : v))
+          // A meeting that begins while earlier ones are looked at is brought up, once.
+          if (ev.mode === 'recording' && lastMode.current === 'idle') setView((v) => (v === 'meetings' ? 'live' : v))
+          if ('mode' in ev) lastMode.current = ev.mode
           break
         case 'settings':  // also changed from outside the window: by a connected app's page
           window.dispatchEvent(new CustomEvent('deban-settings', { detail: ev }))
@@ -599,22 +597,13 @@ export default function App() {
   // Whether a microphone stays connected through a pause, which the system goes on showing.
   const micKept = micOn && !sound.microphone && !micProblem && !micLost
 
-  const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem('mc.navHidden') === '1' } catch { return false } })
-
-
-  const [histListHidden, setHistListHidden] = useState(() => { try { return localStorage.getItem('mc.histListHidden') === '1' } catch { return false } })
-
-  const toggleHistList = () => setHistListHidden((h) => { try { localStorage.setItem('mc.histListHidden', h ? '0' : '1') } catch {} return !h })
-  // In a narrow window both sides start put away and one at a time is opened, without
-  // touching what was chosen for a wide one.
+  // In a narrow window the side bar and the topics column start put away, and one at a
+  // time is opened.
   const narrow = useNarrow()
   const [openSide, setOpenSide] = useState('')  // '', 'nav' or 'topics'
   useEffect(() => setOpenSide(''), [narrow])
-  const navShut = narrow ? openSide !== 'nav' : navHidden
-  const toggleNav = () => {
-    if (narrow) setOpenSide((side) => side === 'nav' ? '' : 'nav')
-    else setNavHidden((h) => { try { localStorage.setItem('mc.navHidden', h ? '0' : '1') } catch {} return !h })
-  }
+  const navShut = narrow && openSide !== 'nav'
+  const toggleNav = () => setOpenSide((side) => side === 'nav' ? '' : 'nav')
 
   if (bootError?.code === 'backup_failed') return <BackupFailedScreen error={bootError} />
   if (copying != null) return <CopyingScreen since={copying} />
@@ -638,61 +627,55 @@ export default function App() {
     if (result?.completed) setDesktopOnboarding(false)
   }} />
   const said = soundHint(soundNotice, macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser')
+  const onLive = view === 'live' && mode !== 'idle'
+  const onMeetings = view === 'meetings' || (view === 'live' && mode === 'idle')
+  const navButton = narrow ? (
+    <button type="button" className="nav-toggle" onClick={toggleNav} title={navShut ? T('showNav') : T('hideNav')}
+            aria-label={navShut ? T('showNav') : T('hideNav')} aria-expanded={!navShut}>
+      <IcPanelL size={17} />
+    </button>
+  ) : null
+  // Said beside the record button only while something is not as usual.
+  const usual = conn === 'ok' && ready && !recordingOff
+  const statusPill = (
+    <span className={'statuspill ' + pillCls}>
+      <span className="dot" />{!ready && conn === 'ok' ? (modelsWaiting ? connectorText(getUiLang(), 'conModelShort') : T(asrError ? 'modelFailedShort' : 'modelLoading')) : statusText}
+      {!ready && modelProg && <span className="pill-bar" title={`${Math.round(modelProg.done / 1e6)} / ${Math.round(modelProg.total / 1e6)} MB`}><span style={{ width: `${Math.min(100, Math.round(modelProg.done / modelProg.total * 100))}%` }} /></span>}
+    </span>
+  )
   return (
-    <div className={'shell' + (navShut ? ' nav-collapsed' : '')}>
+    <div className={'shell' + (navShut ? ' nav-hidden' : '')}>
       <aside className="sidenav">
-        <div className="logo">
-          <div className="mark"><img src="/icon-mark.png" alt="Deban" /></div>
-          <div className="logo-txt">
-            <div className="name">Deban</div>
-            <div className="tag">{T('tagline')}</div>
-          </div>
-        </div>
+        <div className="logo"><div className="mark"><img src="/icon-mark.png" alt="Deban" /></div></div>
         <nav>
-          {NAV.map(([v, Ic]) => (
-            <button key={v} className={'navlink' + (view === v ? ' on' : '')} onClick={() => setView(v)} title={navShut ? T(v) : undefined} aria-label={T(v)}>
-              <Ic size={17} /><span className="lbl">{T(v)}</span>
-              {v === 'live' && ivs.length > 0 && mode !== 'idle' ? <span className="badge">{ivs.length}</span> : null}
-            </button>
-          ))}
+          {NAV.map(([v, Ic, name]) => {
+            const on = view === v || (v === 'meetings' && view === 'live')
+            return (
+              <button key={v} className={'navlink' + (on ? ' on' : '')} title={T(name)} aria-label={T(name)} aria-current={on ? 'page' : undefined}
+                      onClick={() => { setView(v); setOpenSide(''); if (v === 'meetings') setHomeTick((t) => t + 1) }}>
+                <Ic size={19} /><span className="lbl">{T(name)}</span>
+                {v === 'meetings' && ivs.length > 0 && mode !== 'idle' ? <span className="badge">{ivs.length}</span>
+                  : v === 'meetings' && mode !== 'idle' ? <span className="nav-rec" /> : null}
+              </button>
+            )
+          })}
         </nav>
         <div className="nav-foot">
           <button className="navlink" onClick={() => { setSettingsTab(null); setSettingsOpen(true) }} aria-label={T('settings')} title={T('settings')}>
-            <IcSettings size={17} /><span className="lbl">{T('settings')}</span>
-          </button>
-          <button className="nav-toggle" onClick={toggleNav} title={navShut ? T('showNav') : T('hideNav')} aria-label={navShut ? T('showNav') : T('hideNav')}>
-            <IcPanelL size={17} />
+            <IcSettings size={19} /><span className="lbl">{T('settings')}</span>
           </button>
         </div>
       </aside>
       <div className="main">
-        <header className="pagebar">
-          {(() => {
-            const live = view === 'live' && mode !== 'idle' && startedAt
-            const auto = startedAt ? `${T('mtgWord')} ${(() => { const d = new Date(startedAt * 1000); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` })()}` : ''
-            const shown = live ? (liveTitle || auto) : T(view)
-            if (live && titleEdit !== null) {
-              return <input className="title-edit" autoFocus value={titleEdit} maxLength={40}
-                            onChange={(e) => setTitleEdit(e.target.value)} onBlur={commitTitle}
-                            onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) commitTitle(); if (e.key === 'Escape' && !isImeKey(e)) setTitleEdit(null) }} />
-            }
-            return <h2 className={live ? 'editable' : ''} title={live ? T('renameMtgTip') : undefined}
-                       onClick={live ? () => setTitleEdit(shown) : undefined}>{shown}</h2>
-          })()}
-          {view === 'history' && (
-            <button className="nav-toggle history-list-toggle" onClick={toggleHistList} title={histListHidden ? T('showList') : T('hideList')}
-                    aria-label={histListHidden ? T('showList') : T('hideList')}>
-              <IcPanelL size={17} />
-            </button>
-          )}
-          <span style={{ flex: 1 }} />
-          {/* A connected app's pause can always be ended here, by the person, whatever has become of the app. */}
-          {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
-          <span className={'statuspill ' + pillCls}>
-            <span className="dot" />{!ready && conn === 'ok' ? (modelsWaiting ? connectorText(getUiLang(), 'conModelShort') : T(asrError ? 'modelFailedShort' : 'modelLoading')) : statusText}
-            {!ready && modelProg && <span className="pill-bar" title={`${Math.round(modelProg.done / 1e6)} / ${Math.round(modelProg.total / 1e6)} MB`}><span style={{ width: `${Math.min(100, Math.round(modelProg.done / modelProg.total * 100))}%` }} /></span>}
-          </span>
-        </header>
+        {!onLive && !onMeetings && (
+          <header className="pagebar">
+            {navButton}
+            <h2>{T(view)}</h2>
+            <span style={{ flex: 1 }} />
+            {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
+            {statusPill}
+          </header>
+        )}
         <main className="view">
           {unsaved > 0 && <div className="live-notice warn" role="alert" data-notice="unsaved">{T('unsavedBanner', unsaved)}
             {' '}<button data-action="copy-all-text" onClick={copyAllText}>{T('copyAllText')}</button>
@@ -757,17 +740,28 @@ export default function App() {
           {aiPending && <div className="live-notice">{T('aiNoticePending')}
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}
-          {view === 'live' && (
+          {onLive && (
             <Live narrow={narrow} topicsOpen={openSide === 'topics'} openTopics={(open) => setOpenSide(open ? 'topics' : '')}
                   aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
-                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} pauses={pauses} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
+                  rosterTick={rosterTick} micOn={micOn} pauses={pauses} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   micSaid={!!sound.microphone || soundNotice === 'lid_closed'}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
-                  goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
-                  showIv={(iv) => setCurrentIv(iv)} />
+                  liveTitle={liveTitle} onTitle={setLiveTitle} status={usual && mode === 'recording' ? '' : statusText} statusWarn={pillCls === 'warn'}
+                  pausedByApp={pausedByApp} navButton={navButton} showIv={(iv) => setCurrentIv(iv)} />
           )}
-          {view === 'history' && <History onRenamed={onRenamed} mode={mode} histTick={histTick} openId={histOpenId} onOpened={() => setHistOpenId(null)} openIv={histOpenIv} onOpenedIv={() => setHistOpenIv(null)} listHidden={histListHidden} summarizing={summarizing} llmLocal={llmLocal} />}
+          {onMeetings && (
+            <Meetings mode={mode} paused={mode === 'paused'} histTick={histTick} homeTick={homeTick} openId={openId} onOpened={() => setOpenId(null)}
+                      openIv={openIv} onOpenedIv={() => setOpenIv(null)} summarizing={summarizing} onRenamed={onRenamed}
+                      ctl={ctl} onShowLive={() => setView('live')} navButton={navButton}
+                      llmOn={llmOn} llmError={llmError} llmLocal={llmLocal} aiPending={aiPending}
+                      status={usual && !(mode === 'paused' && pausedByApp) ? null : (
+                        <div className="m-status">
+                          {!usual && statusPill}
+                          {mode === 'paused' && pausedByApp && <button className="primary resume-app-pause" onClick={() => void post('/meeting/resume')}>{T('resume')}</button>}
+                        </div>
+                      )} />
+          )}
           {view === 'library' && <Library />}
           {view === 'people' && <People />}
           {settingsOpen && (

@@ -1,7 +1,8 @@
 import { Fragment } from 'react'
+import { isImeKey } from '../keyboard.js'
 import { T } from '../i18n.js'
-import { IcWave } from './Icons.jsx'
-import { byDay, dayGroups, dayLabel, listTitle, sortMeetings } from '../days.js'
+import { IcEdit, IcWave, IcX } from './Icons.jsx'
+import { byDay, dateLocale, dayGroups, dayLabel, fromDay, listTitle, sortMeetings } from '../days.js'
 
 export function fmtDur(sec) {
   const m = Math.round((sec || 0) / 60)
@@ -9,52 +10,70 @@ export function fmtDur(sec) {
   return m >= 60 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${m}${T('minUnit')}`
 }
 
-// The heading of a day. With `onClear`, the one chosen day, with the way back to all.
-export function DayHead({ day, lang, onClear }) {
+export function clockOf(seconds, lang) {
+  return new Date(seconds * 1000).toLocaleTimeString(dateLocale(lang), { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+// One meeting's row: when, what it was and with whom, how long. Also what a search
+// answers with (`sub` is then the words found).
+export function Row({ m, id = m.id, when, sub, on, onOpen, children }) {
   return (
-    <div className="hist-day">
-      <span>{dayLabel(day, lang)}</span>
-      {onClear ? <button onClick={onClear} title={T('calAll')} aria-label={T('calAll')}>✕</button> : null}
+    <div className={'hist-item' + (on ? ' on' : '')} role="button" tabIndex={0} onClick={() => onOpen(id)}
+         onKeyDown={(e) => { if (e.target === e.currentTarget && !isImeKey(e) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(id) } }}>
+      <time>{when}</time>
+      <div className="mid">
+        <div className="t">
+          {m.starred ? <span className="fav">★ </span> : null}{listTitle(m) || `#${id}`}
+          {m.status === 'live' ? <span className="arch-badge">{T('archBadge')}</span> : null}
+          {(m.missing_audio || '').split(',').filter(Boolean).map((part) => <span className="arch-badge" data-missing={part} key={part}>{T(`missing_${part}`)}</span>)}
+        </div>
+        {sub}
+      </div>
+      {children}
     </div>
   )
 }
 
-function Row({ m, on, timeOnly, onOpen, onStar, onRename, onDelete }) {
-  const started = new Date(m.started_at * 1000)
-  return (
-    <div className={'hist-item' + (on ? ' on' : '')} onClick={() => onOpen(m.id)}>
-      <div className="t" title={[...(m.me ? [m.me.name || T('me')] : []), ...(m.participants || [])].join('、')}>
-        {m.starred ? <span className="fav">★ </span> : null}{listTitle(m) || `#${m.id}`}
-        {m.status === 'live' ? <span className="arch-badge">{T('archBadge')}</span> : null}
-        {(m.missing_audio || '').split(',').filter(Boolean).map((part) => <span className="arch-badge" data-missing={part} key={part}>{T(`missing_${part}`)}</span>)}
-      </div>
-      {m.opening ? <div className="opening">{m.opening}</div> : null}
-      <div className="s">
-        {timeOnly ? started.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : started.toLocaleString()}
-        {m.duration ? ` · ${fmtDur(m.duration)}` : ''} · {m.utterances}{T('utt')}
-        {m.has_audio ? <span className="s-mic"><IcWave size={11} /></span> : null}
-        {m.responds ? ` · 🔴${m.responds}` : ''}
-      </div>
-      <div className="acts">
-        {onStar ? <span className={m.starred ? 'star-on' : ''} title={m.starred ? T('unstar') : T('star')}
-                        onClick={(e) => { e.stopPropagation(); onStar(m) }}>{m.starred ? '★' : '☆'}</span> : null}
-        {onRename ? <span title={T('rename')} onClick={(e) => { e.stopPropagation(); onRename(m) }}>✎</span> : null}
-        {onDelete && m.status !== 'live' ? <span title={T('del')} onClick={(e) => { e.stopPropagation(); onDelete(m) }}>✕</span> : null}
-      </div>
-    </div>
+function MeetingRow({ m, when, on, onOpen, onStar, onRename, onDelete }) {
+  const people = [...(m.me ? [m.me.name || T('me')] : []), ...(m.participants || [])].join('、')
+  const action = (name, icon, run, cls) => (
+    <button className={cls} title={T(name)} aria-label={T(name)} onClick={(e) => { e.stopPropagation(); run(m) }}>{icon}</button>
   )
+  return (
+    <Row m={m} when={when} on={on} onOpen={onOpen} sub={<>
+      {m.participants?.length ? <div className="s">{m.participants.join('、')}</div> : null}
+      {m.opening ? <div className="opening">{m.opening}</div> : null}
+    </>}>
+      <em title={[`${m.utterances}${T('utt')}`, people].filter(Boolean).join(' · ')}>
+        {m.responds ? <span className="responds">🔴{m.responds}</span> : null}
+        {m.has_audio ? <span className="s-mic"><IcWave size={11} /></span> : null}
+        {m.duration ? fmtDur(m.duration) : ''}
+      </em>
+      <div className="acts">
+        {onStar ? action(m.starred ? 'unstar' : 'star', m.starred ? '★' : '☆', onStar, m.starred ? 'star-on' : '') : null}
+        {onRename ? action('rename', <IcEdit size={13} />, onRename) : null}
+        {onDelete && m.status !== 'live' ? action('del', <IcX size={13} />, onDelete) : null}
+      </div>
+    </Row>
+  )
+}
+
+export function DayHead({ day, lang }) {
+  return <div className="hist-day">{dayLabel(day, lang)}</div>
 }
 
 // Meetings as /api/history lists them, in one of its orders, day by day in the two by
-// time. With `day` (a key from days.js), only that day's. Everything it shows and does
+// time, from the chosen `day` (a key from days.js) on. Everything it shows and does
 // comes in as props, so any page can hold it.
-export default function DayList({ meetings, sort = 'newest', day = null, lang, selectedId, onOpen, onClearDay, onStar, onRename, onDelete }) {
-  const sorted = sortMeetings(meetings, sort)
-  const rows = (list) => list.map((m) => (
-    <Row key={m.id} m={m} on={selectedId === m.id} timeOnly={Boolean(day) || byDay(sort)}
-         onOpen={onOpen} onStar={onStar} onRename={onRename} onDelete={onDelete} />
-  ))
-  if (day) return <><DayHead day={day} lang={lang} onClear={onClearDay} />{rows(dayGroups(sorted).find((g) => g.day === day)?.meetings || [])}</>
-  if (!byDay(sort)) return <>{rows(sorted)}</>
-  return <>{dayGroups(sorted).map((g) => <Fragment key={g.day}><DayHead day={g.day} lang={lang} />{rows(g.meetings)}</Fragment>)}</>
+export default function DayList({ meetings, sort = 'newest', day = null, lang, selectedId, onOpen, onStar, onRename, onDelete }) {
+  const sorted = sortMeetings(fromDay(meetings, day, sort), sort)
+  const row = (m, when) => <MeetingRow key={m.id} m={m} when={when} on={selectedId === m.id} onOpen={onOpen}
+                                       onStar={onStar} onRename={onRename} onDelete={onDelete} />
+  if (!byDay(sort)) {
+    const date = new Intl.DateTimeFormat(dateLocale(lang), { month: 'numeric', day: 'numeric' })
+    return <>{sorted.map((m) => row(m, `${date.format(new Date(m.started_at * 1000))} ${clockOf(m.started_at, lang)}`))}</>
+  }
+  return <>{dayGroups(sorted).map((g) => (
+    <Fragment key={g.day}><DayHead day={g.day} lang={lang} />{g.meetings.map((m) => row(m, clockOf(m.started_at, lang)))}</Fragment>
+  ))}</>
 }

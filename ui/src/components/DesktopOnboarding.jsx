@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { T, getUiLang } from '../i18n.js'
+import { appName } from '../appName.js'
 import { connectorText } from '../connectorStrings.js'
 import { modelFailedKey } from '../liveStatus.js'
 import { api, post } from '../api.js'
@@ -63,14 +64,15 @@ export default function DesktopOnboarding({ onDone }) {
   const readyValues = Object.values(models?.ready || {})
   // Files that will not load are all there too: "ready" alone would tick the step and hide why.
   const modelOk = !!models?.pipeline_ready && readyValues.length > 0 && readyValues.every(Boolean)
-  const allOk = !!perm && (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && modelOk
+  // Everything is there: the sound of the computer, the microphone and the speech model.
+  const allOk = !!perm && (!screenRelevant || screenOk) && (!computerRelevant || computerOk) && micOk && modelOk
   const pct = models?.total ? Math.min(100, Math.round(models.done / models.total * 100)) : null
   const mb = n => Math.round((n || 0) / 1e6)
   const modelFailed = models?.asr_error ? T(modelFailedKey(models.asr_error_reason)) : models?.error ? T('obModelErr') : ''
   const openSettings = action => <button disabled={!!busy} onClick={action}>{T('desktopOpenSettings')}</button>
   return <div className="onboard"><div className="ob-card">
     <div className="ob-head"><div className="mark"><img src="/icon-mark.png" alt="Deban" /></div>
-      <div className="ob-title">{T('desktopWelcome')}</div>
+      <div className="ob-title">{appName()}</div>
     </div>
     {screenRelevant && <Row icon={IcVolume} name={T('desktopScreen')} ok={screenOk}
         action={<Switch name={T('desktopScreen')} busy={busy === 'screen'} disabled={!!busy} onClick={() => request('screen')} />}>

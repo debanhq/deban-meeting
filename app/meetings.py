@@ -372,7 +372,15 @@ def search(q, limit=40, since=None, until=None):
             out.append({"meeting_id": u["meeting_id"], "title": u["title"],
                         "snippet": (u["corrected_text"] or u["text"])[:48],
                         "started_at": u["started_at"]})
-    return out[:limit]
+    out = out[:limit]
+    by = {}
+    if out and db.present("meetings", {"title_by": 1}):
+        ids = tuple(h["meeting_id"] for h in out)
+        by = {r["id"]: r["title_by"] for r in db.query(
+            f"SELECT id, title_by FROM meetings WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    for hit in out:
+        hit["title_by"] = by.get(hit["meeting_id"]) or ""
+    return out
 
 
 def _fmt_ts(sec):

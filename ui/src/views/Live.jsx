@@ -15,8 +15,7 @@ import { macBridge } from '../macShell.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
-import Home from './Home.jsx'
-import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX } from '../components/Icons.jsx'
+import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay } from '../components/Icons.jsx'
 
 export function nextAnonNo(anons) {
   const nums = (anons || []).map((a) => parseInt((a.name || '').replace(/\D/g, ''), 10)).filter((n) => !isNaN(n))
@@ -30,7 +29,26 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff }) {
+export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, rosterTick, micOn, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff,
+                               liveTitle, onTitle, status, statusWarn, pausedByApp, navButton }) {
+  // The title, renamed in place.
+  const [titleEdit, setTitleEdit] = useState(null)
+  const commitTitle = async () => {
+    const v = (titleEdit || '').trim()
+    setTitleEdit(null)
+    if (!v || !meetingId) return
+    await post(`/meeting/${meetingId}/rename`, { title: v })  // unchanged, it is not taken as a rename
+    onTitle(v)
+  }
+  // How loud each channel is, while it records.
+  const [levels, setLevels] = useState({})
+  useEffect(() => {
+    if (mode !== 'recording') { setLevels({}); return }
+    let current = true
+    const t = setInterval(() => api('/meeting/levels', { quiet: true }).then((r) => { if (current && r) setLevels(r) }), 500)
+    return () => { current = false; clearInterval(t) }
+  }, [mode])
+  const loud = (name) => ({ '--w': `${Math.round((levels[name]?.level || 0) * 100)}%` })
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -169,9 +187,6 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
 
   const [sheet, setSheet] = useState(null)
 
-  if (mode === 'idle') {
-    return <Home mode={mode} ctl={ctl} goHistory={goHistory} llmOn={llmOn} llmError={llmError} llmLocal={llmLocal} aiPending={aiPending} />
-  }
   const platform = macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser'
   const micText = micMessage(micProblem, platform, micSaid)
   const onReassign = async (u) => {
@@ -180,6 +195,11 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
     if (v === null || v === undefined) return
     await post(`/utterance/${u.uid}/speaker`, { speaker_id: v })
   }
+
+  const started = startedAt ? new Date(startedAt * 1000) : null
+  const two = (n) => String(n).padStart(2, '0')
+  const title = liveTitle || (started ? `${T('mtgWord')} ${started.getFullYear()}-${two(started.getMonth() + 1)}-${two(started.getDate())} ${two(started.getHours())}:${two(started.getMinutes())}` : '')
+  const pauseName = T('pause').replace('⏸ ', ''), resumeName = T('resume').replace('▶ ', '')
 
   const onSplit = (u) => splitFlow(u, utts, api, post, modal, T, meetingId)
   const onDelete = (u) => deleteUtt(u, del, modal, T)
@@ -205,69 +225,81 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
       {mode !== 'idle' && translationMissed && <div className="live-notice" role="status" data-notice="translation-missed">
         {T('translationMissed')}{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button>
       </div>}
+      <div className="col-title live-head live-bar">
+        {navButton}
+        <span className={'statuspill mini ' + (recordingOff ? 'warn' : mode === 'recording' ? 'rec' : '')}>
+          <span className="dot" />
+          <span className="lh-timer">{startedAt ? fmt(elapsedRef.current) : '00:00:00'}</span>
+        </span>
+        {status ? <span className={'lh-state' + (statusWarn ? ' warn' : '')} role="status">{status}</span> : null}
+        <button type="button" className={'meter mic-toggle' + (micOn ? ' on' : '')} title={micOn ? T('micOnTip') : T('micOffTip')}
+                aria-label={micOn ? T('micOnTip') : T('micOffTip')} aria-pressed={micOn} onClick={() => ctl.mic(!micOn)}>
+          <IcMic size={15} /><i style={loud('microphone')} />
+        </button>
+        <span className="meter" role="img" title={T('sysLevel')} aria-label={T('sysLevel')}><IcVolume size={15} /><i style={loud('computer')} /></span>
+        <div className="lh-title">
+          {titleEdit !== null
+            ? <input className="title-edit" autoFocus value={titleEdit} maxLength={40} aria-label={T('mtgName')}
+                     onChange={(e) => setTitleEdit(e.target.value)} onBlur={commitTitle}
+                     onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) commitTitle(); if (e.key === 'Escape' && !isImeKey(e)) setTitleEdit(null) }} />
+            : <h2 className="editable" title={T('renameMtgTip')} onClick={() => setTitleEdit(title)}>{title}</h2>}
+        </div>
+        <span className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')}
+              title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')} onClick={toggleRoster}>
+          <IcUsers size={17} /><span className="participant-count">{rosterLocked ? '🔒' : ''}{(me ? 1 : 0) + roster.participants.length + (roster.anons || []).length + roster.unknown || '∞'}</span>
+          {Object.keys(suggests || {}).length ? <span className="sug-dot" /> : null}
+        </span>
+        <button className="ask-icon" type="button" disabled={!llmOn} title={llmOn ? T('askMeeting') : T('aiUnavailable')}
+                aria-label={T('askMeeting')} aria-expanded={askOpen} onClick={() => setAskOpen((open) => !open)}>
+          <IcMsg size={16} />
+        </button>
+        {mode === 'paused'
+          ? <button type="button" className={'round' + (pausedByApp ? ' resume-app-pause' : '')} title={resumeName} aria-label={resumeName}
+                    onClick={() => void post('/meeting/resume')}><IcPlay size={15} /></button>
+          : <button type="button" className="round" title={pauseName} aria-label={pauseName} onClick={() => void post('/meeting/pause')}><IcPause size={15} /></button>}
+        <button className="end-btn" onClick={ctl.end} title={T('endBtn')} aria-label={T('endBtn')}><IcStop size={14} /></button>
+        {hideTp && (
+          <button type="button" className="col-act" title={T('topics')} aria-label={T('topics')} onClick={() => showTopics(true)}>
+            <IcPanelR size={16} />
+          </button>
+        )}
+        {rosterOpen && (
+          <>
+          <div className="menu-backdrop" onClick={() => setRosterOpen(false)} />
+          <div className="roster-pop">
+            <div className="attached-row" style={{ marginBottom: 0 }}>
+              {me && <span className="ctx-chip me" title={T('sheetCount', me.count)}>{me.name || T('me')}</span>}
+              {roster.participants.map((p) => (
+                <span key={p.id} className="ctx-chip clickable" title={T('editSpeaker')}
+                      onClick={() => setSheet({ spk: p.id, name: p.name, named: true })}>
+                  {p.name}{p.has_voice ? '' : ' ◌'}
+                </span>
+              ))}
+              {(roster.anons || []).map((a) => (
+                <span key={'a' + a.id} className={'ctx-chip unknown clickable' + (suggests && suggests[a.id] ? ' flagged' : '')}
+                      title={suggests && suggests[a.id] ? T('suggestFlag') : T('editSpeaker')}
+                      onClick={() => setSheet({ spk: a.id, name: a.name, named: false })}>
+                  {a.name}{suggests && suggests[a.id] ? <span className="chip-flag">?</span> : null}
+                </span>
+              ))}
+              {Array.from({ length: roster.unknown }, (_, i) => (
+                <span key={'u' + i} className="ctx-chip unknown clickable" onClick={assignPlaceholder}>
+                  {T('spkDefault', nextAnonNo(roster.anons) + i)} ◌
+                </span>
+              ))}
+              <span className="ctx-chip add" onClick={addRosterPerson}>＋ {T('pickPeople')}</span>
+            </div>
+            <div className={'roster-lock' + (rosterLocked ? ' on' : '')}
+                 onClick={() => post('/meeting/roster_lock', { on: !rosterLocked })}>
+              <span className="lk">{rosterLocked ? '🔒' : '🔓'}</span>
+              <span>{T('rosterLock')}</span>
+            </div>
+          </div>
+          </>
+        )}
+      </div>
       <div className="live-body" ref={bodyRef}>
         <div className="col tr-col" style={{ flex: `${layout.wTr} 1 0%` }}>
-          <div className="col-title live-head">
-            <span className={'statuspill mini ' + (recordingOff ? 'warn' : mode === 'recording' ? 'rec' : '')}>
-              <span className="dot" />
-              <span className="lh-timer">{startedAt ? fmt(elapsedRef.current) : '00:00:00'}</span>
-            </span>
-            <span className="lh-label">{T('transcript')}</span>
-            <span style={{ flex: 1 }} />
-            <span className={'col-act mic-toggle' + (micOn ? ' on' : '')} title={micOn ? T('micOnTip') : T('micOffTip')}
-                  onClick={() => ctl.mic(!micOn)}>
-              <IcMic size={13} />
-            </span>
-            <span className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')}
-                  title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')} onClick={toggleRoster}>
-              <IcUsers size={15} /><span className="participant-count">{rosterLocked ? '🔒' : ''}{(me ? 1 : 0) + roster.participants.length + (roster.anons || []).length + roster.unknown || '∞'}</span>
-              {Object.keys(suggests || {}).length ? <span className="sug-dot" /> : null}
-            </span>
-            <button className="ask-icon" type="button" disabled={!llmOn} title={llmOn ? T('askMeeting') : T('aiUnavailable')}
-                    aria-label={T('askMeeting')} aria-expanded={askOpen} onClick={() => setAskOpen((open) => !open)}>
-              <IcMsg size={16} />
-            </button>
-            <button className="end-btn" onClick={ctl.end} title={T('endBtn')} aria-label={T('endBtn')}><IcStop size={11} /><span className="end-word">{T('endBtn')}</span></button>
-            {hideTp && (
-              <button type="button" className="col-act" title={T('topics')} aria-label={T('topics')} onClick={() => showTopics(true)}>
-                <IcPanelR size={14} />
-              </button>
-            )}
-            {rosterOpen && (
-              <>
-              <div className="menu-backdrop" onClick={() => setRosterOpen(false)} />
-              <div className="roster-pop">
-                <div className="attached-row" style={{ marginBottom: 0 }}>
-                  {me && <span className="ctx-chip me" title={T('sheetCount', me.count)}>{me.name || T('me')}</span>}
-                  {roster.participants.map((p) => (
-                    <span key={p.id} className="ctx-chip clickable" title={T('editSpeaker')}
-                          onClick={() => setSheet({ spk: p.id, name: p.name, named: true })}>
-                      {p.name}{p.has_voice ? '' : ' ◌'}
-                    </span>
-                  ))}
-                  {(roster.anons || []).map((a) => (
-                    <span key={'a' + a.id} className={'ctx-chip unknown clickable' + (suggests && suggests[a.id] ? ' flagged' : '')}
-                          title={suggests && suggests[a.id] ? T('suggestFlag') : T('editSpeaker')}
-                          onClick={() => setSheet({ spk: a.id, name: a.name, named: false })}>
-                      {a.name}{suggests && suggests[a.id] ? <span className="chip-flag">?</span> : null}
-                    </span>
-                  ))}
-                  {Array.from({ length: roster.unknown }, (_, i) => (
-                    <span key={'u' + i} className="ctx-chip unknown clickable" onClick={assignPlaceholder}>
-                      {T('spkDefault', nextAnonNo(roster.anons) + i)} ◌
-                    </span>
-                  ))}
-                  <span className="ctx-chip add" onClick={addRosterPerson}>＋ {T('pickPeople')}</span>
-                </div>
-                <div className={'roster-lock' + (rosterLocked ? ' on' : '')}
-                     onClick={() => post('/meeting/roster_lock', { on: !rosterLocked })}>
-                  <span className="lk">{rosterLocked ? '🔒' : '🔓'}</span>
-                  <span>{T('rosterLock')}</span>
-                </div>
-              </div>
-              </>
-            )}
-          </div>
           <Transcript utterances={utts} pauses={pauses} empty={null} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
           <SpeakerSheet open={!!sheet} spk={sheet?.spk} name={sheet?.name} named={!!sheet?.named}
                         meetingId={meetingId} mode="live" suggest={sheet ? suggests[sheet.spk] : null}
