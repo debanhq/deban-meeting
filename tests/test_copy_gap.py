@@ -10,6 +10,7 @@ import unittest
 
 from test_disk_full import ROOM
 from test_partial_audio import Case
+from test_recording_result import RecordingCase
 
 GAP = ROOM + r"""
 partial_audio.SYNC_SEC = 0.05
@@ -116,6 +117,69 @@ print(json.dumps(None))
         out = self.next_start("begun(stops=False)\n", True)
         self.assertEqual(out, {"saved": "full", "from_copy": False, "time": None, "connector_same": True,
                                "seconds": [8.0], "banner": ""})
+
+
+# The database takes neither the recording's entry nor its path: written, and listed at a later start.
+UNLISTED = r"""
+taken_insert, taken_execute, taken_update = db.insert, db.execute, db.update
+def not_insert(table, row):
+    if table == "audio_segments":
+        raise sqlite3.OperationalError("database is locked")
+    return taken_insert(table, row)
+def not_execute(sql, *a):
+    if "audio_path" in sql:
+        raise sqlite3.OperationalError("database is locked")
+    return taken_execute(sql, *a)
+def not_update(table, row_id, data):
+    if "recording_stopped_at" in data:
+        raise sqlite3.OperationalError("database is locked")
+    return taken_update(table, row_id, data)
+db.insert, db.execute, db.update = not_insert, not_execute, not_update
+"""
+
+
+class ListedAtTheNextStartTests(Case):
+    def next_start(self, before):
+        with tempfile.TemporaryDirectory() as folder:
+            data = pathlib.Path(folder)
+            self.run_app(GAP + UNLISTED + before + "\npipeline.shutdown()\nprint(json.dumps(None))", data)
+            return self.run_app(NEXT, data)
+
+    def test_a_whole_recording_is_not_called_a_part(self):
+        # The copy stopped at 3 s; all 8 s were in memory and were written when the meeting ended.
+        out = self.next_start("mid = begun()\nend()")
+        self.assertEqual((out["saved"], out["from_copy"], out["time"], out["seconds"]), ("full", False, None, [8.0]))
+
+    def test_one_stopped_for_room_is_still_called_a_part(self):
+        # Written from memory at the stop, and neither the stop nor the file got into the database.
+        out = self.next_start("mid = begun()\nleft[0] = LOW; look()\nend()")
+        self.assertEqual((out["saved"], out["from_copy"], out["time"], out["seconds"]), ("part", False, "other", [8.0]))
+
+
+class AConnectedAppTests(RecordingCase):
+    def test_it_is_told_that_the_part_was_made_from_the_copy(self):
+        out = self.run_room("""
+who = pair(); uuid = begin(who)
+def told():
+    v = after(who, uuid)
+    v = ask(who, "GET", "/v1/meeting/" + uuid)[1]
+    return [v["recording_saved"], v.get("recording_from_copy")]
+pipeline.recorder.mirror.failed = True
+pipeline.recorder.unprotected = True
+save = pipeline.recorder.save_segment
+def full(*a, **k): raise OSError(28, "No space left on device")
+pipeline.recorder.save_segment = full
+end()
+held = told()
+pipeline.recorder.save_segment = save
+pipeline.halted.clear(); pipeline.recording_lost.clear(); pipeline.recordings_lost.clear()   # as after a quit
+partial_audio.recover(db, pipeline.recorder)
+recovered = told()
+time.sleep(0.3)
+uuid = begin(who); end()
+print(json.dumps([held, recovered, told()]))
+""")
+        self.assertEqual(out, [["none", False], ["part", True], ["full", False]])
 
 
 class HeldInMemoryTests(Case):

@@ -179,6 +179,12 @@ class Mirror(Left):
         """The meeting goes on and its sound does not: what is here is its first part."""
         with self._lock:
             self.failed = True
+        # The recording stops, not only this copy of it, which may have stopped before.
+        self.meta["halted_at"] = time.time()
+        try:
+            _write_meta(self.folder, self.meta)
+        except OSError as error:
+            log.warning("could not note that the recording stopped: %s", describe(error))
         self.close()
 
     def close(self):
@@ -395,10 +401,13 @@ def _recover_one(folder, meta, db, recorder) -> int:
         # Where the copy had stopped early, or the recording had been stopped, it may
         # hold less than was recorded. How far it goes is when it was last written
         # to; noted before the file is made, so that a later start that finds it knows.
-        if meta.get("partial") or db.query_one("SELECT * FROM meetings WHERE id=?", (mid,)).get("recording_stopped_at"):
+        noted = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
+        if meta.get("partial") or noted.get("recording_stopped_at"):
             reached = _last_written(folder)
             if reached:
                 db.update("meetings", mid, {"recording_saved_to": reached})
+            if meta.get("stopped_at") and not noted.get("recording_stopped_at"):
+                db.update("meetings", mid, {"recording_stopped_at": meta["stopped_at"]})
         recorder.ended[mid] = Left(folder, meta)  # so that the name is noted here too
         try:
             saved = recorder.save_segment(mid, (_samples(folder / "sys.s16"), _samples(folder / "mic.s16")),
@@ -414,10 +423,12 @@ def _recover_one(folder, meta, db, recorder) -> int:
         db.insert("audio_segments", {"meeting_id": mid, "path": earlier, "start_off": 0, "duration": None})
     db.insert("audio_segments", {"meeting_id": mid, "path": path, "start_off": float(meta.get("start_off") or 0),
                                  "duration": duration})
-    if meta.get("partial") and meta.get("stopped_at"):  # only its first part: History and the app say so
+    # A file that was there already may be the whole recording, however early the copy
+    # stopped. Only where the recording itself had stopped is it a first part.
+    if meta.get("halted_at"):
         noted = db.query_one("SELECT * FROM meetings WHERE id=?", (mid,))
         if not noted.get("recording_stopped_at"):
-            db.update("meetings", mid, {"recording_stopped_at": meta["stopped_at"]})
+            db.update("meetings", mid, {"recording_stopped_at": meta["halted_at"]})
     if not earlier:
         db.execute("UPDATE meetings SET audio_path=? WHERE id=?", (path, mid))
     if not db.query_one("SELECT 1 x FROM utterances WHERE meeting_id=? LIMIT 1", (mid,)):

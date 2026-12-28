@@ -791,6 +791,8 @@ class Connector:
             "recording_failed": failed,  # says nothing about the lines
             "recording_saved": recording["saved"],  # "full", "part", "none", or null while not settled
             "recording_stopped_at": recording["stopped_at"],  # when it stopped during the meeting
+            # The part was made from the running copy: recording_stopped_at is then how far it goes.
+            "recording_from_copy": recording.get("from_copy", False),
             # Not there yet, and its running copy is: a later start tries again. The second:
             # the copy stopped before the meeting did, so only the first part can come back.
             "recording_in_copy": bool(copy),
