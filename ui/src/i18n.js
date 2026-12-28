@@ -446,18 +446,21 @@ Object.assign(I18N.zh, {
   navMeetings: '会议', recMeeting: '录会议', back: '返回', sortBy: '排序', sysLevel: '电脑声音',
   calPrev: '上个月', calNext: '下个月', calToday: '回到今天',
   briefPh: '议题、背景、术语；或“聊到预算时提醒我”',
+  meetingSummary: '总结', decisions: '决定', todoTitle: '待办',
   prevBriefHint: '上一场的要点、决定、待办和笔记会发给 AI。',
 })
 Object.assign(I18N.ja, {
   navMeetings: '会議', recMeeting: '会議を録音', back: '戻る', sortBy: '並べ替え', sysLevel: 'パソコンの音声',
   calPrev: '前の月', calNext: '次の月', calToday: '今日に戻る',
   briefPh: '議題・背景・用語。「予算の話になったら教えて」も可',
+  meetingSummary: '要約', decisions: '決定', todoTitle: 'TODO',
   prevBriefHint: '前回の要点・決定・TODO・メモは AI に送られます。',
 })
 Object.assign(I18N.en, {
   navMeetings: 'Meetings', recMeeting: 'Record', back: 'Back', sortBy: 'Sort', sysLevel: 'Computer sound',
   calPrev: 'Previous month', calNext: 'Next month', calToday: 'Back to today',
   briefPh: 'Agenda, background, terms; or “alert me when budget comes up”',
+  meetingSummary: 'Summary', decisions: 'Decisions', todoTitle: 'To-do',
   prevBriefHint: 'Last meeting’s points, decisions, to-dos and notes are sent to the AI.',
 })
 

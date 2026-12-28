@@ -204,6 +204,26 @@ print(json.dumps([row(m)[1] for m in made]))
 """)
         self.assertEqual(out, ["", "", "", "", "", "user", "user"])
 
+    def test_a_meeting_brought_back_from_an_earlier_version_keeps_its_name_as_the_persons(self):
+        out = self.run_app("""
+from app import exporter, trash
+import pathlib, tempfile
+archive = pathlib.Path(tempfile.mkdtemp()) / "a.zip"
+mine = stored("周会", said=LINES)          # named before titles said who by
+exporter.export_archive(archive)
+trash.trash_meeting(mine)
+item = db.query_one("SELECT id, payload FROM trash")
+old = json.loads(item["payload"]); old["meetings"][0].pop("title_by")
+db.execute("UPDATE trash SET payload=? WHERE id=?", (json.dumps(old), item["id"]))
+trash.restore(item["id"])
+restored = row(mine)
+db.execute("DELETE FROM meetings")
+exporter.import_archive(archive)
+brought = db.query_one("SELECT title, title_by FROM meetings")
+print(json.dumps([restored, [brought["title"], brought["title_by"]]], ensure_ascii=False))
+""")
+        self.assertEqual(out, [["周会", "user"], ["周会", "user"]])
+
     def test_only_a_meeting_titled_by_its_time_shows_what_it_began_with(self):
         out = self.run_app("""
 plain = stored("会议 2026-01-05 10:00", when=4.0, said=LINES)

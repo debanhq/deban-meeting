@@ -49,7 +49,6 @@ try {
     try {
       await context.addInitScript((lang) => {
         localStorage.setItem('mc_ui', lang)
-        localStorage.setItem('iv_reply_open', '1')
         const fake = () => Promise.resolve(new AudioContext().createMediaStreamDestination().stream)
         navigator.mediaDevices.getDisplayMedia = fake
         navigator.mediaDevices.getUserMedia = fake
@@ -186,6 +185,11 @@ try {
         await page.waitForTimeout(300)
         if (!(await onTop('.end-btn'))) covered.push(`${width}×${height}`)
         assert.ok(await onTop('.iv-dock .iv-card .x'), `nothing lies over the ✕ at ${width}×${height}`)
+        if (width < 800) {  // a narrow window: the card has its own room under the captions
+          const captions = await page.locator('.live-body .tr-col').boundingBox()
+          const dock = await page.locator('.iv-dock').boundingBox()
+          assert.ok(captions.y + captions.height <= dock.y + 1, `the card lies over no caption at ${width}×${height}`)
+        }
         if (ui === 'zh') await shot(`6e-card-${width}`)
       }
       await page.setViewportSize({ width: 1200, height: 780 })

@@ -644,6 +644,9 @@ export default function App() {
   const said = soundHint(soundNotice, macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser')
   const onLive = view === 'live' && mode !== 'idle'
   const onMeetings = view === 'meetings' || (view === 'live' && mode === 'idle')
+  const alertCard = currentIv && view === 'live'
+    ? <InterventionCard iv={currentIv} utts={utts} onClose={() => setCurrentIv(null)} />
+    : null
   const navButton = narrow ? (
     <button type="button" className="nav-toggle" onClick={toggleNav} title={navShut ? T('showNav') : T('hideNav')}
             aria-label={navShut ? T('showNav') : T('hideNav')} aria-expanded={!navShut}>
@@ -763,6 +766,7 @@ export default function App() {
                   micSaid={!!sound.microphone || soundNotice === 'lid_closed'}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   liveTitle={liveTitle} onTitle={setLiveTitle} status={usual && mode === 'recording' ? '' : statusText} statusWarn={pillCls === 'warn'}
+                  card={narrow && alertCard ? <div className="iv-dock inline">{alertCard}</div> : null}
                   pausedByApp={pausedByApp} navButton={navButton} showIv={(iv) => setCurrentIv(iv)} />
           )}
           {onMeetings && (
@@ -815,11 +819,8 @@ export default function App() {
       {toast && <div className="toast">{toast}</div>}
       <ModalHost />
       <TooltipHost />
-      {currentIv && view === 'live' && (
-        <IvDock resetKey={currentIv.iv_id}>
-          <InterventionCard iv={currentIv} utts={utts} onClose={() => setCurrentIv(null)} />
-        </IvDock>
-      )}
+      {/* In a narrow window the card has its own room under the captions, inside the page; it lies over nothing. */}
+      {alertCard && !(narrow && onLive) && <IvDock resetKey={currentIv.iv_id}>{alertCard}</IvDock>}
     </div>
   )
 }

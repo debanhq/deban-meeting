@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, post } from '../api.js'
 import { T } from '../i18n.js'
-import { IcChev } from './Icons.jsx'
+import { IcChev, IcEdit } from './Icons.jsx'
 
 export default function MeetingMemo({ meetingId, compact, height, onResize }) {
   const [text, setText] = useState('')
@@ -38,7 +38,7 @@ export default function MeetingMemo({ meetingId, compact, height, onResize }) {
 
   const fill = compact && open && height > 0
   const box = (
-    <textarea value={text} placeholder={T('memoPh')} rows={compact ? 3 : 4} maxLength={5000}
+    <textarea value={text} aria-label={T('memo')} rows={compact ? 3 : 4} maxLength={5000}
               onChange={(e) => change(e.target.value)}
               onBlur={() => { if (!saved) { clearTimeout(timer.current); save(cur.current) } }} />
   )
@@ -48,7 +48,7 @@ export default function MeetingMemo({ meetingId, compact, height, onResize }) {
       {fill && onResize ? <div className="row-resizer" onMouseDown={onResize} title="" /> : null}
       <div className={'mm-head' + (open ? ' open' : '')} onClick={toggle}>
         <span className="mm-chev"><IcChev size={13} /></span>
-        📝 {T('memo')}
+        <IcEdit size={13} /> {T('memo')}
         {(!open && text.trim()) || !saved ? <span className="mm-dot">•</span> : null}
       </div>
       <div className={'mm-wrap' + (open ? ' open' : '')}>

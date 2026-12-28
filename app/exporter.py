@@ -440,6 +440,7 @@ def import_archive(src: pathlib.Path, restore_voiceprints=False) -> dict:
                     p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(z.read("voiceprints/self.npy"))
         except Exception:
             log.exception("import: settings")
+    db.mark_named_titles()  # a file from an earlier version does not say who named them
     found["meetings"] = summary["meetings"] + summary["skipped"]
     found["recordings"] += summary["recordings"]
     summary["found"] = found

@@ -47,7 +47,6 @@ try {
     try {
       await context.addInitScript((lang) => {
         localStorage.setItem('mc_ui', lang)
-        localStorage.setItem('iv_reply_open', '0')
         const fake = () => Promise.resolve(new AudioContext().createMediaStreamDestination().stream)
         navigator.mediaDevices.getDisplayMedia = fake
         navigator.mediaDevices.getUserMedia = fake
@@ -80,8 +79,13 @@ try {
         assert.equal(await page.locator('.ask-native, .reply-meaning, ruby').count(), 0, name)
       }
       if (ruby) await card.locator('ruby rt').first().waitFor({ timeout: 30000 })
-      await shot('2-alert-collapsed')
-      await card.locator('.rs-head').click()
+      // The reply is there at once; the lines around the question and why are behind one arrow.
+      assert.equal(await card.locator('.ctx-lines, .why').count(), 0, `${name}: details open by default`)
+      await card.locator('.iv-more').click()
+      await card.locator('.ctx-lines').waitFor()
+      await card.locator('.why').waitFor()
+      await shot('2-alert-details')
+      await card.locator('.iv-more').click()
       await card.locator('.reply-ex').waitFor()
       if (explained) await card.locator('.reply-meaning').waitFor()
       if (ruby) {

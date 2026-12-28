@@ -42,3 +42,5 @@ export const IcToday = (p) => <I {...p} d={<><rect x="4" y="5" width="16" height
 export const IcSort = (p) => <I {...p} d={<path d="M7 4v16M3.5 16.5 7 20l3.5-3.5M13 6h8M13 11h6M13 16h4"/>} />
 export const IcBack = (p) => <I {...p} d={<path d="M15 5l-7 7 7 7"/>} />
 export const IcNext = (p) => <I {...p} d={<path d="m9 5 7 7-7 7"/>} />
+export const IcLock = (p) => <I {...p} d={<><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></>} />
+export const IcUnlock = (p) => <I {...p} d={<><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/></>} />

@@ -86,6 +86,12 @@ client = TestClient(server.app, base_url="http://127.0.0.1:8765",
                     headers={"Authorization": "Bearer " + __import__("app.access").access.token()})
 """
 
+    def test_a_new_installation_asks_before_every_meeting(self):
+        out = self.run_app(self.PRELUDE + """
+print(json.dumps([consent.recording_notice_needed(), client.get("/api/consent").json()["recording_notice"]]))
+""")
+        self.assertEqual(out, [True, True])
+
     def test_nothing_is_captured_until_the_user_confirms(self):
         out = self.run_app(self.PRELUDE + """
 refused = [client.post("/api/meeting/start", json=body).json() for body in ({}, {"consent": False}, {"record": True, "mic": True})]

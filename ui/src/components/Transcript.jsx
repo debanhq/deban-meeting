@@ -14,6 +14,17 @@ export default function Transcript({ utterances, pauses, onSeek, onEdit, onReass
     const id = requestAnimationFrame(() => { if (ref.current) ref.current.scrollTop = ref.current.scrollHeight })
     return () => cancelAnimationFrame(id)
   }, [])
+  // When the captions lose height to something below them, the newest line stays in sight.
+  const following = useRef(true)
+  useEffect(() => {
+    const el = ref.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const looked = () => { following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 160 }
+    const sized = new ResizeObserver(() => { if (following.current) el.scrollTop = el.scrollHeight })
+    el.addEventListener('scroll', looked, { passive: true })
+    sized.observe(el)
+    return () => { sized.disconnect(); el.removeEventListener('scroll', looked) }
+  }, [])
   useEffect(() => {
     const el = ref.current
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) {

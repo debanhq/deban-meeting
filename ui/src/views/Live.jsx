@@ -12,11 +12,11 @@ import { useCardLang, useTranslateEnabled } from '../components/contentLang.jsx'
 import { pick } from '../components/InterventionCard.jsx'
 import { micMessage, needsProxyNote, openAiSettings } from '../liveStatus.js'
 import { macBridge } from '../macShell.js'
-import { listTitle } from '../days.js'
+import { isDefaultTitle } from '../days.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
-import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay } from '../components/Icons.jsx'
+import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay, IcEdit, IcLock, IcUnlock } from '../components/Icons.jsx'
 
 export function nextAnonNo(anons) {
   const nums = (anons || []).map((a) => parseInt((a.name || '').replace(/\D/g, ''), 10)).filter((n) => !isNaN(n))
@@ -31,7 +31,7 @@ function fmt(sec) {
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
 export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, rosterTick, micOn, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff,
-                               liveTitle, onTitle, status, statusWarn, pausedByApp, navButton }) {
+                               liveTitle, onTitle, status, statusWarn, pausedByApp, navButton, card }) {
   // The title, renamed in place.
   const [titleEdit, setTitleEdit] = useState(null)
   const commitTitle = async () => {
@@ -234,13 +234,16 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
             ? <input className="title-edit" autoFocus value={titleEdit} maxLength={40} aria-label={T('mtgName')}
                      onChange={(e) => setTitleEdit(e.target.value)} onBlur={commitTitle}
                      onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) commitTitle(); if (e.key === 'Escape' && !isImeKey(e)) setTitleEdit(null) }} />
-            : <h2 className="editable" title={T('renameMtgTip')} onClick={() => setTitleEdit(title)}>{listTitle({ title })}</h2>}
+            : <h2 className={'editable' + (isDefaultTitle(title) ? ' unnamed' : '')} title={T('renameMtgTip')} aria-label={isDefaultTitle(title) ? T('renameMtgTip') : undefined}
+                  onClick={() => setTitleEdit(title)}>{isDefaultTitle(title) ? <IcEdit size={15} /> : title}</h2>}
         </div>
-        <span className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')}
-              title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')} onClick={toggleRoster}>
-          <IcUsers size={17} /><span className="participant-count">{rosterLocked ? '🔒' : ''}{(me ? 1 : 0) + roster.participants.length + (roster.anons || []).length + roster.unknown || '∞'}</span>
+        <button type="button" className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')} aria-expanded={rosterOpen}
+                title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')}
+                aria-label={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')} onClick={toggleRoster}>
+          <IcUsers size={17} />{rosterLocked ? <span className="locked" role="img" aria-label={T('rosterLock')}><IcLock size={13} /></span> : null}
+          <span className="participant-count">{(me ? 1 : 0) + roster.participants.length + (roster.anons || []).length + roster.unknown || '∞'}</span>
           {Object.keys(suggests || {}).length ? <span className="sug-dot" /> : null}
-        </span>
+        </button>
         <button className="ask-icon" type="button" disabled={!llmOn} title={llmOn ? T('askMeeting') : T('aiUnavailable')}
                 aria-label={T('askMeeting')} aria-expanded={askOpen} onClick={() => setAskOpen((open) => !open)}>
           <IcMsg size={16} />
@@ -283,7 +286,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
             </div>
             <div className={'roster-lock' + (rosterLocked ? ' on' : '')}
                  onClick={() => post('/meeting/roster_lock', { on: !rosterLocked })}>
-              <span className="lk">{rosterLocked ? '🔒' : '🔓'}</span>
+              <span className="lk">{rosterLocked ? <IcLock size={13} /> : <IcUnlock size={13} />}</span>
               <span>{T('rosterLock')}</span>
             </div>
           </div>
@@ -361,6 +364,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
           </div>
         )}
       </div>
+      {card}
       {askOpen && (
         <section className="meeting-ask-panel" ref={askPanelRef} style={askPosition ? { left: askPosition.left, top: askPosition.top, right: 'auto', bottom: 'auto' } : undefined} aria-label={T('askMeeting')}>
           <div className="meeting-ask-head" onPointerDown={dragAsk}>

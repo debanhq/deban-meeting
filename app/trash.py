@@ -132,6 +132,7 @@ def restore(trash_id: int, store=None):
         return {"error": f"restore failed: {e}"}
     if r["kind"] == "speaker" and store is not None:
         store.reload()
+    db.mark_named_titles()  # one deleted by an earlier version does not say who named it
     db.execute("DELETE FROM trash WHERE id=?", (trash_id,))
     log.info("restored %s %s from trash", r["kind"], r["ref_id"])
     return {"ok": True, "kind": r["kind"]}

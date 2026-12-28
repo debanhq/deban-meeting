@@ -79,6 +79,9 @@ export function sortMeetings(list, sort) {
 // without it: the row and its day already say when. A meeting nobody has named is
 // shown by what it began with (`opening`), where anything was said.
 const DEFAULT_TITLE = /^(会议|會議|会議|Meeting) \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?= |（|$)/
+// Only the time: nobody has named it.
+export const isDefaultTitle = (title) => !title || DEFAULT_TITLE.test(title)
+
 export function listTitle(m) {
   const title = String(m.title || '')
   if (m.title_by === 'auto') return title.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '')

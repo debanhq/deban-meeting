@@ -8,7 +8,7 @@ import { copyFetched } from '../copyText.js'
 import { SignedAudio, SignedLink } from '../components/Signed.jsx'
 import Transcript from '../components/Transcript.jsx'
 import TopicList from '../components/TopicList.jsx'
-import { IcBack, IcCopy, IcDownload, IcThumbUp, IcThumbDown } from '../components/Icons.jsx'
+import { IcBack, IcCopy, IcDownload, IcEdit, IcSearch, IcThumbUp, IcThumbDown, IcUsers } from '../components/Icons.jsx'
 import SpeakerChip from '../components/SpeakerChip.jsx'
 import { modal } from '../components/Modal.jsx'
 import DocViewer from '../components/DocViewer.jsx'
@@ -286,7 +286,7 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
             ))}
             {roster && (roster.me || roster.participants.length > 0 || (roster.anons || []).length > 0 || roster.unknown > 0) && (
               <div className="attached-row" style={{ marginBottom: 8 }}>
-                <span className="rb-title" style={{ marginBottom: 0, alignSelf: 'center' }}>{T('participants')}</span>
+                <span className="rb-title icon" role="img" title={T('participants')} aria-label={T('participants')}><IcUsers size={15} /></span>
                 {roster.me && <span className="ctx-chip me" title={T('sheetCount', roster.me.count)}>{roster.me.name || T('me')}</span>}
                 {[...roster.participants.map((p) => ({ ...p, _named: true })),
                   ...(roster.anons || []).map((a) => ({ ...a, _named: false }))].map((p) => (
@@ -329,9 +329,12 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
             </div>}
             <div className="hd-body" ref={hdBodyRef}>
             <div className="hd-left" style={{ flex: `${split} 1 0%` }}>
-            <div className="section-title">{T('transcript')}
-              <input className="inline-filter" placeholder={T('filterPh')} value={filter}
-                     onChange={(e) => setFilter(e.target.value)} />
+            <div className="section-title">
+              <div className="searchwrap line-filter">
+                <IcSearch size={14} />
+                <input className="inline-filter" aria-label={T('filterPh')} value={filter}
+                       onChange={(e) => setFilter(e.target.value)} />
+              </div>
             </div>
             <div className="hd-tr">
               <Transcript utterances={filter.trim()
@@ -415,7 +418,7 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
                 </div>
               </>
             )}
-            <div className="section-title">📝 {T('memo')}</div>
+            <div className="section-title with-icon"><IcEdit size={13} /> {T('memo')}</div>
             <div className="card" style={{ padding: '10px 14px', marginBottom: 4 }}>
               <MeetingMemo meetingId={d.meeting.id} />
             </div>

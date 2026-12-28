@@ -7,6 +7,10 @@ import { IcUpload, IcDoc, IcX, IcUsers, IcLanguage, IcWave } from './Icons.jsx'
 import { modal } from './Modal.jsx'
 import PrioBadge from './PrioBadge.jsx'
 import { needsProxyNote } from '../liveStatus.js'
+import { listTitle } from '../days.js'
+
+// A meeting's title on a small label: without the time it may begin with.
+const shortTitle = (title) => listTitle({ title, title_by: /^\d{4}-/.test(title) ? 'auto' : '' })
 
 // The record button and, under it, what can be set before a meeting: who, which
 // documents, which languages, and the sound. None of it has to be filled in.
@@ -184,42 +188,38 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
              onChange={(e) => { doUpload(e.target.files[0]); e.target.value = '' }} />
       {open === 'people' && (
         <div className="opt-pop" role="group" aria-label={T('participants')}>
-          {(chosen.length > 0 || unknown > 0) && (
-            <div className="attached-row">
-              {chosen.map((id) => {
-                const p = people.find((x) => x.id === id)
-                return (
-                  <span key={id} className="ctx-chip">{p ? p.name : `#${id}`}{p && !p.has_voice ? ' ◌' : ''}
-                    <span className="chip-x" onClick={() => togglePerson(id)}><IcX size={11} /></span>
-                  </span>
-                )
-              })}
-              {Array.from({ length: unknown }, (_, i) => (
-                <span key={'u' + i} className="ctx-chip unknown">{T('spkDefault', i + 1)}
-                  <span className="chip-x" onClick={() => setUnknown((n) => n - 1)}><IcX size={11} /></span>
+          <div className="attached-row">
+            {chosen.map((id) => {
+              const p = people.find((x) => x.id === id)
+              return (
+                <span key={id} className="ctx-chip">{p ? p.name : `#${id}`}{p && !p.has_voice ? ' ◌' : ''}
+                  <span className="chip-x" onClick={() => togglePerson(id)}><IcX size={11} /></span>
                 </span>
-              ))}
-            </div>
-          )}
-          <div className="ctx-actions">
-            <button type="button" className="ghost" onClick={openPeople}><IcUsers size={13} /> {T('pickPeople')}</button>
-            {prevId ? (
-              <>
-                <span className="ctx-chip series on">↩ {prev?.title || `#${prevId}`}
-                  <span className="chip-x" onClick={() => pickPrev(null)}><IcX size={11} /></span>
-                </span>
-                <button type="button" className="ghost" onClick={choosePrev}>…</button>
-              </>
-            ) : (
-              <button type="button" className="ghost" onClick={choosePrev}>↩ {T('prevPick')}</button>
-            )}
+              )
+            })}
+            {Array.from({ length: unknown }, (_, i) => (
+              <span key={'u' + i} className="ctx-chip unknown">{T('spkDefault', i + 1)}
+                <span className="chip-x" onClick={() => setUnknown((n) => n - 1)}><IcX size={11} /></span>
+              </span>
+            ))}
+            <button type="button" className="ctx-chip add" onClick={openPeople} title={T('pickPeople')} aria-label={T('pickPeople')}>＋</button>
           </div>
-          {!prevId && suggested && (
-            <div className="prev-suggest">
-              <span>{T('prevSuggest', suggested.title || `#${suggested.id}`, new Date(suggested.started_at * 1000).toLocaleDateString())}</span>
-              <button type="button" className="ghost" onClick={() => pickPrev(suggested.id)}>{T('yes')}</button>
-            </div>
-          )}
+          {/* The meeting this one carries on from: the one that looks likely is one press away. */}
+          <div className="ctx-actions">
+            {prevId ? (
+              <span className="ctx-chip series on">↩ {prev?.title ? shortTitle(prev.title) : `#${prevId}`}
+                <span className="chip-x" onClick={() => pickPrev(null)}><IcX size={11} /></span>
+              </span>
+            ) : suggested ? (
+              <button type="button" className="ctx-chip add prev-chip" onClick={() => pickPrev(suggested.id)}
+                      aria-label={T('prevSuggest', suggested.title || `#${suggested.id}`, new Date(suggested.started_at * 1000).toLocaleDateString())}>
+                ↩ {suggested.title ? shortTitle(suggested.title) : `#${suggested.id}`} {new Date(suggested.started_at * 1000).toLocaleDateString([], { month: 'numeric', day: 'numeric' })}
+              </button>
+            ) : null}
+            {prevId || suggested
+              ? <button type="button" className="ghost" onClick={choosePrev} title={T('prevPick')} aria-label={T('prevPick')}>…</button>
+              : <button type="button" className="ghost" onClick={choosePrev}>↩ {T('prevPick')}</button>}
+          </div>
           {prev && <div className="hint">{T('prevBriefHint')}</div>}
         </div>
       )}

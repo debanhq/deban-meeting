@@ -710,8 +710,6 @@ button:disabled { opacity: .45; cursor: default; pointer-events: none; }
 .iv-card .why { margin: -4px 0 10px; font-size: 12.5px; color: var(--text2); }
 .iv-card .why .why-line { font-weight: 600; }
 .iv-card .why .why-line { display: block; }
-.iv-card .why .why-btn { display: inline-block; margin-top: 4px; color: var(--accent-strong); cursor: pointer; font-weight: 600; }
-.iv-card .why .why-btn:hover { text-decoration: underline; }
 .iv-card .why .why-detail { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface2); color: var(--dim); font-size: 12px; line-height: 1.7; }
 .iv-card .btns { align-items: center; }
 .iv-card .style-group { display: inline-flex; border: 1px solid var(--border2); border-radius: var(--r-sm); overflow: hidden; }
@@ -848,12 +846,6 @@ button:disabled { opacity: .45; cursor: default; pointer-events: none; }
 
 .iv-dock .iv-card .ctx { font-size: 12.5px; margin-bottom: 8px; }
 .iv-card .reply-sec { border: 1px solid var(--border); border-radius: 10px; margin: 4px 0 8px; overflow: hidden; }
-.iv-card .reply-sec .rs-head { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; font-size: 12px; color: var(--text2); background: var(--surface); }
-.iv-card .reply-sec .rs-head:hover { background: var(--surface2); }
-.iv-card .reply-sec .rs-k { font-weight: 700; color: var(--dim); white-space: nowrap; }
-.iv-card .reply-sec .rs-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text2); }
-.iv-card .reply-sec .chev { color: var(--dim); font-size: 11px; }
-.iv-card .reply-sec.open .rs-head { border-bottom: 1px solid var(--border); }
 .iv-card .reply-sec .reply { margin: 0; padding: 10px 12px; border-radius: 0; background: var(--surface); }
 .iv-card .reply-sec .reply .src { font-size: 14.5px; font-weight: 600; }
 .iv-card .reply-sec .cites { padding: 0 12px 8px; margin: 0; }
@@ -862,7 +854,10 @@ button:disabled { opacity: .45; cursor: default; pointer-events: none; }
 .iv-card .rs-tune { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
 .iv-dock .iv-card .btns { margin-top: 0; padding-top: 4px; position: static; }
 .iv-dock .iv-card .btns button { padding: 6px 12px; font-size: 12.5px; }
-@media (max-width: 799px) { .iv-dock { left: 12px; right: 12px; width: auto; top: 112px; max-height: calc(100vh - 128px); } }  /* under the End button */
+.iv-card .head .iv-more { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--dim); cursor: pointer; }
+.iv-card .head .iv-more:hover { background: var(--surface2); color: var(--text); }
+.iv-card .head .iv-more svg { transition: transform .15s; }
+.iv-card .head .iv-more.open svg { transform: rotate(180deg); }
 .mini-iv.hist .h { display: flex; align-items: center; cursor: pointer; }
 .mini-iv.hist .h .chev { margin-left: auto; color: var(--dim); font-size: 11px; text-transform: none; letter-spacing: 0; }
 .mini-iv.hist .q { cursor: pointer; }
@@ -930,12 +925,15 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 
 .iv-dock .iv-card .head { cursor: move; user-select: none; }
 .iv-dock.moved { animation: none; }
+/* A narrow window: a row of the page under the captions, so that the newest line stays in sight. */
+.iv-dock.inline { position: static; flex: none; width: auto; max-height: 48%; padding: 0 8px 8px; animation: none; background: var(--surface); }
+.iv-dock.inline .iv-card { width: 100%; }
+.iv-dock.inline .iv-card .head { cursor: default; }
 
 .trash-bulk { display: flex; align-items: center; justify-content: space-between; padding: 6px 0 4px; }
 
 .toggle-row .infotip, .form-row label .infotip { margin-left: 6px; }
 .info-pop { white-space: normal; font-weight: 400; text-align: left; line-height: 1.55; }
-.prev-suggest { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 6px 10px; border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; color: var(--accent-strong); }
 .hist-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .hist-tools .searchwrap { flex: 1; min-width: 0; margin-bottom: 0; }
 .hist-tools .pillselect { flex: none; }
@@ -1010,14 +1008,12 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 .dbg-mem { color: var(--accent-strong); margin-top: 2px; font-size: 11.5px; }
 .iv-card .why .why-line, .mini-iv .iv-detail .why-line { display: block; font-size: 13.5px; font-weight: 650; color: var(--text); line-height: 1.5; }
 .iv-card .why .ctx { margin: 4px 0 2px; }
-.iv-card .why .why-btn { margin-top: 2px; }
 .mini-iv .iv-detail .a { display: block; -webkit-line-clamp: unset; overflow: visible; }
 .iv-sec { margin: 8px 0 0; padding: 8px 10px 9px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); }
 .ctx-lines { margin: 8px 0 0; border: 1px solid var(--border); }
 .iv-sec .sec-k, .ctx-lines .ctx-k { display: block; font-size: 11px; font-weight: 700; color: var(--dim); letter-spacing: .04em; text-transform: none; margin: 0 0 5px; }
 .iv-card .why.iv-sec { margin: 8px 0 0; }
 .iv-card .why.iv-sec .ctx { margin: 4px 0 0; }
-.iv-card .why.iv-sec .why-btn { margin-top: 6px; }
 .iv-card .reply-sec { margin: 8px 0 0; }
 .iv-card .rs-acts { padding: 10px 12px 12px; }
 .mini-iv .iv-detail .a.iv-sec { margin-top: 8px; }
@@ -1168,11 +1164,8 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 .mini-iv .ask-native { font-size: 12.5px; margin-top: 3px; color: var(--text); }
 .ask-native .lb, .reply-meaning .lb { font-size: 10.5px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; margin-right: 6px; }
 .reply-meaning { font-size: 12.5px; line-height: 1.55; color: var(--text2); margin-top: 3px; }
-.reply-sec .rs-preview.explained { display: block; white-space: normal; overflow: visible; line-height: 1.8; }
-.rs-preview .rs-meaning { display: block; font-size: 12px; font-weight: 400; color: var(--dim); line-height: 1.5; }
 .ref-point .txt .native, .td-owner ~ .native { display: block; font-size: 12.5px; color: var(--text2); line-height: 1.55; }
 ruby rt { font-size: .62em; font-weight: 400; color: var(--dim); }
-.why.folded > summary { cursor: pointer; color: var(--accent-strong); font-weight: 600; margin-bottom: 4px; }
 .undeleted { font-size: 12.5px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--red); border-radius: 8px; overflow-wrap: anywhere; }
 .undeleted ul { margin: 6px 0 8px; padding-left: 18px; }
 .undeleted button { padding: 4px 10px; font-size: 12px; margin-right: 8px; }
@@ -1319,6 +1312,15 @@ button.meter.mic-toggle:not(.on) svg { text-decoration: line-through; }
   .m-left, .m-main { width: auto; flex: none; overflow: visible; }
   .m-left { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+/* Headings that are a picture: the name is there on hover and for a screen reader. */
+.searchwrap.line-filter { flex: none; width: min(240px, 100%); }
+.section-title .searchwrap.line-filter .inline-filter { width: 100%; margin: 0; padding-left: 32px; }
+.rb-title.icon { display: inline-grid; place-items: center; align-self: center; margin: 0 2px 0 0; }
+.section-title.with-icon { display: flex; align-items: center; gap: 5px; }
+.live-bar .locked { display: inline-flex; margin-left: 2px; }
+.lh-title h2.unnamed { display: inline-flex; color: var(--dim); }
+.prev-chip { font: inherit; font-size: 12.5px; background: transparent; box-shadow: none; }
 
 /* Settings: the card that lets agents look up meetings */
 .agent-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; color: var(--text); }
