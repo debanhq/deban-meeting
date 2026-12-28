@@ -503,6 +503,11 @@ export function setPanelLang(l, saved) {
   if (getUiLang() === 'zh-Hant') ensureTraditionalConverter()
   if (getUiLang() !== before) listeners.forEach((fn) => fn(getUiLang()))
 }
+// A state message from the service. Only one that names the panel's language changes it: the
+// messages about a meeting under way (the sound, the microphone) say nothing of it.
+export function hearPanelLang(ev) {
+  if ('plugin_lang' in ev) setPanelLang(ev.plugin_lang || '', ev.ui_lang)
+}
 // The person's own choice, and the only thing written down as one.
 export function setUiLang(l) {
   lang = I18N[l] ? l : 'zh'
