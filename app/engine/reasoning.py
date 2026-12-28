@@ -118,10 +118,10 @@ def reply_system_prompt(instructions):
 # to be positive about a question of fact, a model makes the fact up.
 KINDS_WITH_ATTITUDES = ("opinion", "request")
 REPLY_KIND = {
-    "en": 'After "reply_src" add "reply_kind": "opinion" (what the user thinks, which to choose, whether to go ahead), "request" (to do something not done yet, to help, or an invitation) or "fact" (all else: progress, time, cause, whether it is done, experience, asking to explain something, whether the user can hear, or in doubt). If any part asks for a fact, use "fact", "why do you think" included. "してもらえましたか" asks whether it was done (fact); "してもらえますか" is a request.',
-    "zh": '在 reply_src 之后加字段 "reply_kind"：opinion（问看法、选哪个、这样进行行不行）、request（请用户做还没做的事、帮忙，或邀请）、fact（其余：进展、时间、原因、做没做完、有无经验、请说明某事、听不听得清、拿不准）。只要有一处在问事实就填 fact，“你觉得为什么”也是。“～してもらえましたか”是问做没做完（fact），“～してもらえますか”是 request。',
-    "zh-Hant": '在 reply_src 之後加欄位 "reply_kind"：opinion（問看法、選哪個、這樣進行行不行）、request（請使用者做還沒做的事、幫忙，或邀請）、fact（其餘：進度、時間、原因、做沒做完、有無經驗、請說明某事、聽不聽得清楚、拿不準）。只要有一處在問事實就填 fact，「你覺得為什麼」也是。「～してもらえましたか」是問做沒做完（fact），「～してもらえますか」是 request。',
-    "ja": 'reply_src の後に "reply_kind" を加えてください：opinion（意見、どちらがよいか、進めてよいか）、request（まだしていないことの依頼、手伝いの依頼や誘い）、fact（それ以外：進み具合、時期、理由、済んだかどうか、経験、説明の依頼、聞こえるかの確認、判断に迷う場合）。一部でも事実を聞いていれば fact です（「なぜだと思いますか」も）。「してもらえましたか」は済んだかの確認なので fact、「してもらえますか」は request です。',
+    "en": 'After "reply_src" add "reply_kind": "opinion" (a view, a choice, whether to go ahead), "request" (to do something not yet done, to help, an invitation) or "fact" (all else: progress, time, cause, whether done, experience, whether they can hear, in doubt). Any part asking for a fact makes it "fact", "why do you think" too. "してもらえましたか" is "fact"; "してもらえますか" is "request", but asking to be told or explained something ("説明してもらえますか") is "fact".',
+    "zh": 'reply_src 后加 "reply_kind"：opinion（问看法、选择、可否进行）、request（请做未做的事、帮忙、邀约）、fact（其余：进展、时间、原因、做没做、经验、能否听清、拿不准）。有一处问事实就是 fact（含“你觉得为什么”）。“してもらえましたか”是 fact；“してもらえますか”是 request，但“説明してもらえますか”等请人说明、告知内容的是 fact。',
+    "zh-Hant": 'reply_src 後加 "reply_kind"：opinion（問看法、選擇、可否進行）、request（請做未做的事、幫忙、邀約）、fact（其餘：進度、時間、原因、做沒做、經驗、能否聽清、拿不準）。有一處問事實就是 fact（含「你覺得為什麼」）。「してもらえましたか」是 fact；「してもらえますか」是 request，但「説明してもらえますか」等請人說明、告知內容的是 fact。',
+    "ja": 'reply_src の後に "reply_kind" を追加：opinion（意見、選択、進めてよいか）、request（未実施の依頼、手伝い、誘い）、fact（その他：進み具合、時期、理由、済否、経験、聞こえるか、迷う場合）。一部でも事実を聞いていれば fact（「なぜだと思いますか」も）。「してもらえましたか」は fact。「してもらえますか」は request、ただし「説明してもらえますか」など内容を教えてほしい依頼は fact。',
 }
 
 
