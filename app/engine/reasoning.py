@@ -78,10 +78,10 @@ def _system_prompt(src="the meeting language"):
 HOLDING_REPLY = {"ja": "確認して、すぐご連絡します。", "zh": "我确认一下，马上回复您。",
                  "en": "Let me check and get back to you shortly."}
 NO_COMMITMENT = {
-    "en": "The suggested reply is spoken in the user's name. Whatever the attitude, neither the guidance nor the spoken example may state any progress, degree of completion, cause, date, deadline, time, number, price or promise that has not been said in the meeting, or make any promise on the user's behalf. The attitude sets only the tone and position; it is not a source of facts. When the user's actual situation is not known, only offer to reply after checking, for example \"{example}\"",
-    "zh": "建议回答是以用户本人的名义说出口的。无论哪种态度，回应指导和口语示例里，凡是会议里没说过的进展、完成程度、原因、日期、期限、时间、数字、价格、承诺，一律不说，也不得代替用户作出任何承诺。态度只决定语气和立场，不是事实依据。不知道用户的实际情况时，只给“确认后再回复”一类的话，例如“{example}”",
-    "zh-Hant": "建議回答是以使用者本人的名義說出口的。無論哪種態度，回應指引和口語範例裡，凡是會議中沒說過的進度、完成程度、原因、日期、期限、時間、數字、價格、承諾，一律不說，也不得代替使用者做出任何承諾。態度只決定語氣和立場，不是事實依據。不知道使用者的實際情況時，只給「確認後再回覆」一類的話，例如「{example}」",
-    "ja": "回答例は利用者本人の発言として口にされます。どの態度でも、回答の方針と回答例の両方で、会議で発言されていない進捗・完成度・理由・日付・期限・時刻・数値・金額・約束は一切述べず、本人に代わって約束もしないでください。態度は口調と立場を決めるだけで、事実の根拠にはなりません。本人の実際の状況が分からないときは、確認してから返事するという趣旨の一言だけにしてください。例：「{example}」",
+    "en": "The suggested reply is spoken in the user's name. Whatever the attitude, neither the guidance nor the spoken example may state any progress, degree of completion, cause, date, deadline, time, number, price or promise that has not been said in the meeting, or make any promise on the user's behalf. The attitude sets only the tone and position; it is not a source of facts. Only when answering needs a fact that has not been said in the meeting and that you do not know, offer to reply after checking, for example \"{example}\" Questions that need no such fact, such as what the user thinks, whether they can hear, or whether they are willing to help, are answered as usual, and the replies for different attitudes must still differ clearly.",
+    "zh": "建议回答是以用户本人的名义说出口的。无论哪种态度，回应指导和口语示例里，凡是会议里没说过的进展、完成程度、原因、日期、期限、时间、数字、价格、承诺，一律不说，也不得代替用户作出任何承诺。态度只决定语气和立场，不是事实依据。只有当回答需要用到会议里没说过的事实、而你不知道时，才给“确认后再回复”一类的话，例如“{example}”不涉及这类事实的问题（问意见、问听不听得清、问愿不愿帮忙）照常回答，不同态度的回答仍要有明显区别。",
+    "zh-Hant": "建議回答是以使用者本人的名義說出口的。無論哪種態度，回應指引和口語範例裡，凡是會議中沒說過的進度、完成程度、原因、日期、期限、時間、數字、價格、承諾，一律不說，也不得代替使用者做出任何承諾。態度只決定語氣和立場，不是事實依據。只有當回答需要用到會議中沒說過的事實、而你不知道時，才給「確認後再回覆」一類的話，例如「{example}」不涉及這類事實的問題（問意見、問聽不聽得清楚、問願不願意幫忙）照常回答，不同態度的回答仍要有明顯區別。",
+    "ja": "回答例は利用者本人の発言として口にされます。どの態度でも、回答の方針と回答例の両方で、会議で発言されていない進捗・完成度・理由・日付・期限・時刻・数値・金額・約束は一切述べず、本人に代わって約束もしないでください。態度は口調と立場を決めるだけで、事実の根拠にはなりません。会議で発言されていない事実が回答に必要で、それが分からないときに限り、確認してから返事するという趣旨の一言にしてください。例：「{example}」そうした事実に関わらない質問（意見を聞かれた、聞こえるかを聞かれた、手伝えるかを聞かれたなど）には普通に答え、態度ごとの回答の違いがはっきり分かるようにしてください。",
 }
 
 
