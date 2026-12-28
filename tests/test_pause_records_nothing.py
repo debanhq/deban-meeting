@@ -152,6 +152,32 @@ print(json.dumps([r["start_time"] - (r["ts"] - began) for r in db.query("SELECT 
         for moved in out:                                  # from where it was spoken, not by the pause
             self.assertAlmostEqual(moved, 0, delta=0.01)
 
+    def test_the_exported_record_shows_its_pauses_in_the_windows_words(self):
+        out = self.run_app("""
+import datetime as dt
+from app import meetings
+def clock(hour, minute):
+    return dt.datetime(2026, 12, 28, hour, minute).timestamp()
+mid = db.insert("meetings", {"started_at": clock(18, 30), "created_at": 1, "title": "t", "status": "done",
+    "pauses": json.dumps([{"at": 5.0, "from": clock(18, 40), "to": clock(18, 41)},
+                          {"at": 90.0, "from": clock(18, 50), "to": None}])})
+for start, text in ((1.0, "one"), (5.0, "two"), (6.0, "three")):
+    db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "start_time": start, "ts": 1, "text": text})
+out = {}
+for language in ("zh", "zh-Hant", "ja", "en"):
+    config.update({"ui_lang": language})
+    said = meetings.export_md(mid, lambda sid: "A").split("## Transcript")[1]
+    out[language] = [line.split(": ")[-1] for line in said.splitlines() if line.strip()]
+    out["srt " + language] = len(meetings.export_srt(mid).split("-->")) - 1
+print(json.dumps(out))
+""")
+        for language, (span, from_) in {"zh": ("暂停 18:40–18:41", "从 18:50 起暂停"),
+                                        "zh-Hant": ("暫停 18:40–18:41", "從 18:50 起暫停"),
+                                        "ja": ("一時停止 18:40–18:41", "18:50 から一時停止"),
+                                        "en": ("Paused 18:40–18:41", "Paused from 18:50")}.items():
+            self.assertEqual(out[language], ["one", "two", f"_{span}_", "three", f"_{from_}_"], language)
+            self.assertEqual(out["srt " + language], 3)
+
     def test_what_arrives_at_the_moment_of_going_on_is_silence(self):
         # A block that the capture was still gathering when the person pressed to go on holds
         # sound from the pause, and reaches the service just after.

@@ -372,6 +372,25 @@ def _fmt_ts(sec):
     return str(datetime.timedelta(seconds=int(sec)))
 
 
+# The window's words for a pause (ui/src/statusStrings.js), in the exported record too.
+_PAUSE_SPAN = {"zh": "暂停 {0}–{1}", "zh-Hant": "暫停 {0}–{1}", "ja": "一時停止 {0}–{1}", "en": "Paused {0}–{1}"}
+_PAUSE_FROM = {"zh": "从 {0} 起暂停", "zh-Hant": "從 {0} 起暫停", "ja": "{0} から一時停止", "en": "Paused from {0}"}
+
+
+def _pause_lines(meeting) -> list:
+    """(place on the captions' time line, the line that says so), oldest first."""
+    try:
+        spans = json.loads(meeting.get("pauses") or "[]")
+        said = []
+        for span in sorted(spans, key=lambda span: (span["at"], span["from"])):
+            times = [f"{datetime.datetime.fromtimestamp(span[end]):%H:%M}" for end in ("from", "to") if span.get(end)]
+            words = _PAUSE_SPAN if len(times) == 2 else _PAUSE_FROM
+            said.append((span["at"], f"_{words.get(config.language(), words['en']).format(*times)}_\n"))
+        return said
+    except (ValueError, TypeError, KeyError, OSError, OverflowError):
+        return []
+
+
 def export_md(meeting_id, speaker_name):
     d = detail(meeting_id)
     if not d:
@@ -413,13 +432,17 @@ def export_md(meeting_id, speaker_name):
                 out.append(f"- {pt_text(p)}")
             out.append("")
     out.append("## Transcript\n")
+    pauses = _pause_lines(m)
     for u in d["utterances"]:
+        while pauses and u["start_time"] > pauses[0][0]:
+            out.append(pauses.pop(0)[1])
         text = u["corrected_text"] or u["text"]
         who = speaker_name(UNSURE if u.get("unsure") else u["speaker_id"])
         out.append(f"**[{_fmt_ts(u['start_time'])}] {who}**: {text}")
         if u["translation"]:
             out.append(f"> {u['translation']}")
         out.append("")
+    out += [line for _, line in pauses]
     return "\n".join(out)
 
 
