@@ -20,7 +20,7 @@
 
 **Agents**
 
-- Mac app: agents such as Claude Code, Codex and Orca bots can look up your past meetings. It is off until you turn on **Let agents look up meetings** in Settings. What an agent finds is sent to its provider. See the README.
+- Mac app: Orca bots can look up your past meetings. There are also commands for adding this to Claude Code and Codex. It is off until you turn on **Let agents look up meetings** in Settings. What an agent finds is sent to its provider. See the README.
 
 **Fixes**
 
@@ -101,6 +101,7 @@ This release also contains everything that was prepared as 1.0.4, which was not 
 - In meetings held in Japanese or Chinese, the documents you select for the meeting are mostly not used for suggested replies. This also affects 1.0.3. Until it is fixed, put what matters within the first 400 characters of the document, and before the meeting click the stars next to it until they show ★★★ (critical).
 - macOS app: clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
 - Mac and Windows apps: an interface language that differs from your system’s does not last. After you quit and open the app again, it is back in the system’s language; choose yours again in Settings.
+- Mac and Windows apps: a new install starts with Japanese as the meeting language, whatever the system’s language. Before your first recording, set “Source” on the start screen to the language of the meeting. This will be fixed in 1.0.6.
 - macOS app, only if you chose by hand to record the computer’s sound through screen recording: don’t change the microphone permission during a meeting. The meeting ends early if you do, and you have to start a new one. What was recorded up to then is saved.
 
 ## 1.0.3
