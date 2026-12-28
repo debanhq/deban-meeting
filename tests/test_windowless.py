@@ -233,7 +233,9 @@ seen = [step(lambda: pipeline.sound_now.update(computer="lost")),
         step(lambda: setattr(pipeline, "room_stop", {"at": 1})),
         step(lines, 3),
         step(lambda: pipeline.sound_now.update(computer="")),           # mended,
-        step(lambda: pipeline.sound_now.update(computer="lost")),       # and gone again: not said twice
+        step(lambda: pipeline.sound_now.update(computer="lost")),       # recorded again and gone again: news
+        step(lambda: pipeline.sound_now.update(computer="reconnecting")),   # not had again in between
+        step(lambda: pipeline.sound_now.update(computer="still_silent")),   # so not said twice
         step(lambda: setattr(pipeline, "room_stop", None)),
         step(lambda: pipeline.unsaved.clear())]
 print(json.dumps(seen))
@@ -243,7 +245,7 @@ print(json.dumps(seen))
             [["fault-mic"], "mic"],                       # the microphone before the computer's sound
             [["fault-room"], "room"],                     # and no room before either
             [["note-lines"], "room"],                     # said though the mark stays with the first
-            [[], "room"], [[], "room"],
+            [[], "room"], [["note-computer"], "room"], [[], "room"], [[], "room"],
             [["mark-lines"], "lines"],
             [["mark-mic"], "mic"]])
 

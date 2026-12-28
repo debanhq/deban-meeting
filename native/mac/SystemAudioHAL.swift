@@ -124,15 +124,11 @@ final class SystemAudioHardware: AudioHardware {
         let run = try Run(tap: tap, input: input, microphone: streams, deliver: deliver,
                           wakes: { [weak self] in self?.wakes ?? -1 }) { [weak self] in self?.changed?() }
         if !run.ordered {
-            // The device does not say which stream is which: listen for the probe's tone.
-            run.listen()
-            let result = probe()
-            guard let found = streamWithTone(run.strengths()) else {
-                debanLog("Deban system audio: the streams cannot be told apart \(run.facts)")
-                run.close()
-                throw AudioFailure(call: "stream order", status: 0, refused: result == .silent)
-            }
-            run.use(found, by: "tone")
+            // The device does not say which stream is which. It is not guessed, by listening or any
+            // other way: one taken for the other would go unnoticed. Screen recording keeps them apart.
+            debanLog("Deban system audio: the streams cannot be told apart \(run.facts)")
+            run.close()
+            throw AudioFailure(call: "stream order", status: 0, refused: false)
         }
         debanLog("Deban system audio: opened \(run.facts)")
         return run
@@ -295,48 +291,21 @@ final class SystemAudioHardware: AudioHardware {
         return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self)).map { Int($0.mNumberChannels) }
     }
 
-    /// Which stream is the computer's sound, once that is known. Until then what
-    /// arrives is only listened to for the probe's tone.
+    /// Which stream is the computer's sound, from what the device says of its streams.
+    /// Where it does not say, nothing is passed on that might be the other channel.
     private final class Order {
         private let lock = NSLock()
         private var tap: Int?
         private var streams = 0
-        private var kept: [[Float]] = []
-        private var listening = false
 
-        func set(_ index: Int, of count: Int) { lock.lock(); tap = index; streams = count; listening = false; kept = []; lock.unlock() }
-        func listen() { lock.lock(); listening = true; kept = []; lock.unlock() }
-
-        var index: Int? { lock.lock(); defer { lock.unlock() }; return tap }
-
-        /// The other one is the computer's sound: only where there are just the two.
-        func swap() -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            guard let now = tap, streams == 2 else { return false }
-            tap = 1 - now
-            return true
-        }
+        func set(_ index: Int, of count: Int) { lock.lock(); tap = index; streams = count; lock.unlock() }
 
         func split(_ list: UnsafeMutableAudioBufferListPointer) -> (microphone: [Float], system: [Float]) {
             lock.lock(); defer { lock.unlock() }
             if let tap, list.count == streams {
                 return (streams > 1 ? Run.mono(list[tap == 0 ? 1 : 0]) : [], Run.mono(list[tap]))
             }
-            if listening {
-                if kept.count != list.count { kept = [[Float]](repeating: [], count: list.count) }
-                for i in 0..<list.count where kept[i].count < 480_000 { kept[i] += Run.mono(list[i]) }
-            }
-            return ([], [])  // nothing is passed on that might be the other channel
-        }
-
-        /// For each stream, the strongest the probe's tone was in any fifth of a second.
-        func strengths(rate: Double) -> [Double] {
-            lock.lock(); defer { lock.unlock() }
-            let size = max(1, Int(rate / 5))
-            return kept.map { samples in
-                stride(from: 0, to: max(0, samples.count - size + 1), by: size)
-                    .map { ProbeTone.strength(Array(samples[$0..<$0 + size]), rate: rate) }.max() ?? 0
-            }
+            return ([], [])
         }
     }
 
@@ -384,15 +353,6 @@ final class SystemAudioHardware: AudioHardware {
         }
 
         func stillAsBuilt() -> Bool { unchanged(built, standing()) }
-        func swapStreams() -> Bool { order.swap() }
-        func listen() { order.listen() }
-        func strengths() -> [Double] { order.strengths(rate: rate) }
-        func use(_ tapIndex: Int, by: String) {
-            let streams = (facts["streams"] as? [Int])?.count ?? 0
-            order.set(tapIndex, of: streams > 0 ? streams : 2)
-            facts["tapStream"] = tapIndex
-            facts["identifiedBy"] = by
-        }
 
         init(tap description: CATapDescription?, input: Device?, microphone streams: [Int],
              deliver: @escaping (SoundBlock) -> Void, wakes: @escaping () -> Int, changed: (() -> Void)?) throws {

@@ -272,6 +272,9 @@ class Lifecycle:
         # Gone and come again is said again; within a meeting, what is of the meeting is not.
         self.notified = {each for each in self.notified if each[0] in OF_THE_MEETING or each in now}
         self.dismissed &= set(present)
+        # Recorded again: what goes wrong with the computer's sound after this is news.
+        if pipeline.state != "idle" and not pipeline.sound_now["computer"]:
+            self.notified = {each for each in self.notified if each[0] != "computer"}
         # A meeting whose sound stopped coming is said by every copy: it ends with nobody there.
         windowless = self.connector.windowless()
         shown = [each for each in present if each not in self.dismissed and (windowless or each[0] == "cut")]

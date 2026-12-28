@@ -31,11 +31,13 @@ final class Memory: UserDefaults {
 }
 
 /// The service's end of the pipe for one meeting: keeps the words about missing sound.
+/// As app/audio/mac.py does, it takes the end of the pipe for the end of the capture,
+/// and a second "ready" for a capture that started again: the meeting is over then.
 final class Meeting {
     private let lock = NSLock()
     private var found: [String] = []
     private var measured: [String] = []
-    private var over = false
+    private var over = false, ran = false, gone = false, readies = 0
     private let ended = DispatchSemaphore(value: 0)
 
     init(_ path: String) {
@@ -47,11 +49,16 @@ final class Meeting {
                 lock.lock(); let stop = over; lock.unlock()
                 if stop { break }
                 let n = Darwin.read(fd, &chunk, chunk.count)
+                if n == 0 && ran { lock.lock(); gone = true; lock.unlock(); break }
                 if n <= 0 { usleep(5000); continue }
+                ran = true
                 buffer += chunk[0..<n]
                 while buffer.count >= 9 {
                     let length = Int(buffer[5]) | Int(buffer[6]) << 8 | Int(buffer[7]) << 16 | Int(buffer[8]) << 24
                     if buffer.count < 9 + length { break }
+                    if buffer[0] == UInt8(ascii: "R") {
+                        lock.lock(); readies += 1; if readies > 1 { gone = true }; lock.unlock()
+                    }
                     if buffer[0] == UInt8(ascii: "N") {
                         let word = String(decoding: buffer[9..<9 + length], as: UTF8.self)
                         lock.lock(); if word.hasPrefix("check:") { measured.append(word) } else { found.append(word) }; lock.unlock()
@@ -65,6 +72,7 @@ final class Meeting {
     }
 
     var words: [String] { lock.lock(); defer { lock.unlock() }; return found }
+    var cutOff: Bool { lock.lock(); defer { lock.unlock() }; return gone }  // ended by itself, as "interrupted"
     var checks: [String] { lock.lock(); defer { lock.unlock() }; return measured }
     func end() { lock.lock(); over = true; lock.unlock(); ended.wait() }
 }
@@ -310,7 +318,7 @@ do {
     asking.lock(); status = .authorized; asking.unlock()
     Thread.sleep(forTimeInterval: 4.0)
     computer.lock.lock(); let recording = computer.runs.contains { !$0.closed && $0.hasMicrophone }; computer.lock.unlock()
-    out["microphoneLate"] = ["before": before, "after": meeting.words, "recording": recording]
+    out["microphoneLate"] = ["before": before, "after": meeting.words, "recording": recording, "cutOff": meeting.cutOff]
     meeting.end()
     capture.stop()
 }
@@ -332,8 +340,36 @@ do {
     Thread.sleep(forTimeInterval: 4.0)
     question.signal()
     Thread.sleep(forTimeInterval: 2.0)
-    out["bothLate"] = meeting.words
+    out["bothLate"] = ["words": meeting.words, "cutOff": meeting.cutOff]
     meeting.end()
+    capture.stop()
+    NativeAudioCapture.settings = Memory()
+}
+
+// The computer's sound not allowed and the microphone's box answered late: the meeting goes
+// on, and what it was told does not stand in the way of telling the next one.
+do {
+    NativeAudioCapture.settings = Memory()
+    NativeAudioCapture.settings.set(true, forKey: NativeAudioCapture.askedKey)
+    let computer = Computer()
+    computer.systemLevel = 0
+    computer.probeAnswer = .silent
+    let (capture, path) = app("late-then-next", computer)
+    let asking = NSLock()
+    var status = AVAuthorizationStatus.notDetermined
+    capture.microphoneStatus = { asking.lock(); defer { asking.unlock() }; return status }
+    capture.start()
+    let first = Meeting(path)
+    Thread.sleep(forTimeInterval: 1.5)
+    asking.lock(); status = .authorized; asking.unlock()
+    Thread.sleep(forTimeInterval: 4.0)
+    let one: [String: Any] = ["words": first.words, "cutOff": first.cutOff]
+    first.end()
+    Thread.sleep(forTimeInterval: 2.5)
+    let second = Meeting(path)
+    Thread.sleep(forTimeInterval: 2.0)
+    out["lateThenNext"] = [one, ["words": second.words, "cutOff": second.cutOff]]
+    second.end()
     capture.stop()
     NativeAudioCapture.settings = Memory()
 }
@@ -374,13 +410,22 @@ class MacSoundMeetingsTests(unittest.TestCase):
         late = self.out["microphoneLate"]
         said = lambda words: [word for word in words if word != "computer-gap"]
         self.assertEqual(said(late["before"]), ["mic-missing"])
+        self.assertFalse(late["cutOff"])                     # the meeting goes on, in the same pipe
         self.assertTrue(late["recording"])
         self.assertEqual(said(late["after"]), ["mic-missing", "mic-ok"])
 
     def test_notices_put_up_before_the_late_answers_both_go(self):
-        words = [word for word in self.out["bothLate"] if word != "computer-gap"]  # that one is for the record only
+        self.assertFalse(self.out["bothLate"]["cutOff"])
+        words = [word for word in self.out["bothLate"]["words"] if word != "computer-gap"]  # that one is for the record only
         self.assertEqual(sorted(words[:2]), ["computer-waiting", "mic-missing"], words)
         self.assertEqual(sorted(words[2:]), ["computer-ok", "mic-ok"], words)
+
+    def test_the_next_meeting_is_told_what_the_last_one_was(self):
+        first, second = self.out["lateThenNext"]
+        self.assertFalse(first["cutOff"], first)
+        self.assertIn("computer-denied", first["words"])
+        self.assertIn("mic-ok", first["words"])
+        self.assertIn("computer-denied", second["words"], second)
 
     def test_without_the_persons_press_nothing_leads_to_screen_recording(self):
         cases = self.out["cases"]

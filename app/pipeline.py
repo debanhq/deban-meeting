@@ -1789,6 +1789,7 @@ class Pipeline:
             gaps = self.sound_gaps.setdefault(mid, set())
             kind = word[len("computer-"):].replace("-", "_") if word.startswith("computer-") else None
             was = self.sound_now["computer"]
+            explained = self._silence_explained()
             if kind == "gap":  # for the record only: nothing on screen, no window brought up
                 if self.state == "paused":
                     return  # nothing is being recorded then anyway
@@ -1819,6 +1820,8 @@ class Pipeline:
                 self.sound_now["computer"] = ""
             else:
                 return
+            if explained and not self._silence_explained() and self.capture_seen is not None:
+                self.capture_seen = time.monotonic()  # answered just now: the sound has yet to come
             missing = sorted({"microphone" if gap == "microphone" else "computer" for gap in gaps})
             if kind == "still_silent":
                 levels_log.warning("meeting %s: the computer's sound is not being recorded, %.0f s in", mid,
@@ -2374,22 +2377,32 @@ class Pipeline:
         while True:
             time.sleep(10)
             try:
-                if self.state == "idle":
-                    continue
-                mid = self.meeting_id
-                if self.capture_seen is not None and time.monotonic() - self.capture_seen > 45:
-                    if self.end_meeting(expected_mid=mid, cut_off="interrupted"):
-                        bus.publish({"type": "notice", "text": "audio_lost"}, store=False)
-                    continue
-                mins = float(config.get("auto_end_min") or 0)
-                if mins <= 0 or not self.cur_auto_end or not self.last_activity:
-                    continue
-                if time.time() - self.last_activity >= mins * 60:
-                    log.info("auto-ending meeting: %.0f min of silence", mins)
-                    bus.publish({"type": "notice", "text": "auto_ended"}, store=False)
-                    self.end_meeting(expected_mid=mid)
+                self._auto_end_check()
             except Exception:
                 log.exception("auto-end check failed")
+
+    def _silence_explained(self) -> bool:
+        """No sound at all, for a reason the meeting has been told: macOS is still asking,
+        or neither the computer's sound nor a microphone is to be had. The capture is there,
+        and records as soon as it is answered."""
+        computer = self.sound_now["computer"]
+        return computer == "waiting" or (computer == "denied" and bool(self.sound_now["microphone"]))
+
+    def _auto_end_check(self):
+        if self.state == "idle":
+            return
+        mid = self.meeting_id
+        if self.capture_seen is not None and time.monotonic() - self.capture_seen > 45 and not self._silence_explained():
+            if self.end_meeting(expected_mid=mid, cut_off="interrupted"):
+                bus.publish({"type": "notice", "text": "audio_lost"}, store=False)
+            return
+        mins = float(config.get("auto_end_min") or 0)
+        if mins <= 0 or not self.cur_auto_end or not self.last_activity:
+            return
+        if time.time() - self.last_activity >= mins * 60:
+            log.info("auto-ending meeting: %.0f min of silence", mins)
+            bus.publish({"type": "notice", "text": "auto_ended"}, store=False)
+            self.end_meeting(expected_mid=mid)
 
     def receive_audio(self, mid, samples):
         with self.lock:

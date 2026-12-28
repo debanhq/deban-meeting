@@ -72,15 +72,12 @@ protocol AudioRun: AnyObject {
     var facts: [String: Any] { get }
     /// Whether all it was built on, read again, is as it was then.
     func stillAsBuilt() -> Bool
-    /// The two streams were taken one for the other: take them the other way. False: cannot.
-    func swapStreams() -> Bool
     func close()
 }
 
 extension AudioRun {
     var facts: [String: Any] { [:] }
     func stillAsBuilt() -> Bool { false }  // cannot be told: taken as changed
-    func swapStreams() -> Bool { false }
 }
 
 /// What was read when a run was built, and again: the same, and all of it still readable.
@@ -123,14 +120,6 @@ func identifyTap(device: [Int], terminals: [UInt32], tap: Int, microphone: [Int]
         if other.count == 1 { return fits.contains(other[0]) ? other[0] : nil }  // the one that is not a microphone
     }
     return fits.count == 1 ? fits[0] : nil
-}
-
-/// When the counts do not say: the one stream that holds the probe's tone.
-func streamWithTone(_ strengths: [Double]) -> Int? {
-    let found = strengths.indices.filter { i in
-        strengths[i] > 0.002 && strengths.indices.allSatisfy { $0 == i || strengths[i] > 4 * strengths[$0] }
-    }
-    return found.count == 1 ? found[0] : nil
 }
 
 protocol AudioHardware: AnyObject {
@@ -426,12 +415,13 @@ final class TapCapture {
     private var regranted = false, freshened = false
     private var lookedAt = Date.distantPast
     private var filtered = 0              // the run whose sound the tone filter holds
-    private var openingBeside = 0         // openings under way while another capture records: each may sound the tone
     private var saidOthers: Bool?         // what was last noted about other programs playing
     private var opened = 0                // captures of the computer's sound in this meeting (internal switches)
     private var zeroed: Set<Int> = []     // the runs that are made to receive nothing (internal switches)
     private var heardWhileListening = 0   // of the computer's samples, so that no silence is judged from none
     private var confirmed: Set<String> = []  // device layouts whose two streams the tone has been looked for in
+    private var doubted = false           // a capture looked to have its two streams the wrong way round
+    private var held = false              // and nothing of this one is passed on until its own check says otherwise
     private let paused: () -> Bool
     private var note: (String) -> Void = { _ in }
 
@@ -508,8 +498,10 @@ final class TapCapture {
                                                        system: [Float](repeating: 0, count: block.system.count), rate: block.rate) }
         arrived = Date()
         rate = block.rate
-        mine.append(contentsOf: block.microphone)
-        if block.microphone.contains(where: { $0 != 0 }) { micSound = true; micEverSound = true }
+        // Held back: which stream is which is in doubt, and the one could be the other.
+        let holding = held && !block.system.isEmpty
+        mine.append(contentsOf: holding ? [Float](repeating: 0, count: block.microphone.count) : block.microphone)
+        if !holding && block.microphone.contains(where: { $0 != 0 }) { micSound = true; micEverSound = true }
         // While the probe may be sounding in it, the computer's channel goes on without the tone:
         // what else is there is passed on and counts, the tone does neither.
         var system = block.system, audible = false
@@ -524,12 +516,13 @@ final class TapCapture {
                 toneComputer.append(contentsOf: system)
                 toneMicrophone.append(contentsOf: block.microphone)
             }
-            if probing || openingBeside > 0 || probed.map({ arrived.timeIntervalSince($0) < timing.tail }) ?? false {
+            if probing || probed.map({ arrived.timeIntervalSince($0) < timing.tail }) ?? false {
                 audible = without.contains { abs($0) >= ToneCut.floor }
                 system = audible ? without : [Float](repeating: 0, count: system.count)
             } else {
                 audible = system.contains { $0 != 0 }
             }
+            if holding { audible = false; system = [Float](repeating: 0, count: system.count) }
         }
         theirs.append(contentsOf: system)
         if !block.system.isEmpty {
@@ -706,14 +699,9 @@ final class TapCapture {
     /// the time line go on. Nil: the two cannot be had at once.
     private func buildBeside(_ microphone: Bool, _ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) -> AudioRun? {
         let token = newToken()
-        lock.lock(); takingOver = token; openingBeside += 1; lock.unlock()
+        lock.lock(); takingOver = token; lock.unlock()
         breakIfAsked(token)
-        // Where the streams cannot be told apart, opening listens for the tone, which the
-        // capture still standing hears too: taken out until the opening is over.
-        let opening = Opening { [self] in
-            defer { lock.lock(); openingBeside -= 1; probed = Date(); lock.unlock() }
-            return try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) }
-        }
+        let opening = Opening { [self] in try hardware.openBoth(microphone: microphone) { [weak self] in self?.take($0, token) } }
         let until = Date().addingTimeInterval(timing.handover)
         var result = opening.wait(timing.tick)
         while result == nil && Date() < until && !isStopped {
@@ -766,6 +754,18 @@ final class TapCapture {
         lock.lock(); defer { lock.unlock() }
         if opened < Bench.breakTaps { zeroed.insert(token) }
         opened += 1
+    }
+
+    /// Nothing of a capture whose two streams may be the wrong way round is passed on,
+    /// what it has delivered and is not yet sent included.
+    private func hold() {
+        lock.lock()
+        held = true
+        sound = nil
+        real = nil
+        theirs = [Float](repeating: 0, count: theirs.count)
+        mine = [Float](repeating: 0, count: mine.count)
+        lock.unlock()
     }
 
     private func computerHad() {
@@ -863,7 +863,7 @@ final class TapCapture {
         func early() -> Bool { Date().timeIntervalSince(began) < timing.grace }
         var carried: Opening?  // the microphone on its own, while the capture is taken down and built again
         while !isStopped {
-            lock.lock(); rebuild = false; noticed = nil; sound = nil; lock.unlock()
+            lock.lock(); rebuild = false; noticed = nil; sound = nil; held = doubted; lock.unlock()
             due = nil  // whatever was to be built again is being built now
             let token = newToken()
             let fresh = unanswered()  // macOS has yet to have its question answered
@@ -913,7 +913,7 @@ final class TapCapture {
             var dead = false
             var layout: String { ["streams", "tapStream", "microphoneStreams", "terminals"].map { "\(run.facts[$0] ?? "")" }.joined() }
             var suspected = false    // the tone was found once in the microphone's channel
-            var turnedRound = false  // the two streams have been turned round in this capture
+            var aloneUntil: Date?    // this capture is given up: the microphone on its own until then
             func describe(_ run: AudioRun) {
                 let facts = run.facts
                 if !facts.isEmpty { note("streams " + facts.keys.sorted().map { "\($0)=\(facts[$0]!)" }.joined(separator: " ")) }
@@ -948,7 +948,7 @@ final class TapCapture {
                 if again || quiet >= timing.stall { break }
                 if microphoneHasSound {
                     tellMicrophone(missing: false, say)
-                } else if microphone && run.hasMicrophone && Date().timeIntervalSince(openedAt) >= timing.deaf {
+                } else if microphone && run.hasMicrophone && !held && Date().timeIntervalSince(openedAt) >= timing.deaf {
                     tellMicrophone(missing: true, say)
                 }
                 if got { lookForSilence(say) }
@@ -961,34 +961,52 @@ final class TapCapture {
                     voided = 0  // it is heard: what was thrown away before counts for nothing now
                     tell(.computerOK, say)
                 }
-                // The tone is also how the two streams are known for sure: looked for once in
-                // each shape the devices have, whether or not the computer is making sound.
-                if now >= check && got && (!arriving || !confirmed.contains(layout)), let answer = probeMeanwhile(send, say) {
+                // The tone is looked for once in each shape the devices have, whether or not the
+                // computer is making sound, to see that what the device says about its streams holds.
+                if now >= check && got && (!arriving || !confirmed.contains(layout) || held), let answer = probeMeanwhile(send, say) {
                     lock.lock(); let rate = self.rate, there = toneMicrophone, here = toneComputer, peak = mainPeak
                     let arrivedHere = enoughArrived(); lock.unlock()
                     let inMicrophone = toneStrength(there, rate: rate), inComputer = toneStrength(here, rate: rate)
-                    // Muted and below hearing, no microphone picks it up. There and not in the
-                    // computer's channel, twice: the two were taken for each other.
-                    // A channel of nothing but zeros is no microphone: then it is the capture that receives
-                    // nothing, and what shakes the microphone at this pitch is not the tone.
-                    if answer == .heard && inMicrophone >= 0.005 && inMicrophone <= 0.015 && inComputer < 0.001 && peak > 0
-                        && !turnedRound {
-                        check = Date()
-                        if suspected {
-                            turnedRound = true
-                            if run.swapStreams() {
-                                note(String(format: "streams swapped by tone microphone=%.4f computer=%.4f", inMicrophone, inComputer))
-                                lock.lock(); sound = nil; real = nil; theirs.removeAll(); mine.removeAll(); lock.unlock()
-                            } else {
-                                note("streams look swapped and cannot be turned round")
-                                check = Date().addingTimeInterval(timing.again)
-                            }
-                        }
-                        suspected = true
+                    // Muted and below hearing, no microphone picks it up. In the microphone's channel,
+                    // not in the computer's, and that one not all zero either: the two look the wrong way
+                    // round. Which is which is the device's to say, so nothing is turned round: neither is
+                    // passed on, and it is built again. (A channel of nothing but zeros is no microphone:
+                    // then the capture receives nothing, and the desk shakes the microphone at this pitch.)
+                    if answer == .heard && inMicrophone >= 0.005 && inMicrophone <= 0.015 && inComputer < 0.001 && peak > 0 {
+                        hold()
                         lock.lock(); arrived = Date(); lock.unlock()
-                        continue
+                        if !suspected { suspected = true; check = Date(); continue }
+                        note(String(format: "streams look swapped microphone=%.4f computer=%.4f", inMicrophone, inComputer))
+                        say(.computerGap)
+                        doubted = true
+                        if owed { owed = false; note("after_rebuild=still") }
+                        brokenBy = "swapped"
+                        brokenAt = Date()
+                        due = nil
+                        if rebuilt < timing.rebuildLimit && !Bench.noRebuild {
+                            rebuilt += 1
+                            rebuiltAt = max(Date(), rebuiltAt.addingTimeInterval(timing.rebuildSpacing))
+                            owed = true
+                            lookedAt = .distantPast
+                            aloneUntil = rebuiltAt
+                            note("rebuild n=\(rebuilt) how=after reason=swapped")
+                            tell(.computerReconnecting, say)
+                        } else {
+                            aloneUntil = .distantFuture
+                            tell(.computerStillSilent, say)
+                        }
+                        break
                     }
                     suspected = false
+                    if held {
+                        if answer != .heard {  // it can no longer be told: the microphone on its own
+                            aloneUntil = .distantFuture
+                            tell(.computerStillSilent, say)
+                            break
+                        }
+                        lock.lock(); held = false; lock.unlock()
+                        doubted = false
+                    }
                     confirmed.insert(layout)
                     if arriving {
                         check = Date().addingTimeInterval(timing.again)
@@ -1027,7 +1045,7 @@ final class TapCapture {
                         due = "granted"
                     } else if nothing {
                         if !paused() { broken("tone", say) }
-                    } else if toneCame && brokenBy == "tone" {
+                    } else if toneCame && (brokenBy == "tone" || brokenBy == "swapped") {
                         mended(say)
                     }
                     check = Date().addingTimeInterval(timing.again)
@@ -1060,6 +1078,10 @@ final class TapCapture {
             }
             drain(send, say)
             run.close()
+            if let aloneUntil {
+                microphoneOnly(microphone, until: aloneUntil, send, say)
+                continue
+            }
             lock.lock(); let got = arrivedFromComputer; lock.unlock()
             if got || carried != nil { misses = 0; continue }
             if isStopped { return }
@@ -1084,6 +1106,24 @@ final class TapCapture {
             if wanted && never && Date().timeIntervalSince(began) >= timing.deaf { tellMicrophone(missing: true, say) }
         case nil: break
         }
+    }
+
+    /// The microphone by itself, which cannot be taken for anything else, until then or
+    /// until the devices change.
+    private func microphoneOnly(_ wanted: Bool, until: Date, _ send: (UInt8, [Float]) -> Void, _ say: (SoundWord) -> Void) {
+        if Date() >= until { return }
+        lock.lock(); micSound = false; rebuild = false; noticed = nil; lock.unlock()
+        let meanwhile = alone(wanted)
+        while !isStopped && Date() < until {
+            if wake.wait(timeout: .now() + timing.tick) == .success {
+                lock.lock(); let changed = rebuild; lock.unlock()
+                if changed && mayBuildAgain() { break }
+            }
+            drain(send, say)
+            microphoneMeanwhile(meanwhile, wanted, say)
+        }
+        drain(send, say)
+        meanwhile?.abandon()
     }
 
     /// Waits before the next try, the microphone recorded meanwhile.

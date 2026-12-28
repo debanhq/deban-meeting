@@ -213,6 +213,28 @@ print(json.dumps([seen, bool(heard)]))
 """)
         self.assertEqual(out, [["computer_not_heard", None, "computer_not_heard", None, "computer_not_heard"], False])
 
+    def test_a_meeting_is_never_ended_while_macos_is_asking(self):
+        # Nothing at all arrives while neither question is answered: that is not the capture gone.
+        out = self.run_app("""
+import time
+mid = begin()
+def after_a_long_silence(*words):
+    for word in words:
+        pipeline.sound_note(mid, word)
+    pipeline.capture_seen = time.monotonic() - 100
+    pipeline._auto_end_check()
+    return pipeline.state
+seen = [after_a_long_silence("mic-missing", "computer-waiting")]
+pipeline.capture_seen = time.monotonic() - 100                # answered just now: the sound has yet to come
+pipeline.sound_note(mid, "computer-ok")
+pipeline._auto_end_check()
+seen.append(pipeline.state)
+seen.append(after_a_long_silence("computer-waiting", "computer-denied"))     # nothing to be had, and said so
+seen.append(after_a_long_silence("mic-ok"))                   # a microphone that then stops is the capture gone
+print(json.dumps(seen))
+""")
+        self.assertEqual(out, ["recording", "recording", "recording", "idle"])
+
     def test_the_time_of_a_pause_does_not_count(self):
         out = self.run_app("""
 begin()

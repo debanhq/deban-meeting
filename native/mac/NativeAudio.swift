@@ -22,8 +22,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     static let heardKey = "DebanComputerSoundHeard"  // what the last try found: absent, not tried yet
     static let askedKey = "DebanComputerSoundAsked"  // macOS has had its question about it answered
     private let microphoneNotice = MicrophoneNotice()
-    private var said = SoundSaid()     // what the running capture has told the service
-    private var carried = SoundSaid()  // the same, for the capture that takes its place in this meeting
+    private var said = SoundSaid()     // what this meeting has been told, for the capture that takes another's place
     // What a check stands in for; the app leaves these as they are.
     var soundHardware: () -> AudioHardware = { SystemAudioHardware() }
     var soundTiming = TapCapture.Timing()
@@ -139,34 +138,32 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// The two-permission way, for one session. False: the person chose screen
     /// recording, and this session goes on that way. Nothing else leads there.
     private func recordThroughTap(_ id: Int) -> Bool {
-        lock.lock(); ready = true; said = carried; carried = SoundSaid(); lock.unlock()
+        lock.lock(); ready = true; said = SoundSaid(); lock.unlock()
         announce()
-        let mic = microphoneStatus()
-        if mic != .authorized { say(.microphoneMissing) }
-        if !meetingStillThere() { return true }  // nothing is captured for a meeting that has gone
         // The service leaves this mark beside the pipe while the meeting is paused.
         let pauseMark = fifo.path + ".paused"
-        let capture = TapCapture(hardware: soundHardware(), timing: soundTiming,
-                                 unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
-                                 answered: { Self.settings.set(true, forKey: Self.askedKey) },
-                                 heard: { Self.settings.set(true, forKey: Self.heardKey) },
-                                 paused: { FileManager.default.fileExists(atPath: pauseMark) })
-        lock.lock(); let before = said; lock.unlock()
-        capture.start(microphone: mic == .authorized, said: before, send: { [self] tag, samples in
-            send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
-        }, say: { [self] word in
-            if word == .computerDenied { Self.settings.set(false, forKey: Self.heardKey) }
-            say(word)
-        }, note: { [self] line in
-            // What was measured, for the service's log: numbers and reasons, nothing of the sound.
-            debanLog("Deban system audio: \(line)")
-            send(tag: Self.wordTag, rate: 0, payload: Data("check: \(line)".utf8))
-        })
-        waitForSessionEnd(id, mic: mic)
-        capture.stop()
+        while true {
+            let mic = microphoneStatus()
+            if mic != .authorized { say(.microphoneMissing) }
+            if !meetingStillThere() { return true }  // nothing is captured for a meeting that has gone
+            let capture = TapCapture(hardware: soundHardware(), timing: soundTiming,
+                                     unanswered: { !Self.settings.bool(forKey: Self.askedKey) },
+                                     answered: { Self.settings.set(true, forKey: Self.askedKey) },
+                                     heard: { Self.settings.set(true, forKey: Self.heardKey) },
+                                     paused: { FileManager.default.fileExists(atPath: pauseMark) })
+            lock.lock(); let before = said; lock.unlock()
+            capture.start(microphone: mic == .authorized, said: before, send: { [self] tag, samples in
+                send(tag: tag, rate: UInt32(Resampler.rate), payload: samples.withUnsafeBufferPointer { Data(buffer: $0) })
+            }, say: { [self] word in
+                if word == .computerDenied { Self.settings.set(false, forKey: Self.heardKey) }
+                say(word)
+            }, note: { [self] line in note(line) })
+            waitForSessionEnd(id, mic: mic)
+            capture.stop()
+            if !capturesAgain(id) { break }
+            note("capture again reason=microphone")
+        }
         lock.lock()
-        // Ended only because the microphone's permission changed: the same meeting goes on.
-        if !stopping && id == session && endReason == .microphoneChanged { carried = said }
         let switching = !stopping && id == session && endReason == .screenChosen
         if switching {
             sessionEnded = false
@@ -176,6 +173,22 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.unlock()
         if switching { say(.screenChosen) }
         return !switching
+    }
+
+    /// The microphone's permission was answered, or changed, in the middle of the meeting:
+    /// it is captured anew over the same pipe. To the service a closed pipe is the meeting's end.
+    private func capturesAgain(_ id: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopping, id == session, endReason == .microphoneChanged else { return false }
+        sessionEnded = false
+        endReason = nil
+        return true
+    }
+
+    /// What was measured, for the service's log: numbers and reasons, nothing of the sound.
+    private func note(_ line: String) {
+        debanLog("Deban system audio: \(line)")
+        send(tag: Self.wordTag, rate: 0, payload: Data("check: \(line)".utf8))
     }
 
     /// The person chose, in the window, to have the computer's sound recorded as

@@ -114,11 +114,21 @@ untilProbe(t, after: 0)
 set(t) { $0.voiceLevel = 0.2 }
 out["speechDuringProbe"] = [t.after(0.5), t.end()]
 
-// The streams taken one for the other: the tone shows where it is, and they are turned round.
-t = Trial { $0.systemLevel = 0; $0.microphoneLevel = 0.3; $0.swappedRuns = 1; $0.probeTakes = 0.4 }
-first = t.after(2.0)
-let turned = t.after(0.1)
-out["swapped"] = [first, turned, t.after(1.0), t.end()]
+// The device's own word about which stream is which is wrong: never turned round. Said,
+// built again, and nothing of either stream is passed on until the tone is where it belongs.
+func wrongWayRound(_ runs: Int) -> Trial {
+    Trial { $0.systemLevel = 0; $0.voiceLevel = 0.2; $0.microphoneLevel = 0.3; $0.swappedRuns = runs; $0.probeTakes = 0.4 }
+}
+t = wrongWayRound(1)
+first = t.after(3.0)
+out["swappedOnce"] = [first, t.after(1.5), t.end()]
+t = wrongWayRound(99)
+let soon = t.after(2.0)
+first = t.after(3.0)
+let longer = t.after(2.0)
+set(t) { $0.swappedRuns = 0 }
+t.computer.changed?()                       // another device
+out["swappedAlways"] = [soon, first, longer, t.after(2.0), t.end()]
 
 // A capture that has received sound and then no longer the tone, with nobody playing: not
 // judged by the tone alone. Once others play and nothing arrives, listening to them finds it.
@@ -132,14 +142,6 @@ out["provenThenQuiet"] = [first, t.after(2.0), t.end()]
 // Nothing of the computer's sound arrives, and the desk shakes the microphone at the tone's pitch.
 t = Trial { $0.systemLevel = 0; $0.deafRuns = 99; $0.rumble = 0.008; $0.probeTakes = 0.4 }
 out["rumble"] = [t.after(5.0), t.end()]
-
-// Where an opening has to listen for the tone itself, that tone is in the capture still standing.
-t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 1; $0.otherPeak = 0.2; $0.playingElsewhere = true
-            $0.toneWhileOpening = true; $0.openTakes = 0.3 }
-out["toneBeside"] = [t.after(3.0), t.end()]
-t = Trial { $0.systemLevel = 0; $0.deafToOthersRuns = 1; $0.otherPeak = 0.2; $0.playingElsewhere = true
-            $0.toneWhileOpening = true; $0.openTakes = 0.8 }     // longer than the old one is kept for it
-out["toneBesideSlow"] = [t.after(4.0), t.end()]
 
 // The question answered long after everything has stopped waiting quickly.
 let late = DispatchSemaphore(value: 0)
@@ -265,15 +267,8 @@ class MacSoundFaultTests(unittest.TestCase):
     def test_a_microphone_shaken_at_the_tones_pitch_is_not_taken_for_the_computers_stream(self):
         state, _ = self.out["rumble"]
         self.assertEqual(self.notes(state, "streams swapped"), [])
-        self.assertEqual(state["voiced"], 0)          # the person's own words never arrive as the other side's
+        self.assertEqual((state["voiced"], state["steady"], state["foreign"]), (0, 0, 0))  # never as the other side's
         self.assertEqual(state["words"], ["computer-reconnecting", "computer-still-silent"], state["notes"])
-
-    def test_the_tone_of_an_opening_beside_does_not_get_into_what_is_recorded(self):
-        for name in ("toneBeside", "toneBesideSlow"):
-            with self.subTest(name):
-                state, _ = self.out[name]
-                self.assertGreaterEqual(state["both"], 2)
-                self.assertEqual(state["audible"], 0, state["notes"])
 
     def test_an_answer_given_very_late_is_still_taken_up(self):
         waiting, after, _ = self.out["answeredVeryLate"]
@@ -325,11 +320,26 @@ class MacSoundFaultTests(unittest.TestCase):
         state, _ = self.out["helperNotCounted"]
         self.assertEqual((state["looks"], state["words"], state["both"]), (0, [], 1))
 
-    def test_streams_taken_one_for_the_other_are_turned_round(self):
-        first, turned, later, _ = self.out["swapped"]
-        self.assertTrue(self.notes(first, "streams swapped"))
-        self.assertEqual(later["voiced"], turned["voiced"])      # the microphone no longer arrives as the computer
-        self.assertEqual(first["both"], 1)                       # turned, not built again
+    def test_streams_the_wrong_way_round_are_not_turned_round_but_built_again(self):
+        first, later, _ = self.out["swappedOnce"]
+        self.assertTrue(self.notes(first, "streams look swapped"), first["notes"])
+        self.assertEqual(self.notes(later, "streams swapped"), [])
+        self.assertEqual(first["words"], ["computer-reconnecting", "computer-ok"], first["notes"])
+        self.assertEqual(first["both"], 2)
+        # Once it is right again, each side arrives as itself and only as itself.
+        self.assertEqual((later["steady"], later["foreign"]), (first["steady"], first["foreign"]))
+        self.assertGreater(later["voiced"], first["voiced"])
+        self.assertGreater(later["microphone"], first["microphone"])
+
+    def test_where_it_stays_wrong_only_the_microphone_on_its_own_is_recorded(self):
+        soon, stopped, longer, changed, _ = self.out["swappedAlways"]
+        self.assertEqual(stopped["words"], ["computer-reconnecting", "computer-still-silent"], stopped["notes"])
+        self.assertEqual(stopped["both"], 3)
+        # From the first doubt on, nothing of one is ever passed on as the other.
+        self.assertEqual((longer["steady"], longer["foreign"]), (soon["steady"], soon["foreign"]), longer["notes"])
+        self.assertEqual(longer["both"], 3)
+        self.assertGreater(longer["microphone"] - stopped["microphone"], 16_000)   # alone, it goes on (the made-up one is slow)
+        self.assertEqual(changed["words"][-1], "computer-ok", changed["notes"])    # another device is tried
 
     def test_a_capture_that_has_received_is_not_judged_by_the_tone_alone(self):
         quiet, playing, _ = self.out["provenThenQuiet"]
