@@ -67,6 +67,7 @@ class Lifecycle:
         self.said_leave = None
         self.said_held = False      # that a recording is waiting to be written, and why Deban stays
         self.ended_off = False      # the meeting ended for want of an answer was no longer being recorded
+        self.cut_off = None         # the meeting whose app disconnected itself: left behind at once
         self.failure_shown = False  # the window is up to say why Deban could not start
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
@@ -159,11 +160,13 @@ class Lifecycle:
 
     def _watch_meeting(self, pipeline, mid, state, now):
         # Only a meeting the plugin started: one begun in Deban is the person's.
-        if mid is None or mid != self.connector.plugin_meeting or state == "idle" or self.silent_for() < self.gone_after:
+        cut = mid is not None and mid == self.cut_off
+        if mid is None or mid != self.connector.plugin_meeting or state == "idle" \
+                or (self.silent_for() < self.gone_after and not cut):
             self._clear()
             return
-        # Not said to someone who has just disconnected it here themselves.
-        if not self.away and store.connected():
+        # Not said to someone who has just disconnected it here, in Deban, themselves.
+        if not self.away and (store.connected() or cut):
             self.away = {"id": secrets.token_hex(8), "seen": False}
             self.connector._changed()
             self.connector._attention(True)

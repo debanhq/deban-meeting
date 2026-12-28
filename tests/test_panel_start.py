@@ -79,5 +79,39 @@ print(json.dumps(["consent" in first["features"], first["ai_pending"], second["a
         self.assertEqual(out, [True, False, True])
 
 
+class DisconnectFromThePanelTests(Case):
+    def run_panel(self, code):
+        return self.run_app(SETUP + code)
+
+    def test_the_key_stops_at_once_and_the_next_connection_takes_a_click(self):
+        out = self.run_panel("""
+who = pair(); told.clear()
+status, answer = ask(who, "POST", "/v1/disconnect", {})
+after = [ask(who, "GET", "/v1/status")[0], state()["connection"], state()["stopped"], told.count("show")]
+it.launch_pair, it.lifecycle.for_plugin = None, True
+secret, pair_id = begin_pairing()                  # asked again: in the window, not at once
+print(json.dumps([status, answer["state"], after, state()["pair"] is not None, store.connected()]))
+""")
+        self.assertEqual(out, [200, "disconnected", [401, None, False, 0], True, False])
+
+    def test_a_meeting_being_recorded_goes_on_and_is_treated_as_left_behind(self):
+        out = self.run_panel("""
+import app.lifecycle
+who = pair(); told.clear()
+uuid = start(who)
+mid = pipeline.meeting_id
+it.lifecycle.tick()
+features = ask(who, "GET", "/v1/status")[1]["features"]
+ask(who, "POST", "/v1/disconnect", {})
+told.clear()
+it.lifecycle.tick()                                # no waiting for it to fall silent: it has said so
+away = state().get("away")
+row = db.query_one("SELECT status FROM meetings WHERE id=?", (mid,))
+print(json.dumps(["disconnect" in features, pipeline.state, pipeline.meeting_id == mid, row["status"],
+                  away is not None, window.post("/api/connector/end").status_code, pipeline.state]))
+""")
+        self.assertEqual(out, [True, "recording", True, "live", True, 200, "idle"])
+
+
 if __name__ == "__main__":
     unittest.main()

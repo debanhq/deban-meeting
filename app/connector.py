@@ -113,7 +113,8 @@ def response_signature(key: bytes, nonce: str, status: int, body: bytes) -> str:
     return mac(key, "deban1-response", nonce, str(status), hashlib.sha256(body).hexdigest())
 
 
-FEATURES = ("consent",)  # a meeting may be started with the person's agreement in the request
+FEATURES = ("consent",     # a meeting may be started with the person's agreement in the request
+            "disconnect")  # the app may give up its own connection
 
 
 def own_copy() -> bool:
@@ -478,6 +479,26 @@ class Connector:
             self._changed()
         self._attention(not saved)
         return True
+
+    def disconnect_by_app(self, connection_id: str) -> dict:
+        """The person, on the app's own page: the key stops working at once. Unlike a
+        disconnect in Deban's window the app may ask again, which takes a click in that
+        window. A meeting of the app's goes on, as one left behind."""
+        from .pipeline import pipeline
+        with self.lock:
+            if self.request and self.request["status"] == "waiting":
+                self.request["status"] = "cancelled"
+            mid = pipeline.meeting_id
+            if mid is not None and mid == self.plugin_meeting and pipeline.state != "idle":
+                self.lifecycle.cut_off = mid
+            saved = store.forget_connection()  # gone for this run either way
+            if not saved:
+                self.notice = "revoke_unsaved"
+            log.info("the connected app disconnected itself")
+        self._changed()
+        if not saved:
+            self._attention(True)
+        return {"state": "disconnected", "saved": saved}
 
     def ask_again(self) -> bool:
         with self.lock:
@@ -1040,6 +1061,8 @@ class Connector:
                 return self.download()
             if parts == ["quit"]:
                 return self.quit_for_plugin(connection_id)
+            if parts == ["disconnect"]:
+                return self.disconnect_by_app(connection_id)
             if len(parts) == 3 and parts[0] == "meeting" and HEX32.fullmatch(parts[1]) \
                     and parts[2] in ("pause", "resume", "end"):
                 return self.control(connection_id, parts[1], parts[2])
