@@ -3,6 +3,8 @@
 // Traditional Chinese is written out here rather than converted from Simplified.
 export const STATUS_STRINGS = {
   zh: {
+    pauseSpan: (from, to) => `暂停 ${from}–${to}`,
+    pauseFrom: (from) => `从 ${from} 起暂停`,
     uiLangFollowsPanel: '语言跟随 Orca 里的面板。',
     pausedNote: '已暂停，不会记录。',
     pausedNoteMic: '麦克风仍连着，系统标记会亮着。',
@@ -72,6 +74,8 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会后总结不完整',
   },
   'zh-Hant': {
+    pauseSpan: (from, to) => `暫停 ${from}–${to}`,
+    pauseFrom: (from) => `從 ${from} 起暫停`,
     uiLangFollowsPanel: '語言跟隨 Orca 裡的面板。',
     pausedNote: '已暫停，不會記錄。',
     pausedNoteMic: '麥克風仍連著，系統標記會亮著。',
@@ -141,6 +145,8 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '會後總結不完整',
   },
   ja: {
+    pauseSpan: (from, to) => `一時停止 ${from}–${to}`,
+    pauseFrom: (from) => `${from} から一時停止`,
     uiLangFollowsPanel: '言語は Orca のパネルに合わせます。',
     pausedNote: '一時停止中です。記録されません。',
     pausedNoteMic: 'マイクは接続されたままのため、システムの表示は点いたままになります。',
@@ -210,6 +216,8 @@ export const STATUS_STRINGS = {
     summaryIncompleteTitle: '会議まとめに抜けがあります',
   },
   en: {
+    pauseSpan: (from, to) => `Paused ${from}–${to}`,
+    pauseFrom: (from) => `Paused from ${from}`,
     uiLangFollowsPanel: 'Language follows the panel in Orca.',
     pausedNote: 'Paused. Nothing is being recorded.',
     pausedNoteMic: ' The microphone stays connected, so the system’s indicator stays on.',

@@ -30,7 +30,7 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff }) {
+export default function Live({ mode, startedAt, meetingId, ctl, utts, pauses, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, micProblem, micSaid, recordingOff }) {
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -266,7 +266,7 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, iv
               </>
             )}
           </div>
-          <Transcript utterances={utts} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
+          <Transcript utterances={utts} pauses={pauses} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
           <SpeakerSheet open={!!sheet} spk={sheet?.spk} name={sheet?.name} named={!!sheet?.named}
                         meetingId={meetingId} mode="live" suggest={sheet ? suggests[sheet.spk] : null}
                         count={sheet ? utts.filter((u) => u.spk === sheet.spk).length : 0}

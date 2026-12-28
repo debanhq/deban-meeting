@@ -1,8 +1,11 @@
 import { useEffect, useRef } from 'react'
 import SpeakerChip from './SpeakerChip.jsx'
 import { T } from '../i18n.js'
+import { withPauses } from '../pauseLines.js'
 
-export default function Transcript({ utterances, onSeek, onEdit, onReassign, onSplit, onDelete, activeUid, empty }) {
+const atMinute = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+export default function Transcript({ utterances, pauses, onSeek, onEdit, onReassign, onSplit, onDelete, activeUid, empty }) {
   const ref = useRef(null)
   useEffect(() => {
     const el = ref.current
@@ -16,12 +19,17 @@ export default function Transcript({ utterances, onSeek, onEdit, onReassign, onS
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
       el.scrollTop = el.scrollHeight
     }
-  }, [utterances])
+  }, [utterances, pauses])
 
-  if (!utterances.length) return <div className="scroll" ref={ref}><div className="empty">{empty || T('waiting')}</div></div>
+  if (!utterances.length && !pauses?.length) return <div className="scroll" ref={ref}><div className="empty">{empty || T('waiting')}</div></div>
   return (
     <div className="scroll" ref={ref}>
-      {utterances.map((u) => {
+      {withPauses(utterances, pauses).map(({ line: u, pause }) => {
+        if (pause) return (
+          <div className="pause-line" data-pause="" key={`pause-${pause.from}`}>
+            {pause.to ? T('pauseSpan', atMinute(pause.from), atMinute(pause.to)) : T('pauseFrom', atMinute(pause.from))}
+          </div>
+        )
         const saved = !(u.uid < 0)  // one still waiting to be written cannot be changed yet
         return (
         <div className={'cap' + (activeUid === u.uid ? ' active' : '')} id={`utt-${u.uid}`} key={u.uid}>

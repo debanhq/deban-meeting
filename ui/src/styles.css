@@ -211,6 +211,7 @@ label.switch, .form-row label.switch {
 .scroll { flex: 1; overflow-y: auto; padding: 16px 20px; }
 
 .cap { margin-bottom: 15px; }
+.pause-line { margin-bottom: 15px; text-align: center; font-size: 11.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .cap .meta { display: flex; gap: 8px; align-items: center; }
 .cap .ts { font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .cap .jp { font-size: 17px; color: var(--text); margin-top: 3px; line-height: 1.55; font-weight: 550; }

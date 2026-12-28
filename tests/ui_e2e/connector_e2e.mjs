@@ -289,6 +289,8 @@ try {
   assert.equal((await ask('POST', `/v1/meeting/${running}/resume`, {})).body.error, 'paused_in_deban')
   await call('/api/meeting/resume', { method: 'POST' })
   await page.locator('[data-notice="paused"]').waitFor({ state: 'detached' })
+  // The record shows both pauses, each from when to when.
+  await until('pause lines', async () => (await page.locator('[data-pause]').allInnerTexts()).filter((t) => /^暂停 \d{2}:\d{2}–\d{2}:\d{2}$/.test(t)).length === 2)
   await ask('POST', `/v1/meeting/${running}/end`, {})
   await call('/api/connector/disconnect', { method: 'POST' })
   await until('shut', shut)

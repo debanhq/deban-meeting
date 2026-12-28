@@ -648,6 +648,7 @@ class Pipeline:
                 "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                 "recording_lost": self._lost_notices(),
                 "plugin_lang": config.panel_language(),
+                "pauses": [dict(span) for span in self.pause_spans] if self.meeting_id else [],
                 "known_speakers": self.speakers.known_names()}
 
     def start_meeting(self, max_spk=None, context_ids=None, role="", brief="",
@@ -2213,6 +2214,7 @@ class Pipeline:
                      "sys_heard": self.sys_heard, "mic_problem": self.mic_problem, "llm_local": self.llm.local,
                      "auto_end": self.cur_auto_end, "roster_locked": self.roster_locked,
                      "plugin_lang": config.panel_language(),
+                     "pauses": [dict(span) for span in self.pause_spans] if self.meeting_id else [],
                      "started_at": self.meeting_started, "title": self.live_title()}, store=False)
 
     def live_title(self):

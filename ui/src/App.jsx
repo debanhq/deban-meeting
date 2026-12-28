@@ -222,6 +222,7 @@ export default function App() {
   const [histOpenId, setHistOpenId] = useState(null)
   const [histOpenIv, setHistOpenIv] = useState(null)
   const [utts, setUtts] = useState([])
+  const [pauses, setPauses] = useState([])  // of the running meeting
   const [suggests, setSuggests] = useState({})
   const [topics, setTopics] = useState([])
   const [ivs, setIvs] = useState([])
@@ -287,6 +288,7 @@ export default function App() {
           if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '')
           if ('mode' in ev) setMode(ev.mode)
           if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
+          if ('pauses' in ev) setPauses(ev.pauses || [])
           if ('meeting_id' in ev) setMeetingId(ev.meeting_id || null)
           if ('topics' in ev) setTopics(ev.topics)
           if ('started_at' in ev) setStartedAt(ev.started_at || null)
@@ -744,7 +746,7 @@ export default function App() {
           </div>}
           {view === 'live' && (
             <Live aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
-                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
+                  rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} pauses={pauses} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   micSaid={!!sound.microphone || soundNotice === 'lid_closed'}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}

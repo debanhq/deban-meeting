@@ -212,6 +212,8 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
     zh: u.translation, pendingZh: false,
     marker: ivByUtt[u.id] ? (ivByUtt[u.id].type === 'RESPOND' ? '🔴' : '🟡') : '',
   })) : []
+  let pauses = []  // none in a meeting of an earlier version
+  try { pauses = JSON.parse(d?.meeting?.pauses || '[]') } catch {}
   const topics = d ? d.topics.map((t) => ({
     range: '', title: t.title, title_src: t.title_src || '', points: JSON.parse(t.points || '[]'),
   })) : []
@@ -434,6 +436,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
               <Transcript utterances={filter.trim()
                             ? utts.filter((u) => (u.text + (u.zh || '') + u.name).toLowerCase().includes(filter.toLowerCase()))
                             : utts}
+                          pauses={filter.trim() ? [] : pauses}
                           onSeek={audioSegs.length ? seek : null} onEdit={editUtt} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} activeUid={activeUid} />
             </div>
             </div>
