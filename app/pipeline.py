@@ -387,6 +387,7 @@ class Pipeline:
             log.warning("a start-up step was left for later: %s", describe(e))
 
     def _boot(self):
+        disk_room.give_back()  # held by a run that was stopped while writing at quit
         orphans = []
         # Before meetings left open are closed: one with sound and no line is kept.
         self._if_writable(lambda: partial_audio.recover(db, self.recorder))
@@ -824,10 +825,23 @@ class Pipeline:
                         break
             if part["snap"] is None:
                 part["done"].set()
+            elif self.unfinished() or self._part_fits(part):
+                self._write_part(mid, part)  # with lines still waiting, the text keeps its room
             else:
-                self._write_part(mid, part)
+                self._write_into_last_room(mid, part)
 
-    def _write_part(self, mid, part):
+    def _write_into_last_room(self, mid, part):
+        """At quit, with every line written: the recording may have the room kept for
+        the text, all but what the database needs to be opened again."""
+        if not disk_room.hold_back():
+            part["done"].set()
+            return
+        try:
+            self._write_part(mid, part, last_room=True)
+        finally:
+            disk_room.give_back()
+
+    def _write_part(self, mid, part, last_room=False):
         """A held recording, written and listed now that it fits. One that does not,
         or fails, stays held."""
         try:
@@ -835,7 +849,7 @@ class Pipeline:
                 self.recorder.listed(mid)
                 part["snap"] = None
                 return
-            if not self._part_fits(part):
+            if not last_room and not self._part_fits(part):
                 log.warning("meeting %s: no room to write the recording yet", mid)
                 return
             if part["ended"] and not db.query_one("SELECT 1 x FROM meetings WHERE id=?", (mid,)):
@@ -1143,6 +1157,7 @@ class Pipeline:
             self.recording_short.add(mid)
             return earlier
         path, dur = seg
+        disk_room.give_back()  # the file is written: the database has its room to list it
         entry = {"meeting_id": mid, "path": path, "start_off": start_off, "duration": dur}
         try:
             db.insert("audio_segments", entry)

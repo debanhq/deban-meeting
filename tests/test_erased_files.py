@@ -20,6 +20,7 @@ OTHER_DELETIONS = {
     ("config.py", "_write"),                  # its own temporary file
     ("consent.py", "_save"),                  # its own temporary file
     ("db.py", "_remove"),                     # files listed from backups/
+    ("disk_room.py", "give_back"),            # its own file holding room for the database, by that exact name
     ("llm.py", "_write"),                     # its own temporary file
     ("llm.py", "clear"),                      # ai-connection.json
     ("logging_setup.py", "remove_old_logs"),  # app.log*

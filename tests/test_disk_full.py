@@ -461,6 +461,84 @@ print(json.dumps([while_deleted, written(), seconds(mid)]))
         self.assertEqual(out, [[], ["meeting-1.wav"], [3.0]])
 
 
+# Room for the recording's file, and not for the text's 50 MB on top of it.
+TIGHT = """
+left[0] = 10 ** 7
+
+def reserve_left():
+    return sorted(p.name for p in config.DATA_DIR.glob("*.tmp"))
+"""
+
+
+class QuittingWithLittleRoomTests(DiskCase):
+    def test_with_every_line_written_the_recording_is_written_at_quit(self):
+        out = self.run_disk(HELD + """
+mid = held()
+""" + TIGHT + """
+held_back = []
+def writeframes_seeing(self, data):
+    held_back.append([(p.name, p.stat().st_size) for p in config.DATA_DIR.glob("*.tmp")])
+    return real(self, data)
+wave.Wave_write.writeframes = writeframes_seeing
+pipeline.shutdown()
+print(json.dumps([written(), seconds(mid), pipeline.recording_of(mid), held_back, reserve_left()]))
+""")
+        self.assertEqual(out, [["meeting-1.wav"], [3.0], "saved", [[["room-for-database.tmp", 5_000_000]]], []])
+
+    def test_with_a_line_still_waiting_nothing_is_written(self):
+        out = self.run_disk(HELD + """
+mid = begin()
+hear(mid, 3.0)
+refusing.add("utterances")
+say(mid, "一つ目")
+left[0] = NONE
+look()
+""" + TIGHT + """
+pipeline.hurry()  # "quit now"
+pipeline.shutdown()
+print(json.dumps([written(), len(pipeline.unsaved), reserve_left()]))
+""")
+        self.assertEqual(out, [[], 1, []])
+
+    def test_where_the_database_s_room_cannot_be_held_back_nothing_is_written(self):
+        out = self.run_disk(HELD + """
+import os
+from app import disk_room
+mid = held()
+""" + TIGHT + """
+real_open = os.open
+def refuse(path, *a, **k):
+    if str(path).endswith("room-for-database.tmp"):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return real_open(path, *a, **k)
+disk_room.os.open = refuse
+tries.clear()
+pipeline.shutdown()
+disk_room.os.open = real_open
+print(json.dumps([written(), len(tries), reserve_left()]))
+""")
+        self.assertEqual(out, [[], 0, []])
+
+    def test_a_recording_that_does_not_fit_leaves_nothing_behind(self):
+        out = self.run_disk(HELD + """
+mid = held()
+""" + TIGHT + """
+failing.append(1)
+tries.clear()
+pipeline.shutdown()
+print(json.dumps([written(), len(tries), reserve_left(), folders()]))
+""")
+        self.assertEqual(out, [[], 1, [], []])
+
+    def test_room_left_held_back_by_a_run_that_was_killed_is_given_back_at_a_start(self):
+        out = self.run_disk("""
+(config.DATA_DIR / "room-for-database.tmp").write_bytes(b"x" * 1000)
+boot()
+print(json.dumps(sorted(p.name for p in config.DATA_DIR.glob("*.tmp"))))
+""")
+        self.assertEqual(out, [])
+
+
 class ListedLaterTests(DiskCase):
     def test_a_recording_the_database_would_not_list_is_listed_when_it_will(self):
         out = self.run_disk("""
