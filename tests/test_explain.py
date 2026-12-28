@@ -23,7 +23,7 @@ SRC = "確認して、すぐご連絡します。"
 RUBY = [["確認", "かくにん"], "して、すぐご", ["連絡", "れんらく"], "します。"]
 ORIGINAL = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "A", "question": "資料の確認はいつですか",
             "context_points": [], "stance": "neutral", "situation": "question", "reply_guide": "確認してから答える",
-            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}, "reply_kind": "request"}
+            "reply_src": SRC, "why": "名前を呼ばれた", "sources": {}, "reply_kind": "opinion"}
 EXTRA = {"ask_native": "对方问你什么时候能看完资料。", "reply_meaning": "我确认一下，马上回复您。", "reply_ruby": RUBY}
 
 requests, seen = [], []
@@ -662,6 +662,8 @@ class ReplyKindTests(Case):
         ("どちらの案がいいと思いますか", "opinion"),
         ("この資料を確認してもらえますか", "request"),
         ("金曜までにお願いできますか", "request"),
+        ("来週の説明会ですが、リンさんに十分ほど話してもらうことはできますか", "request"),
+        ("木曜の打ち合わせに、リンさんも出てもらえると助かるんですが", "request"),
         ("来週の勉強会に参加しませんか", "request"),
         ("この資料を確認してもらえましたか", "fact"),
         ("お願いした件、どうなりました？", "fact"),
@@ -723,32 +725,233 @@ print(json.dumps(out))
             self.assertEqual(sent, [True, False], ui)  # asked of the main reply only
             for word in ('"reply_kind"', "opinion", "request", "fact", "してもらえましたか", "してもらえますか"):
                 self.assertIn(word, text, f"{ui}: {word}")
-        # Asking for an explanation is put as a request and is a question of fact all the same.
-        for ui, words in {"zh": ["有一处问事实就是 fact", "拿不准", "但“説明してもらえますか”等请人说明、告知内容的是 fact"],
-                          "zh-Hant": ["有一處問事實就是 fact", "拿不準", "但「説明してもらえますか」等請人說明、告知內容的是 fact"],
-                          "ja": ["一部でも事実を聞いていれば fact", "迷う場合", "ただし「説明してもらえますか」など内容を教えてほしい依頼は fact"],
-                          "en": ['Any part asking for a fact makes it "fact"', "in doubt",
-                                 'but asking to be told or explained something ("説明してもらえますか") is "fact"']}.items():
+        # Explaining something now is a question of fact; speaking or attending later is a request.
+        for ui, words in {
+            "zh": ["有一处问事实就是 fact", "拿不准", "请人现在当场说明、告知是 fact（“説明してもらえますか”）",
+                   "请人以后去讲、去出席是 request（“話してもらうことはできますか”“出てもらえますか”）"],
+            "zh-Hant": ["有一處問事實就是 fact", "拿不準", "請人現在當場說明、告知是 fact（「説明してもらえますか」）",
+                        "請人以後去講、去出席是 request（「話してもらうことはできますか」「出てもらえますか」）"],
+            "ja": ["一部でも事実を聞いていれば fact", "迷う場合", "今ここで説明や報告を求められたら fact（「説明してもらえますか」）",
+                   "あとで話す、出席することを頼まれたら request（「話してもらうことはできますか」「出てもらえますか」）"],
+            "en": ['Any part asking for a fact makes it "fact"', "in doubt",
+                   'Being asked to explain something now is "fact" ("説明してもらえますか")',
+                   'being asked to speak or take part later is "request" ("話してもらうことはできますか", "出てもらえますか")'],
+        }.items():
             for word in words:
                 self.assertIn(word, out[ui][1], f"{ui}: {word}")
 
-    def test_a_label_that_comes_after_the_alert_went_out_still_counts(self):
+    def test_earlier_meetings_are_said_to_be_background_in_every_language(self):
         out = self.run_app("""
-config.update({"ui_lang": "zh"})
-# Put after the explanation, so the alert is published before the label is read.
-reply["content"] = {**{k: v for k, v in ORIGINAL.items() if k != "reply_kind"}, **EXTRA, "reply_kind": "request"}
-ev = alert()
-suggestions()
+from app.engine.reasoning import EARLIER_IS_BACKGROUND
 reply["mode"] = "plain"
-reply["content"] = {"positive": {"src": "はい。"}, "negative": {"src": "難しいです。"}}
-pipeline._expand_stances(mid, ev["iv_id"], uid)
-stored = json.loads(db.query_one("SELECT replies FROM interventions WHERE id=?", (ev["iv_id"],))["replies"])
-print(json.dumps({"at_first": ev["replies"]["neutral"]["only"], "attitudes": sorted(stored),
-                  "only": stored["neutral"]["only"],
-                  "window": events("intervention_update")[-1]["replies"]["neutral"]["only"]}))
+out = {}
+for ui in ("zh", "zh-Hant", "ja", "en"):
+    config.update({"ui_lang": ui})
+    del requests[:]
+    reply["content"] = {**ORIGINAL, "reply_kind": "request"}
+    ev = alert()
+    suggestions()
+    reply["content"] = {"positive": {"src": "はい。"}, "negative": {"src": "難しいです。"}}
+    pipeline.reasoning.expand_stances(ev["iv_id"])
+    out[ui] = [[EARLIER_IS_BACKGROUND[ui] in r["messages"][0]["content"] for r in suggestions()], EARLIER_IS_BACKGROUND[ui]]
+print(json.dumps(out))
 """)
-        self.assertEqual(out, {"at_first": True, "attitudes": ["negative", "neutral", "positive"],
-                               "only": False, "window": False})
+        said = {
+            "zh": ["以前会议整理的待办、承诺和发言", "只是背景：不属于三处来源，不算用户这次已经答应",
+                   "只有本场会议里用户自己说过、或用户的资料和个人资料写明的，才算已经答应"],
+            "zh-Hant": ["以前會議整理的待辦、承諾和發言", "只是背景：不屬於三處來源，不算使用者這次已經答應",
+                        "只有本場會議裡使用者自己說過、或使用者的資料和個人檔案寫明的，才算已經答應"],
+            "ja": ["以前の会議の TODO・約束・発言", "背景にすぎません。三つの情報源ではなく、今回引き受けたことにもなりません",
+                   "この会議で利用者本人が述べた場合か、利用者の資料やプロフィールに書かれている場合だけ"],
+            "en": ["To-dos, promises and statements from earlier meetings",
+                   "background only: not one of the three sources, and not an agreement this time",
+                   "only if they said so in this meeting, or their documents or profile state it"],
+        }
+        for ui, words in said.items():
+            sent, text = out[ui]
+            self.assertEqual(sent, [True, False], ui)  # the other request is not sent those records
+            for word in words + ["User statements and commitments"]:
+                self.assertIn(word, text, f"{ui}: {word}")
+
+
+class FixedLineTests(Case):
+    """For a request the main reply is the program's sentence. What the model wrote there
+    is thrown away: not shown, stored, exported, sent on or logged."""
+
+    # A model that accepts for the user, calls it positive, and explains itself.
+    CODE = """
+import logging
+from app import meetings
+from app.engine.reasoning import HOLD_LINE
+QUESTION = "来週の説明会で十分ほど話してもらうことはできますか"
+THROWN = ["MODELACCEPTS", "MODELGUIDE", "MODELGUIDESRC", "MODELOUT", "MODELMEANING", "MODELYOMI"]
+ACCEPTS = {"stance": "positive", "reply_kind": "request", "reply_src": "MODELACCEPTS はい、お話しできます。",
+           "reply_guide": "MODELGUIDE", "reply_guide_src": "MODELGUIDESRC", "reply_out": "MODELOUT",
+           "ask_native": "对方问你能不能讲十分钟。", "reply_meaning": "MODELMEANING 好的，我可以讲。",
+           "reply_ruby": [["MODELYOMI", "よみ"]]}
+reply["mode"] = "plain"
+logged = []
+class Keep(logging.Handler):
+    def emit(self, record):
+        logged.append(self.format(record) + repr(record.args))
+logging.getLogger().addHandler(Keep())
+logging.getLogger().setLevel(logging.DEBUG)
+told = []
+publish = bus.publish
+def record(event, store=True):
+    told.append(json.dumps(event, ensure_ascii=False))
+    publish(event, store)
+bus.publish = record
+
+def ask(content, others=True):
+    del requests[:]
+    reply["content"] = content
+    pipeline.reasoning.reset_meeting()
+    ev = pipeline.reasoning.evaluate(mid, uid, QUESTION, 0, [QUESTION], [], lane="name")
+    suggestions()
+    # With their meanings, so that nothing of theirs is left to translate.
+    reply["content"] = {"positive": {"src": "はい、お話しします。", "meaning": "好的，我来讲。"},
+                        "negative": {"src": "今回は難しいです。", "meaning": "这次比较难。"}}
+    if others:
+        pipeline._expand_stances(mid, ev["iv_id"], uid)
+    suggestions()
+    return ev
+
+def everywhere():
+    \"\"\"Every place a sentence could have got to.\"\"\"
+    tables = [r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type='table'")]
+    stored = [str(dict(row)) for t in tables for row in db.query(f"SELECT * FROM {t}")]
+    return "".join(stored + told + logged + [json.dumps(r, ensure_ascii=False) for r in requests]
+                   + [meetings.export_md(mid, pipeline.disp)])
+
+def kept(ev):
+    row = db.query_one("SELECT * FROM interventions WHERE id=?", (ev["iv_id"],))
+    return row, json.loads(row["replies"])
+"""
+
+    def test_the_models_reply_to_a_request_reaches_nothing(self):
+        out = self.run_app(self.CODE + """
+config.update({"ui_lang": "zh"})
+ev = ask({**ORIGINAL, **ACCEPTS})
+row, replies = kept(ev)
+translated = [r for r in requests if r["messages"][-1]["content"].startswith('{"items"')]
+others = requests[1]["messages"][-1]["content"]
+export = meetings.export_md(mid, pipeline.disp)
+seen = everywhere()
+refined = pipeline.reasoning.refine(ev["iv_id"], "positive")
+print(json.dumps({"thrown_found": [word for word in THROWN if word in seen], "row": [row["stance"], row["suggested_answer"],
+                  row["reply_guide"], row["answer_explain"]], "main": replies["neutral"], "stances": sorted(replies),
+                  "event": [ev["stance"], ev["reply_src"], ev["reply_guide"]], "exported": HOLD_LINE["ja"] in export,
+                  "sent_on": "Existing example: " + HOLD_LINE["ja"] in others, "translations": len(translated),
+                  "refined": refined, "after_refine": kept(ev)[0]["suggested_answer"]}))
+""")
+        line = "確認してから、あらためてお返事します。"
+        self.assertEqual(out["thrown_found"], [])
+        self.assertEqual(out["row"], ["neutral", line, "", ""])
+        self.assertEqual(out["main"], {"guide": "", "guide_src": "", "src": line, "out": "", "fixed": True,
+                                       "meaning": "我确认一下再回复您。",
+                                       "ruby": [["確認", "かくにん"], "してから、あらためてお", ["返事", "へんじ"], "します。"]})
+        self.assertEqual(out["stances"], ["negative", "neutral", "positive"])  # accepting is there to choose
+        self.assertEqual(out["event"], ["neutral", line, ""])
+        self.assertTrue(out["exported"])
+        self.assertTrue(out["sent_on"])
+        self.assertEqual(out["translations"], 0)  # the explanation is written here too
+        self.assertIsNone(out["refined"])
+        self.assertEqual(out["after_refine"], line)
+
+    def test_the_sentence_follows_the_language_of_the_replies(self):
+        out = self.run_app(self.CODE + """
+out = {}
+for meeting in ("ja", "en", "zh"):
+    for ui in ("zh", "zh-Hant", "ja", "en"):
+        config.update({"src_lang": meeting, "ui_lang": ui})
+        ev = ask({**ORIGINAL, **ACCEPTS}, others=False)
+        row, replies = kept(ev)
+        main = replies["neutral"]
+        out[f"{meeting}/{ui}"] = [ev["reply_src"], row["suggested_answer"], main["src"], main.get("meaning", ""), "ruby" in main]
+print(json.dumps({"cases": out, "thrown_found": [word for word in THROWN if word in everywhere()]}))
+""")
+        ja, en = "確認してから、あらためてお返事します。", "Let me check and get back to you."
+        zh, hant = "我确认一下再回复您。", "我確認一下再回覆您。"
+        native = {"zh": zh, "zh-Hant": hant, "ja": ja, "en": en}
+        self.assertEqual(out["thrown_found"], [])
+        self.assertEqual(len(out["cases"]), 12)
+        for case, got in out["cases"].items():
+            meeting, ui = case.split("/")
+            line = {"ja": ja, "en": en, "zh": hant if ui == "zh-Hant" else zh}[meeting]
+            read = meeting != ui.split("-")[0]  # an explanation in the user's own language
+            self.assertEqual(got, [line, line, line, native[ui] if read else "", read and meeting == "ja"], case)
+
+    def test_a_traditional_interface_gets_the_traditional_sentence_in_a_chinese_meeting(self):
+        out = self.run_app(self.CODE + """
+config.update({"src_lang": "zh", "ui_lang": "zh-Hant"})
+ev = ask({**ORIGINAL, **ACCEPTS})
+row, replies = kept(ev)
+history = [i for i in meetings.detail(mid)["interventions"] if i["id"] == ev["iv_id"]][0]
+print(json.dumps({"event": ev["reply_src"], "row": row["suggested_answer"], "main": replies["neutral"]["src"],
+                  "meaning": replies["neutral"].get("meaning"), "history": history["suggested_answer"],
+                  "export": meetings.export_md(mid, pipeline.disp),
+                  "simplified_anywhere": "我确认一下再回复您" in everywhere()}))
+""")
+        hant = "我確認一下再回覆您。"
+        self.assertEqual([out[k] for k in ("event", "row", "main", "history")], [hant] * 4)
+        self.assertIsNone(out["meaning"])  # same language: there is nothing to explain
+        self.assertIn(f"Suggested reply: {hant}", out["export"])
+        self.assertFalse(out["simplified_anywhere"])
+
+    def test_a_language_without_a_sentence_never_shows_the_models(self):
+        out = self.run_app(self.CODE + """
+del HOLD_LINE["ja"]
+config.update({"ui_lang": "zh"})
+ev = ask({**ORIGINAL, **ACCEPTS})
+row, replies = kept(ev)
+print(json.dumps({"thrown_found": [word for word in THROWN if word in everywhere()], "row": row["suggested_answer"],
+                  "main": [replies["neutral"]["src"], replies["neutral"]["guide"], replies["neutral"].get("blank")],
+                  "stances": sorted(replies), "given": [replies[k]["src"] for k in ("positive", "negative")]}))
+""")
+        self.assertEqual(out, {"thrown_found": [], "row": "", "main": ["", "", True],
+                               "stances": ["negative", "neutral", "positive"],
+                               "given": ["はい、お話しします。", "今回は難しいです。"]})
+
+    def test_the_alert_does_not_go_out_before_the_label_is_known(self):
+        out = self.run_app(self.CODE + """
+config.update({"ui_lang": "zh"})
+reply["mode"] = "stream"
+base = {k: v for k, v in ORIGINAL.items() if k != "reply_kind"}
+late = {k: v for k, v in ACCEPTS.items() if k != "reply_kind"}
+out = {}
+# The label before the explanation, as asked; after it; and not at all.
+for name, content in (("in_time", {**base, **ACCEPTS}), ("late", {**base, **late, "reply_kind": "request"}),
+                      ("missing", {**base, **late})):
+    del told[:]
+    ev = ask(content, others=False)
+    first = json.loads([e for e in told if json.loads(e)["type"] == "intervention"][0])
+    out[name] = [first["reply_src"], "MODELACCEPTS" in "".join(told)]
+    if name != "missing":
+        # The streamed path adds the explanation afterwards, from the whole answer.
+        out[name].append([word for word in THROWN if word in everywhere()])
+        out[name].append(kept(ev)[1]["neutral"].get("meaning"))
+print(json.dumps(out, ensure_ascii=False))
+""")
+        line = "確認してから、あらためてお返事します。"
+        self.assertEqual(out["in_time"], [line, False, [], "我确认一下再回复您。"])
+        self.assertEqual(out["late"], [line, False, [], "我确认一下再回复您。"])
+        # With no label it is not known to be a request: one reply, the model's.
+        self.assertTrue(out["missing"][0].startswith("MODELACCEPTS"))
+
+    def test_other_kinds_keep_the_models_reply(self):
+        out = self.run_app(self.CODE + """
+config.update({"ui_lang": "zh"})
+out = {}
+for kind in ("opinion", "fact", " Request "):
+    ev = ask({**ORIGINAL, **ACCEPTS, "reply_kind": kind}, others=False)
+    row, replies = kept(ev)
+    out[kind.strip()] = [row["stance"], row["suggested_answer"].split()[0], bool(replies[row["stance"]].get("fixed"))]
+print(json.dumps(out, ensure_ascii=False))
+""")
+        self.assertEqual(out, {"opinion": ["positive", "MODELACCEPTS", False], "fact": ["positive", "MODELACCEPTS", False],
+                               "Request": ["neutral", "確認してから、あらためてお返事します。", True]})
+
 
 class SummaryTests(Case):
     CODE = """
