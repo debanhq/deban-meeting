@@ -88,8 +88,10 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
     return next
   })
   // A narrow window puts the topics away whatever was chosen for a wide one.
-  const hideTp = narrow ? !topicsOpen : layout.hideTp
-  const showTopics = (open) => narrow ? openTopics(open) : saveLayout({ hideTp: !open })
+  // The column takes no room until there is something in it, unless it was opened by hand.
+  const nothingYet = !topics.length && !ivs.length && !attached.length
+  const hideTp = narrow ? !topicsOpen : layout.hideTp || (nothingYet && !layout.openTp)
+  const showTopics = (open) => narrow ? openTopics(open) : saveLayout({ hideTp: !open, openTp: open })
   const startDrag = (leftKey, rightKey) => (e) => {
     e.preventDefault()
     const startX = e.clientX
@@ -214,17 +216,6 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
 
   return (
     <div className={'live' + (narrow ? ' narrow' : '')}>
-      {mode !== 'idle' && micText && <div className="live-notice warn" role="alert" data-notice="mic">
-        <strong>{T('micNotRecorded')}</strong> {T(micText)}
-      </div>}
-      {mode !== 'idle' && !llmOn && !aiPending && <div className="live-notice">{llmError ? T('aiCheckFailed', llmError) + ' ' + (needsProxyNote(llmError, llmLocal) ? T('proxyNote') + ' ' : '') : ''}{T('localAiOff')}</div>}
-      {mode !== 'idle' && alertMissed && <div className="live-notice" role="status" data-notice="alert-missed">
-        {T(alertMissed === 'internal' ? 'alertFailed' : 'alertMissed')}{thinkLess ? ' ' + T('alertThinkLessHint') : ''}
-        {alertMissed !== 'internal' && <>{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></>}
-      </div>}
-      {mode !== 'idle' && translationMissed && <div className="live-notice" role="status" data-notice="translation-missed">
-        {T('translationMissed')}{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button>
-      </div>}
       <div className="col-title live-head live-bar">
         {navButton}
         <span className={'statuspill mini ' + (recordingOff ? 'warn' : mode === 'recording' ? 'rec' : '')}>
@@ -298,6 +289,17 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
           </>
         )}
       </div>
+      {mode !== 'idle' && micText && <div className="live-notice warn" role="alert" data-notice="mic">
+        <strong>{T('micNotRecorded')}</strong> {T(micText)}
+      </div>}
+      {mode !== 'idle' && !llmOn && !aiPending && <div className="live-notice">{llmError ? T('aiCheckFailed', llmError) + ' ' + (needsProxyNote(llmError, llmLocal) ? T('proxyNote') + ' ' : '') : ''}{T('localAiOff')}</div>}
+      {mode !== 'idle' && alertMissed && <div className="live-notice" role="status" data-notice="alert-missed">
+        {T(alertMissed === 'internal' ? 'alertFailed' : 'alertMissed')}{thinkLess ? ' ' + T('alertThinkLessHint') : ''}
+        {alertMissed !== 'internal' && <>{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></>}
+      </div>}
+      {mode !== 'idle' && translationMissed && <div className="live-notice" role="status" data-notice="translation-missed">
+        {T('translationMissed')}{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button>
+      </div>}
       <div className="live-body" ref={bodyRef}>
         <div className="col tr-col" style={{ flex: `${layout.wTr} 1 0%` }}>
           <Transcript utterances={utts} pauses={pauses} empty={null} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />

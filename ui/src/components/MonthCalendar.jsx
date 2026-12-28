@@ -1,15 +1,14 @@
-import { useState } from 'react'
 import { T } from '../i18n.js'
-import { dateLocale, dayKey, tally } from '../days.js'
+import { dateLocale, dayKey, meetingDays, tally } from '../days.js'
 import { IcBack, IcNext, IcToday } from './Icons.jsx'
 
-const firstOfMonth = () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1) }
+export const thisMonth = () => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1) }
 
-// A month with a dot under each day that has a meeting. `selected` is the day chosen,
-// or null for today; choosing today, or the small icon, goes back to null. Everything
-// comes in as props, so any page can hold it.
-export default function MonthCalendar({ lang, meetings, selected, onSelect }) {
-  const [first, setFirst] = useState(firstOfMonth)
+// A month with a dot under each day that has a meeting. `selected` is the one day
+// chosen, or null; choosing it again, or the small icon, goes back to null, which shows
+// as today. Everything, the month shown too (its first day), comes in as props, so any
+// page can hold it.
+export default function MonthCalendar({ lang, meetings, month: first, onMonth, selected, onSelect }) {
   const locale = dateLocale(lang)
   const year = first.getFullYear()
   const month = first.getMonth()
@@ -25,18 +24,18 @@ export default function MonthCalendar({ lang, meetings, selected, onSelect }) {
   const thisYear = year === new Date().getFullYear()
   const monthStyle = lang === 'en' ? 'long' : 'numeric'  // “12月”, not “十二月”
   const name = new Intl.DateTimeFormat(locale, { ...(thisYear ? {} : { year: 'numeric' }), month: monthStyle }).format(first)
-  const days = new Set(meetings.map((m) => dayKey(new Date(m.started_at * 1000))))
+  const days = meetingDays(meetings)
   const said = (label, [count, minutes]) => `${label} ${count}${T('mtgUnit')} · ${minutes}${T('minUnit')}`
   const prefix = dayKey(first).slice(0, 8)
-  const turn = (by) => setFirst(new Date(year, month + by, 1))
-  const away = chosen !== today || prefix !== today.slice(0, 8)
+  const turn = (by) => onMonth(new Date(year, month + by, 1))
+  const away = selected !== null || prefix !== today.slice(0, 8)
   return (
     <div className="cal">
       <div className="cal-head">
         <button className="cal-turn" onClick={() => turn(-1)} title={T('calPrev')} aria-label={T('calPrev')}><IcBack size={16} /></button>
         <strong aria-live="polite" title={said(name, tally(meetings, (day) => day.startsWith(prefix)))}>{name}</strong>
         {away ? (
-          <button className="cal-turn cal-today" onClick={() => { setFirst(firstOfMonth()); onSelect(null) }}
+          <button className="cal-turn cal-today" onClick={() => { onMonth(thisMonth()); onSelect(null) }}
                   title={T('calToday')} aria-label={T('calToday')}><IcToday size={16} /></button>
         ) : null}
         <button className="cal-turn" onClick={() => turn(1)} title={T('calNext')} aria-label={T('calNext')}><IcNext size={16} /></button>
@@ -55,7 +54,7 @@ export default function MonthCalendar({ lang, meetings, selected, onSelect }) {
             <button className={cls} key={key} data-day={key} aria-pressed={key === chosen}
                     title={key === today ? said(T('statToday'), tally(meetings, (day) => day === today)) : undefined}
                     aria-label={full.format(date) + (has ? ' •' : '')}
-                    onClick={() => onSelect(key === today || key === selected ? null : key)}>{date.getDate()}</button>
+                    onClick={() => onSelect(key === selected ? null : key)}>{date.getDate()}</button>
           )
         })}
       </div>

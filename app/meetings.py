@@ -34,11 +34,15 @@ def list_meetings(active_id=None):
         ids = [int(x) for x in str(r.get("participant_ids") or "").split(",") if x.strip().lstrip("-").isdigit()]
         r["participants"] = [names[x] for x in ids if x in names]
         r["me"] = {"name": config.get("self_name") or ""} if r.get("me_utts") else None
-        # A meeting that still has only its time for a title shows what it began with.
-        if r["status"] == "done" and r["title_by"] != "user" and db.is_default_title(r["title"]):
-            r["opening"] = titles.opening(r["id"])
+        _add_opening(r)
         out.append(r)
     return out
+
+def _add_opening(row, meeting_id=None):
+    """A meeting that still has only its time for a title is shown by what it began with."""
+    if row.get("status", "done") == "done" and row.get("title_by") != "user" and db.is_default_title(row["title"]):
+        row["opening"] = titles.opening(meeting_id or row["id"], any_line=True)
+
 
 def recording_state(meeting_id):
     """What the files and their entries say of a meeting's recording: "saved"; "lost",
@@ -137,6 +141,7 @@ def detail(meeting_id):
             tip = " · ".join(x for x in ((r["grp"] or "").strip(), (r["note"] or "").strip()) if x)
             if tip:
                 notes[r["id"]] = tip
+    _add_opening(m)
     return {"meeting": m, "utterances": utts, "topics": topics, "prev_title": prev_title,
             "interventions": ivs, "speaker_names": names, "speaker_notes": notes, "speaker_ids": sorted(spk_ids),
             "contexts": [{"id": r["id"], "name": r["name"], "exists": bool(r["exists_now"]),
@@ -380,6 +385,7 @@ def search(q, limit=40, since=None, until=None):
             f"SELECT id, title_by FROM meetings WHERE id IN ({','.join('?' * len(ids))})", ids)}
     for hit in out:
         hit["title_by"] = by.get(hit["meeting_id"]) or ""
+        _add_opening(hit, hit["meeting_id"])
     return out
 
 

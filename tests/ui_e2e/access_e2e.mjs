@@ -64,13 +64,13 @@ try {
       // The bare address shows the interface and nothing from the data.
       await page.goto(BASE)
       await locked.waitFor()
-      await page.locator('.sidenav nav .navlink').nth(1).click()
+      await page.locator('.sidenav nav .navlink').nth(0).click()
       await page.waitForTimeout(500)
       assert.equal(await page.getByText('Weekly sync').count(), 0, `${lang}: data shown without the link`)
       await shot('1-without-link')
 
       await openWindow(page, BASE, codes.E2E_CODE_BROWSER)
-      await page.locator('.sidenav nav .navlink').nth(1).click()
+      await page.locator('.sidenav nav .navlink').nth(0).click()
       await page.locator('.hist-item', { hasText: 'Weekly sync' }).click()
       await page.waitForFunction(() => document.querySelector('audio')?.readyState >= 1)
       const source = await page.locator('audio').getAttribute('src')
@@ -84,7 +84,7 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll('.dl-menu a')].every((a) => a.getAttribute('href')))
       assert.equal((await download(() => links.nth(2).click())).subarray(0, 4).toString(), 'RIFF')
 
-      await page.locator('.sidenav nav .navlink').nth(3).click()
+      await page.locator('.sidenav nav .navlink').nth(2).click()
       const row = page.locator('.lib-row', { hasText: 'plan.txt' })
       await row.hover()
       await page.waitForFunction(() => document.querySelector('.lib-row a.lib-act')?.getAttribute('href'))
@@ -102,7 +102,7 @@ try {
       // A second tab of the same browser needs no new link.
       const second = await context.newPage()
       await second.goto(BASE)
-      await second.locator('.sidenav nav .navlink').nth(1).click()
+      await second.locator('.sidenav nav .navlink').nth(0).click()
       await second.locator('.hist-item', { hasText: 'Weekly sync' }).waitFor()
       assert.equal(await second.locator('[data-notice="locked"]').count(), 0)
       await second.close()

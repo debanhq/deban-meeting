@@ -3,7 +3,7 @@
 process.env.TZ = 'America/New_York'  // a zone with clock changes
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { byDay, dayGroups, dayKey, dayOf, dayRange, fromDay, listTitle, searchRange, sortMeetings, tally } from '../ui/src/days.js'
+import { byDay, dayGroups, dayKey, dayLabel, dayOf, dayRange, listTitle, onDay, searchRange, sortMeetings, tally } from '../ui/src/days.js'
 
 const at = (...parts) => new Date(...parts).getTime() / 1000
 const meeting = (id, started_at, more = {}) => ({ id, started_at, duration: 60, utterances: 1, ...more })
@@ -26,16 +26,21 @@ test('a day with a clock change is asked for whole', () => {
   }
 })
 
-test('the list starts at the chosen day and goes on, and a search looks at the same days', () => {
+test('a chosen day lists that day alone, and a search looks at the same', () => {
   const list = [meeting(1, at(2026, 0, 4, 9)), meeting(2, at(2026, 0, 5, 23, 59)), meeting(3, at(2026, 0, 6, 0, 0))]
-  const ids = (day, sort) => fromDay(list, day, sort).map((m) => m.id)
-  assert.deepEqual(ids(null, 'newest'), [1, 2, 3])  // today: all of them
-  assert.deepEqual(ids('2026-01-05', 'newest'), [1, 2])
-  assert.deepEqual(ids('2026-01-05', 'longest'), [1, 2])
-  assert.deepEqual(ids('2026-01-05', 'oldest'), [2, 3])
-  assert.deepEqual(searchRange(null, 'newest'), [null, null])
-  assert.deepEqual(searchRange('2026-01-05', 'newest'), [null, at(2026, 0, 6)])
-  assert.deepEqual(searchRange('2026-01-05', 'oldest'), [at(2026, 0, 5), null])
+  assert.deepEqual(onDay(list, null).map((m) => m.id), [1, 2, 3])
+  assert.deepEqual(onDay(list, '2026-01-05').map((m) => m.id), [2])
+  assert.deepEqual(searchRange(null), [null, null])
+  assert.deepEqual(searchRange('2026-01-05'), [at(2026, 0, 5), at(2026, 0, 6)])
+})
+
+test('a day is headed by its day alone, with the month when the calendar shows another', () => {
+  const now = new Date(2026, 11, 29)
+  assert.deepEqual(['zh', 'zh-Hant', 'ja', 'en'].map((lang) => dayLabel('2026-12-29', lang, '2026-12', now)),
+    ['29日 周二', '29日 週二', '29日(火)', 'Tue 29'])
+  assert.deepEqual(['zh', 'ja', 'en'].map((lang) => dayLabel('2026-11-30', lang, '2026-12', now)),
+    ['11月30日 周一', '11月30日(月)', 'Mon, Nov 30'])
+  assert.match(dayLabel('2025-12-31', 'zh', '2026-12', now), /^2025年12月31日/)
 })
 
 test('within days a starred meeting keeps its place; the other orders put it first', () => {
@@ -58,4 +63,8 @@ test('the list leaves the time out of a title that begins with it', () => {
   assert.equal(listTitle({ title: '会議 2026-12-29 10:00（正常終了せず）', title_by: '' }), '会議（正常終了せず）')
   assert.equal(listTitle({ title: '会议 2026-12-29 10:00', title_by: 'user' }), '会议 2026-12-29 10:00')
   assert.equal(listTitle({ title: '周会', title_by: '' }), '周会')
+  // Nobody named it: what it began with stands for the title, where anything was said.
+  assert.equal(listTitle({ title: '会议 2026-12-24 11:00', title_by: '', opening: '年底盘点提前' }), '年底盘点提前')
+  assert.equal(listTitle({ title: '会议 2026-12-24 11:00 (未正常结束)', title_by: '', opening: '年底盘点提前' }), '年底盘点提前 (未正常结束)')
+  assert.equal(listTitle({ title: '周会', title_by: '', opening: '年底盘点提前' }), '周会')
 })

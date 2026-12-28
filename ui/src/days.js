@@ -29,26 +29,30 @@ export function dayRange(key) {
 const LOCALES = { zh: 'zh-CN', 'zh-Hant': 'zh-TW', ja: 'ja-JP', en: 'en-US' }
 export const dateLocale = (lang) => LOCALES[lang] || 'en-US'
 
-export function dayLabel(key, lang, now = new Date()) {
+// The heading of a day: the day of the month and of the week. The month comes with it
+// only when it is not `month` (YYYY-MM, the one the calendar shows), and the year only
+// when it is not this one.
+export function dayLabel(key, lang, month = null, now = new Date()) {
   const [y, m, d] = key.split('-').map(Number)
-  return new Intl.DateTimeFormat(dateLocale(lang), {
-    ...(y === now.getFullYear() ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', weekday: 'short',
-  }).format(new Date(y, m - 1, d))
+  const date = new Date(y, m - 1, d)
+  const locale = dateLocale(lang)
+  const bare = month === key.slice(0, 7)
+  if (lang === 'zh' || lang === 'zh-Hant') {
+    const week = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date)
+    return `${y === now.getFullYear() ? '' : `${y}年`}${bare ? '' : `${m}月`}${d}日 ${week}`
+  }
+  if (lang === 'en' && bare) return `${new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(date)} ${d}`
+  return new Intl.DateTimeFormat(locale, {
+    ...(bare ? {} : { month: 'short', ...(y === now.getFullYear() ? {} : { year: 'numeric' }) }), day: 'numeric', weekday: 'short',
+  }).format(date)
 }
 
-// The list starts at the chosen day and goes on: back in time, or forward when the
-// oldest come first. With no day chosen it is today, and everything.
-export function fromDay(meetings, day, sort) {
-  if (!day) return meetings
-  return meetings.filter((m) => sort === 'oldest' ? dayOf(m.started_at) >= day : dayOf(m.started_at) <= day)
-}
+// A chosen day lists that day alone; with none chosen it is today, and everything
+// from today back.
+export const onDay = (meetings, day) => day ? meetings.filter((m) => dayOf(m.started_at) === day) : meetings
 
 // The same, as the range a search is confined to: [from, to), either end open.
-export function searchRange(day, sort) {
-  if (!day) return [null, null]
-  const [from, to] = dayRange(day)
-  return sort === 'oldest' ? [from, null] : [null, to]
-}
+export const searchRange = (day) => day ? dayRange(day) : [null, null]
 
 // How many meetings, and their minutes, among those `match` takes.
 export function tally(meetings, match) {
@@ -72,10 +76,14 @@ export function sortMeetings(list, sort) {
 }
 
 // A title that starts with the time, or is only the time, is shown in the list
-// without it: the row and its day already say when.
+// without it: the row and its day already say when. A meeting nobody has named is
+// shown by what it began with (`opening`), where anything was said.
 const DEFAULT_TITLE = /^(会议|會議|会議|Meeting) \d{4}-\d{2}-\d{2} \d{2}:\d{2}(?= |（|$)/
 export function listTitle(m) {
   const title = String(m.title || '')
   if (m.title_by === 'auto') return title.replace(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} /, '')
-  return m.title_by ? title : title.replace(DEFAULT_TITLE, '$1')
+  if (m.title_by) return title
+  const unnamed = !title || DEFAULT_TITLE.test(title)
+  if (unnamed && m.opening) return m.opening + title.replace(DEFAULT_TITLE, '')
+  return title.replace(DEFAULT_TITLE, '$1')
 }

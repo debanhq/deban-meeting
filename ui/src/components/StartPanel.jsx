@@ -153,8 +153,8 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
       {icon}{count ? <span className="count">{count}</span> : null}
     </button>
   )
-  const onOff = (label, checked, change, disabled) => (
-    <div className="pop-row" title={disabled ? T('aiUnavailable') : undefined}>
+  const onOff = (label, checked, change, disabled, cls) => (
+    <div className={'pop-row' + (cls ? ' ' + cls : '')} title={disabled ? T('aiUnavailable') : undefined}>
       <span>{label}</span>
       <label className="switch">
         <input type="checkbox" aria-label={label} checked={checked} disabled={disabled} onChange={(e) => change(e.target.checked)} />
@@ -272,7 +272,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
       )}
       {open === 'sound' && (
         <div className="opt-pop" role="group" aria-label={T('recordThis')}>
-          {onOff(T('recordThis'), record, saveRecordDefault)}
+          {onOff(T('recordThis'), record, saveRecordDefault, false, 'meeting-record-row')}
           {onOff(T('micEnabled'), mic, setMic)}
         </div>
       )}

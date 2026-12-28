@@ -2,7 +2,7 @@ import { Fragment } from 'react'
 import { isImeKey } from '../keyboard.js'
 import { T } from '../i18n.js'
 import { IcEdit, IcWave, IcX } from './Icons.jsx'
-import { byDay, dateLocale, dayGroups, dayLabel, fromDay, listTitle, sortMeetings } from '../days.js'
+import { byDay, dateLocale, dayGroups, dayLabel, listTitle, onDay, sortMeetings } from '../days.js'
 
 export function fmtDur(sec) {
   const m = Math.round((sec || 0) / 60)
@@ -40,10 +40,7 @@ function MeetingRow({ m, when, on, onOpen, onStar, onRename, onDelete }) {
     <button className={cls} title={T(name)} aria-label={T(name)} onClick={(e) => { e.stopPropagation(); run(m) }}>{icon}</button>
   )
   return (
-    <Row m={m} when={when} on={on} onOpen={onOpen} sub={<>
-      {m.participants?.length ? <div className="s">{m.participants.join('、')}</div> : null}
-      {m.opening ? <div className="opening">{m.opening}</div> : null}
-    </>}>
+    <Row m={m} when={when} on={on} onOpen={onOpen} sub={m.participants?.length ? <div className="s">{m.participants.join('、')}</div> : null}>
       <em title={[`${m.utterances}${T('utt')}`, people].filter(Boolean).join(' · ')}>
         {m.responds ? <span className="responds">🔴{m.responds}</span> : null}
         {m.has_audio ? <span className="s-mic"><IcWave size={11} /></span> : null}
@@ -58,15 +55,17 @@ function MeetingRow({ m, when, on, onOpen, onStar, onRename, onDelete }) {
   )
 }
 
-export function DayHead({ day, lang }) {
-  return <div className="hist-day">{dayLabel(day, lang)}</div>
+export function DayHead({ day, lang, month }) {
+  return <div className="hist-day">{dayLabel(day, lang, month)}</div>
 }
 
 // Meetings as /api/history lists them, in one of its orders, day by day in the two by
-// time, from the chosen `day` (a key from days.js) on. Everything it shows and does
-// comes in as props, so any page can hold it.
-export default function DayList({ meetings, sort = 'newest', day = null, lang, selectedId, onOpen, onStar, onRename, onDelete }) {
-  const sorted = sortMeetings(fromDay(meetings, day, sort), sort)
+// time; with `day` (a key from days.js), that day's alone. `month` is the one the
+// calendar shows. Everything it shows and does comes in as props, so any page can hold it.
+export default function DayList({ meetings, sort = 'newest', day = null, month = null, lang, selectedId, onOpen, onStar, onRename, onDelete }) {
+  const sorted = sortMeetings(onDay(meetings, day), sort)
+  // A chosen day with nothing in it still says which it is.
+  if (day && !sorted.length) return <DayHead day={day} lang={lang} month={month} />
   const row = (m, when) => <MeetingRow key={m.id} m={m} when={when} on={selectedId === m.id} onOpen={onOpen}
                                        onStar={onStar} onRename={onRename} onDelete={onDelete} />
   if (!byDay(sort)) {
@@ -74,6 +73,6 @@ export default function DayList({ meetings, sort = 'newest', day = null, lang, s
     return <>{sorted.map((m) => row(m, `${date.format(new Date(m.started_at * 1000))} ${clockOf(m.started_at, lang)}`))}</>
   }
   return <>{dayGroups(sorted).map((g) => (
-    <Fragment key={g.day}><DayHead day={g.day} lang={lang} />{g.meetings.map((m) => row(m, clockOf(m.started_at, lang)))}</Fragment>
+    <Fragment key={g.day}><DayHead day={g.day} lang={lang} month={month} />{g.meetings.map((m) => row(m, clockOf(m.started_at, lang)))}</Fragment>
   ))}</>
 }

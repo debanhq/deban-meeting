@@ -214,6 +214,14 @@ print(json.dumps([[m.get("opening"), m["title_by"]] for m in client.get("/api/hi
 """)
         self.assertEqual(out, [["下季度的预算还没定下来，需要…", ""], ["", ""], [None, "auto"], [None, "user"]])
 
+    def test_a_meeting_of_greetings_alone_is_shown_by_the_first(self):
+        out = self.run_app("""
+mid = stored("会议 2026-01-05 10:00", said=["大家好。", "好的。"])
+shown = client.get("/api/history").json()[0]["opening"], client.get(f"/api/meeting/{mid}").json()["meeting"]["opening"]
+print(json.dumps([*shown, client.get("/api/search", params={"q": "大家好"}).json()[0]["opening"], titles.opening(mid)], ensure_ascii=False))
+""")
+        self.assertEqual(out, ["大家好", "大家好", "大家好", ""])
+
 
 class SearchWithinDaysTests(Case):
     def test_every_part_of_the_search_is_confined_before_its_limit(self):

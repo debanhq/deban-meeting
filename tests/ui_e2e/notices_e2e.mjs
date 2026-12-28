@@ -245,7 +245,7 @@ try {
       await page.locator('.modal button.primary, .modal button.danger').first().click()
       await shows('.toast', T.summaryFailedToast)
       await shot('8-ended-summary-failed')
-      await page.locator('.navlink').nth(1).click()
+      await page.locator('.navlink').nth(0).click()  // the calendar page
       await page.locator('.hist-item').filter({ hasNotText: 'old meeting' }).first().click()
       await shows('[data-notice="summary-failed"]', T.summaryReason_rejected)
       await shows('[data-notice="summary-failed"]', T.transcriptUnaffected)  // not recorded, the default
@@ -257,6 +257,7 @@ try {
       await shot('10-history-summary-made')
 
       // An old alert with a reply that never came.
+      await page.locator('.navlink').nth(0).click()
       await page.locator('.hist-item').filter({ hasText: 'old meeting' }).click()
       await page.locator('.mini-iv.hist .h').click()
       await page.locator('.mini-iv.hist .segctl button').first().click()
@@ -295,7 +296,7 @@ try {
       await test('refuse?on=0')
       await page.locator('[data-notice="unsaved"]').waitFor({ state: 'detached', timeout: 15000 })
       // Its summary lacks those lines: incomplete, not "not made" and not "unaffected".
-      await page.locator('.navlink').nth(1).click()
+      await page.locator('.navlink').nth(0).click()  // the calendar page
       await page.locator('.hist-item').filter({ hasNotText: 'old meeting' }).first().click()
       await shows('[data-notice="summary-failed"]', T.summaryIncompleteTitle)
       await shows('[data-notice="summary-failed"]', T.summaryReason_unsaved)

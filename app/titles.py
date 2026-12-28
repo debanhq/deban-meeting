@@ -78,12 +78,17 @@ def first_words(lines):
     return ""
 
 
-def opening(meeting_id):
-    """The first words of a meeting's captions, or "". Its first lines only: a meeting
-    that has said nothing by then goes without."""
+def opening(meeting_id, any_line=False):
+    """The first words of a meeting's captions, or "". Its first lines only. With
+    `any_line`, a meeting of greetings and short answers alone gives its first of those."""
     rows = db.query("SELECT text, corrected_text FROM utterances WHERE meeting_id=? ORDER BY id LIMIT 30",
                     (meeting_id,))
-    return first_words(r["corrected_text"] or r["text"] for r in rows)
+    lines = [" ".join(str(r["corrected_text"] or r["text"] or "").split()) for r in rows]
+    found = first_words(lines)
+    if not found and any_line:
+        found = next((_cut(line.strip(_EDGES)) for line in lines
+                      if line.strip(_EDGES) and line not in HALLUCINATIONS and not _NOT_SAID.search(line)), "")
+    return found
 
 
 def local(meeting_id, when, default, suffix=""):

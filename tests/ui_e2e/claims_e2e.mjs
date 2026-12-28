@@ -64,7 +64,7 @@ try {
   const nav = (name) => page.locator('.navlink', { hasText: name }).click()
 
   // --- History: replay, edit, split, notes, search -------------------------
-  await nav('History')
+  await nav('Meetings')
   await page.locator('.hist-item', { hasText: 'Planning' }).click()
   const line = (text) => page.locator('.cap', { hasText: text })
   const audio = () => page.locator('.audio-dock audio').evaluate((a) => ({ time: a.currentTime, paused: a.paused }))
@@ -98,18 +98,21 @@ try {
   await until(async () => (await get('/meeting/1/memo')).memo, (m) => m === '宿題を確認する', 'note not saved')
   step('a note is saved as it is typed')
 
+  await nav('Meetings')  // back from the meeting to the calendar page
   await page.locator('.searchwrap input').fill('直した')
   await page.locator('.hist-item', { hasText: 'Planning' }).first().waitFor()
   await page.locator('.searchwrap input').fill('')
   step('search finds the edited words')
 
   // --- Start panel: materials, priority, carrying a meeting forward ---------
-  await nav('Live')
+  await nav('Meetings')
   await page.locator('.start-btn').waitFor()
+  await page.locator('.opt[data-option="people"]').click()
   await page.getByRole('button', { name: 'Pick previous meeting' }).click()
   await page.locator('.pick-drawer .drawer-body').getByText('Planning', { exact: true }).click()
+  await page.locator('.opt-pop .ctx-chip', { hasText: 'Sato' }).waitFor()
+  await page.locator('.opt[data-option="docs"]').click()
   await page.locator('.ctx-chip', { hasText: 'Budget notes.txt' }).waitFor()
-  await page.locator('.ctx-chip', { hasText: 'Sato' }).waitFor()
   step('picking the previous meeting brings its participant and its document')
 
   const second = join(dir, 'Agenda.txt')

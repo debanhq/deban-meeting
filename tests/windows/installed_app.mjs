@@ -106,7 +106,7 @@ try {
   }
   const saved = (path) => until(() => statSync(path).size, (n) => n > 0, `${path} was not written`)
 
-  await nav('History')
+  await nav('Meetings')
   await page.locator('.hist-item', { hasText: 'Planning' }).click()
   // The menu's links get their signed address just after it opens, and a click before
   // that does nothing. A person is slower than that; this script is not.

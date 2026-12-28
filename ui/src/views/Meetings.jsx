@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react'
 import { T, getUiLang } from '../i18n.js'
 import { api, post, del } from '../api.js'
 import { modal } from '../components/Modal.jsx'
-import MonthCalendar from '../components/MonthCalendar.jsx'
+import MonthCalendar, { thisMonth } from '../components/MonthCalendar.jsx'
 import DayList, { Row, clockOf } from '../components/DayList.jsx'
 import StartPanel from '../components/StartPanel.jsx'
 import PillSelect from '../components/PillSelect.jsx'
 import { IcSearch, IcSort } from '../components/Icons.jsx'
-import { dateLocale, fromDay, searchRange } from '../days.js'
+import { dateLocale, dayKey, searchRange } from '../days.js'
 import History from './History.jsx'
 
 // The page the window opens on: the calendar and the record button beside the meetings,
@@ -20,8 +20,8 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
   const [q, setQ] = useState('')
   const [hits, setHits] = useState(null)
   const [sort, setSort] = useState('newest')
-  const [day, setDay] = useState(null)  // the day the list starts at; null: today
-  const [calendar, setCalendar] = useState(0)  // a new one shows this month again
+  const [day, setDay] = useState(null)  // the one day listed; null: everything up to today
+  const [month, setMonth] = useState(thisMonth)  // the calendar's
   const lang = getUiLang()
 
   const reload = () => {
@@ -34,11 +34,11 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
   useEffect(() => {
     if (!q.trim()) { setHits(null); return }
     let current = true  // an answer for another day or other words is dropped
-    const [from, to] = searchRange(day, sort)
+    const [from, to] = searchRange(day)
     const within = (from === null ? '' : `&from=${from}`) + (to === null ? '' : `&to=${to}`)
     const t = setTimeout(() => api(`/search?q=${encodeURIComponent(q)}${within}`).then((r) => { if (current) setHits(r) }), 300)
     return () => { current = false; clearTimeout(t) }
-  }, [q, day, sort === 'oldest', histTick])
+  }, [q, day, histTick])
 
   const starMtg = async (m) => {
     await post(`/meeting/${m.id}/star`, { starred: !m.starred })
@@ -57,7 +57,7 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
   // Whatever day is being looked at, a meeting recorded is one of today.
   const start = (options) => {
     setDay(null)
-    setCalendar((n) => n + 1)
+    setMonth(thisMonth())
     return ctl.start(options)
   }
 
@@ -81,10 +81,10 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
             {sel ? null : navButton}
             <div className="searchwrap">
               <IcSearch size={15} />
-              <input placeholder={T('searchPh')} aria-label={T('searchPh')} value={q} onChange={(e) => setQ(e.target.value)} />
+              <input aria-label={T('searchPh')} value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
           </div>
-          <MonthCalendar key={calendar} lang={lang} meetings={list} selected={day} onSelect={setDay} />
+          <MonthCalendar lang={lang} meetings={list} month={month} onMonth={setMonth} selected={day} onSelect={setDay} />
           {mode === 'idle'
             ? <StartPanel onStart={start} starting={ctl.starting} llmOn={llmOn} llmError={llmError} llmLocal={llmLocal} aiPending={aiPending} />
             : <button type="button" className="back-live" onClick={onShowLive}><span className={'rec-dot' + (paused ? ' off' : '')} />{T(paused ? 'paused' : 'listening')}</button>}
@@ -101,9 +101,9 @@ export default function Meetings({ mode, paused, histTick, openId, onOpened, hom
                  when={`${date.format(new Date(h.started_at * 1000))} ${clockOf(h.started_at, lang)}`}
                  sub={h.snippet ? <div className="s">{h.snippet}</div> : null} />
           ))}
-          {hits === null && <DayList meetings={list} sort={sort} day={day} lang={lang} onOpen={setSel}
+          {hits === null && <DayList meetings={list} sort={sort} day={day} month={dayKey(month).slice(0, 7)} lang={lang} onOpen={setSel}
                                      onStar={starMtg} onRename={renameMtg} onDelete={deleteMtg} />}
-          {hits === null && !fromDay(list, day, sort).length && <div className="empty">{T(loaded ? 'noMeetings' : loaded === false ? 'historyFailed' : 'historyLoading')}</div>}
+          {hits === null && !list.length && <div className="empty">{T(loaded ? 'noMeetings' : loaded === false ? 'historyFailed' : 'historyLoading')}</div>}
         </div>
       </div>
     </>

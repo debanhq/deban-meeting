@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { appName } from './appName.js'
 import { isImeKey } from './keyboard.js'
 import { T, getUiLang, onLangChange, setPanelLang } from './i18n.js'
@@ -44,6 +44,20 @@ function IvDock({ children, resetKey }) {
   const [pos, setPos] = useState(null)
   const drag = useRef(null)
   useEffect(() => { setPos(null) }, [resetKey])
+  // Under the meeting's bar wherever that is, so that it never lies over End: notices
+  // above push the bar down. Looked at again whenever the window draws or changes size.
+  const [below, setBelow] = useState(null)
+  const [, setSize] = useState(0)
+  useEffect(() => {
+    const resized = () => setSize((n) => n + 1)
+    window.addEventListener('resize', resized)
+    return () => window.removeEventListener('resize', resized)
+  }, [])
+  useLayoutEffect(() => {
+    const bar = document.querySelector('.live-bar')
+    const y = bar ? Math.round(bar.getBoundingClientRect().bottom) + 8 : null
+    if (y !== below) setBelow(y)
+  })
   const onDown = (e) => {
     if (!e.target.closest('.iv-card .head') || e.target.closest('.x, .lang-toggle')) return
     const box = e.currentTarget.getBoundingClientRect()
@@ -57,7 +71,8 @@ function IvDock({ children, resetKey }) {
     e.preventDefault()
   }
   return (
-    <div className={'iv-dock' + (pos ? ' moved' : '')} style={pos ? { left: pos.x, top: pos.y, right: 'auto', maxHeight: `calc(100vh - ${pos.y + 16}px)` } : undefined} onMouseDown={onDown}>
+    <div className={'iv-dock' + (pos ? ' moved' : '')} style={pos ? { left: pos.x, top: pos.y, right: 'auto', maxHeight: `calc(100vh - ${pos.y + 16}px)` }
+      : below !== null ? { top: below, maxHeight: `calc(100vh - ${below + 16}px)` } : undefined} onMouseDown={onDown}>
       {children}
     </div>
   )

@@ -256,6 +256,7 @@ try {
   await page.screenshot({ path: join(out, 'card-over-settings.png') })
   await page.locator('.settings-dialog .drawer-x').click()
   assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), true)
+  await page.locator('.opt[data-option="sound"]').click()
   await followsTheApp(page.locator('.meeting-record-row input[type=checkbox]'))   // on the start page behind the card
   assert.equal(await statusOf(waiting.request), 'waiting')
 
@@ -316,11 +317,11 @@ try {
   await say('say')
   await call('/api/meeting/end', { method: 'POST' })
   await page.reload()
-  await page.locator('button.navlink', { hasText: '历史' }).click()
+  await page.locator('button.navlink', { hasText: '会议' }).click()
   await page.locator('.hist-item').first().click()
   await page.locator('.spk-chip').first().waitFor()
   const overlays = [
-    ['a confirm dialog', () => page.locator('.hist-item span[title="删除"]').first().dispatchEvent('click'), '.modal .m-btns'],  // the ✕ shows on hover only
+    ['a confirm dialog', () => page.locator('.hist-item button[title="删除"]').first().dispatchEvent('click'), '.modal .m-btns'],  // the ✕ shows on hover only
     ['the speaker panel', () => page.locator('.spk-chip').first().click(), '.spk-sheet'],
   ]
   const coveredByEach = async (kind, untouched) => {
@@ -573,7 +574,7 @@ try {
   await until('offered only once it has stayed', async () => (await computer.locator('button').count()) === 0)
   await call('/api/meeting/end', { method: 'POST' })
   await until('gone with the meeting', async () => (await mac.locator('[data-notice="microphone-sound"], [data-notice="computer-sound"]').count()) === 0)
-  await mac.locator('.sidenav nav .navlink').nth(1).click()
+  await mac.locator('.sidenav nav .navlink').nth(0).click()
   await mac.locator('.hist-item [data-missing="computer"]').first().waitFor()
   await mac.locator('.hist-item [data-missing="microphone"]').first().waitFor()
   // Someone who never gave screen recording is not offered it.
@@ -593,7 +594,7 @@ try {
   // Started in the window while macOS has not been answered: it waits, and says so.
   await mac.locator('.sidenav nav .navlink').nth(0).click()
   await mac.evaluate(() => { window.__hold = true })
-  await mac.getByRole('button', { name: '开始会议' }).last().click()
+  await mac.getByRole('button', { name: '录会议' }).click()
   const asking = mac.locator('[data-notice="asking-sound"]')
   for (let i = 0; i < 8 && !(await asking.count()); i++) {
     await pause(600)

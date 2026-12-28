@@ -74,8 +74,10 @@ try {
       await dialog('ai').locator('button.ghost').click()
       await page.locator('.start-btn').waitFor()
       // New installation: saving recordings is off.
+      await page.locator('.opt[data-option="sound"]').click()
       assert.equal(await page.locator('.meeting-record-row input').isChecked(), false)
       await shot('2-start-panel-recording-off')
+      await page.locator('.opt[data-option="sound"]').click()
 
       await page.locator('.start-btn').click()
       await dialog('ai').waitFor()
@@ -152,7 +154,7 @@ try {
       assert.equal(await dialog('ai').count(), 0)
       await settings.locator('.drawer-x').click()
 
-      await page.locator('.sidenav nav .navlink').nth(2).click()
+      await page.locator('.sidenav nav .navlink').nth(1).click()
       await page.locator('[data-action="forget-my-voice"]').waitFor()
       await shot('8-people')
 

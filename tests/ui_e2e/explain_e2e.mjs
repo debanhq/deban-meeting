@@ -109,8 +109,8 @@ try {
         await page.waitForTimeout(200)
       }
       assert.ok(meeting, `${name}: meeting was not archived`)
-      await page.locator('.sidenav nav .navlink').nth(1).click()
-      await page.getByText(meeting.title).first().click()
+      await page.locator('.sidenav nav .navlink').nth(0).click()
+      await page.locator('.hist-item').first().click()  // the only meeting
       await page.locator('.ref-point').first().waitFor()
       assert.equal(await page.locator('.ref-point .native').count(), explained ? 2 : 0, name)
       await page.locator('.ref-point').first().scrollIntoViewIfNeeded()

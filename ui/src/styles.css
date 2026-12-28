@@ -1277,7 +1277,7 @@ button.opt.open { background: var(--accent-soft); border-color: var(--accent); o
 .hist-item .acts button:hover { background: var(--surface2); color: var(--text); }
 .hist-item .acts .star-on { color: var(--amber); }
 
-.icon-btn { display: grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; color: var(--accent-strong); }
+.icon-btn, .dl-menu-wrap > button.icon-btn { display: grid; place-items: center; width: 34px; height: 34px; flex: none; padding: 0; color: var(--accent-strong); }
 .detail-head { align-items: center; gap: 8px; }
 .detail-head .dh-title { display: flex; flex-direction: column; min-width: 0; margin-right: 4px; }
 .detail-head .dh-title h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1312,6 +1312,7 @@ button.meter.mic-toggle:not(.on) svg { text-decoration: line-through; }
   .col-title.live-bar { gap: 7px; padding: 8px 10px; }
   .meter i { width: 30px; }
   .detail-head .series-chip { display: none; }
+  .iv-dock > .iv-card { flex: 1; }
 }
 @media (max-width: 559px) {
   .meetings { flex-direction: column; overflow-y: auto; }
