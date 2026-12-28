@@ -160,34 +160,40 @@ test('the speaker question says what agreeing will download, and only when there
 })
 
 
-test('with no meeting language found it is chosen before anything else, and saved', async () => {
-  const chosen = MEETING_LANGUAGES.find((c) => c.name === '繁體中文')
-  const it = io({ ...fresh, language: true }, { language: chosen, ai: yes, voiceprint: yes, recording: yes })
+const asking = { recording_notice: true, voiceprint: 'granted', ai: null, language: { selected: 'zh' } }
+
+test('the first time, the recording question brings the meeting language, and it is saved before anything starts', async () => {
+  const it = io(asking, { recording: { ok: true, language: 'ja' } })
   assert.equal(await confirmBeforeStart(it), true)
-  assert.deepEqual(it.log.filter((e) => e[0] === 'ask').map((e) => e[1]), ['language', 'ai', 'voiceprint', 'recording'])
-  assert.deepEqual(it.log.find((e) => e[1] === '/settings'), ['post', '/settings', { src_lang: 'zh', out_lang: 'zh-Hant' }])
+  assert.deepEqual(it.log, [['ask', 'recording'], ['post', '/settings', { src_lang: 'ja' }]])
 })
 
-test('a language question left unanswered starts nothing and saves nothing', async () => {
-  for (const answer of [null, { ok: false }]) {
-    for (const start of [(it) => confirmBeforeStart(it), (it) => answerStart(it, 'r1')]) {
-      const it = io({ ...fresh, language: true }, { language: answer, recording: yes, 'connector-start': yes })
-      await start(it)
-      assert.deepEqual(it.log.filter((e) => e[0] === 'ask').map((e) => e[1]), ['language'])
-      assert.ok(!it.log.some((e) => e[1] === '/settings' || String(e[1]).endsWith('/confirm')))
-    }
+test('saying no, or choosing no language, starts nothing and saves nothing', async () => {
+  for (const answer of [null, { ok: false, language: 'ja' }, { ok: true, language: '' }]) {
+    const it = io({ ...asking, language: { selected: '' } }, { recording: answer, 'connector-start': answer })
+    assert.equal(await confirmBeforeStart(it), false)
+    await answerStart(it, 'r1')
+    assert.ok(!it.log.some((e) => e[1] === '/settings' || String(e[1]).endsWith('/confirm')))
   }
 })
 
-test('a connected app’s request asks for the language first, too', async () => {
-  const it = io({ recording_notice: false, voiceprint: 'granted', ai: null, language: true },
-    { language: MEETING_LANGUAGES[0], 'connector-start': yes })
-  await answerStart(it, 'r1')
-  assert.deepEqual(it.log.map((e) => e[1]), ['language', '/settings', 'connector-start', '/connector/start/r1/confirm'])
+test('the question is shown for the language where the reminder is off', async () => {
+  const it = io({ ...asking, recording_notice: false }, { recording: { ok: true, language: 'en' } })
+  assert.equal(await confirmBeforeStart(it), true)
+  assert.deepEqual(it.log.map((e) => e[1]), ['recording', '/settings'])
 })
 
-test('the languages offered are the four, each in its own name, and the title is in all four', () => {
-  assert.deepEqual(MEETING_LANGUAGES.map((c) => [c.name, c.src_lang, c.out_lang]),
-    [['English', 'en', 'en'], ['日本語', 'ja', 'ja'], ['简体中文', 'zh', 'zh'], ['繁體中文', 'zh', 'zh-Hant']])
-  for (const code of ['en', 'ja', 'zh', 'zh-Hant']) assert.ok(CONSENT_STRINGS[code].meetingLangTitle, code)
+test('a connected app’s request asks for the language in its card, unless it said one', async () => {
+  const it = io(asking, { 'connector-start': { ok: true, language: 'en' } })
+  await answerStart(it, 'r1')
+  assert.deepEqual(it.log.map((e) => e[1]), ['connector-start', '/settings', '/connector/start/r1/confirm'])
+  const said = io(asking, { 'connector-start': { ok: true } })
+  await answerStart(said, 'r2', 'ja')
+  assert.deepEqual(said.log.map((e) => e[1]), ['connector-start', '/connector/start/r2/confirm'])
+})
+
+test('three languages, named in all four interface languages', () => {
+  assert.deepEqual(MEETING_LANGUAGES.map((l) => l.value), ['ja', 'zh', 'en'])
+  const source = readFileSync(new URL('../ui/src/i18n.js', import.meta.url), 'utf8')
+  for (const l of MEETING_LANGUAGES) assert.equal(source.split(`${l.key}: `).length, 4, l.key)  // zh-Hant is converted from zh
 })

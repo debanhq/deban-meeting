@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 import numpy as np
@@ -132,7 +132,8 @@ def _consent_state():
     if connection is not None and pipeline.llm.notice_pending:
         pending = {**consent.ai_service(connection.provider, connection.base_url),
                    "provider": connection.provider, "base_url": connection.base_url}
-    return {"language": config.language_unchosen(),  # asked for in the window before the first meeting
+    ask = config.language_to_ask()  # asked with the recording question, on a new installation's first
+    return {"language": None if ask is None else {"selected": ask},
             "recording_notice": consent.recording_notice_needed(),
             "voiceprint": consent.voiceprint_status(), "ai": pending,
             "voice_model_missing": models.needs_fetch(models.ECAPA)}
@@ -329,6 +330,9 @@ class StartIn(BaseModel):
     prev_meeting_id: int | None = None
     # True once the user has confirmed, for this meeting, that everyone agreed.
     consent: bool = False
+    # What this meeting is held in, where whoever starts it says so: saved as the choice
+    # only if the meeting does start.
+    meeting_language: Literal["ja", "zh", "en"] | None = None
 
 
 @app.post("/api/meeting/start")
@@ -343,10 +347,30 @@ def meeting_start(s: StartIn):
     # The only way to start capture, so the confirmation is enforced here too.
     if not s.consent and consent.recording_notice_needed():
         return {"error": "consent_required"}
-    if config.language_unchosen():
+    if not s.meeting_language and config.language_unchosen():
         return {"error": "language_required"}
     if not pipeline.can_record:
         return {"error": "not_ready"}
+    put_back = None
+    if s.meeting_language:
+        if pipeline.state != "idle" or pipeline.quitting:  # not under a meeting that is going on
+            return {"error": "busy"}
+        try:
+            put_back = config.keep_meeting_language(s.meeting_language)
+        except OSError:
+            return {"error": "not_saved"}
+    started = {}
+    try:
+        started = _start_meeting(s)
+    finally:
+        if put_back:
+            if "meeting_id" not in started:
+                put_back()
+            _tell_settings(config.load())
+    return started
+
+
+def _start_meeting(s: StartIn):
     try:
         mid = pipeline.start_meeting(s.max_spk, s.context_ids, s.role, s.brief,
                                      s.participants, s.record, s.unknown, s.translate,
@@ -1507,13 +1531,19 @@ def settings_post(patch: dict):
     patch.pop("agent_access", None)  # its own route, below
     with pipeline.lock:
         if pipeline.state != "idle":
-            patch = {key: value for key, value in patch.items() if key in ("ui_lang", "window_lang")}
+            # The meeting's language can be put right while it goes on: what is said from then on
+            # is recognized in it.
+            patch = {key: value for key, value in patch.items() if key in ("ui_lang", "window_lang", "src_lang")}
         cfg = dict(config.update(patch))
     if "ui_lang" in patch or "window_lang" in patch:
         pipeline.tell_shell()  # the menu bar changes its language with the window
+    _tell_settings(cfg)
+    return cfg
+
+
+def _tell_settings(cfg):
     bus.publish({"type": "settings", **{k: cfg[k] for k in
                  ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
-    return cfg
 
 
 @app.get("/api/agent-access")

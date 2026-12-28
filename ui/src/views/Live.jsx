@@ -17,6 +17,7 @@ import { meetingSeconds } from '../pauseLines.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
+import MeetingLanguage from '../components/MeetingLanguage.jsx'
 import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay, IcLock, IcUnlock } from '../components/Icons.jsx'
 
 export function nextAnonNo(anons) {
@@ -231,6 +232,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
           <IcMic size={15} /><i style={loud('microphone')} />
         </button>
         <span className="meter" role="img" title={T('sysLevel')} aria-label={T('sysLevel')}><IcVolume size={15} /><i style={loud('computer')} /></span>
+        <MeetingLanguage />
         <div className="lh-title">
           {titleEdit !== null
             ? <input className="title-edit" autoFocus value={titleEdit} maxLength={40} aria-label={T('mtgName')}

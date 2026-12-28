@@ -34,8 +34,9 @@ server.settings_post({"window_lang": "fr"})
 out["unknown"] = config.get("window_lang")
 src = config.get("src_lang")
 server.pipeline.state = "recording"
-server.settings_post({"window_lang": "en", "src_lang": "zh" if src != "zh" else "ja"})
-out["meeting"] = [config.get("window_lang"), config.get("src_lang") == src]
+kept = config.get("record_audio")
+server.settings_post({"window_lang": "en", "src_lang": "zh" if src != "zh" else "ja", "record_audio": not kept})
+out["meeting"] = [config.get("window_lang"), config.get("src_lang") != src, config.get("record_audio") == kept]
 server.pipeline.state = "idle"
 print(json.dumps(out))
 """
@@ -48,7 +49,7 @@ class WindowLanguageTests(unittest.TestCase):
         self.assertEqual(out["spoken"], ["", "ja", "ja", "ja", ""])
         self.assertEqual(out["chosen"], ["zh", "zh", "zh", "zh", "zh"])
         self.assertEqual(out["unknown"], "ja")
-        self.assertEqual(out["meeting"], ["en", True])
+        self.assertEqual(out["meeting"], ["en", True, True])  # the meeting's language can be put right
 
 
 if __name__ == "__main__":

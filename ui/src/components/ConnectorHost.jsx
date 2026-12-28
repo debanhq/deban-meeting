@@ -15,6 +15,7 @@ import { answerAway, answerPair, answerStart, answerStill, leftBehind } from '..
 import { answerSoundQuestions, macBridge } from '../macShell.js'
 import { connectorText } from '../connectorStrings.js'
 import { MEETING_LANGUAGES } from '../consentFlow.js'
+import { LanguagePick } from './Modal.jsx'
 
 const CT = (key, ...args) => connectorText(getUiLang(), key, ...args)
 
@@ -35,14 +36,17 @@ function covered(card) {
 }
 
 function words(kind, data) {
-  if (kind === 'language') return { title: T('meetingLangTitle'), body: [], choices: MEETING_LANGUAGES }
   if (kind === 'connector-pair') {
     // The plugin's own copy also lets it read the meetings it started before.
     const allows = CT(data.own ? 'conPairAllowsOwn' : 'conPairAllows')
     return { title: CT('conPairTitle'), body: [CT('conPairBody'), ...(data.replaces ? [CT('conPairReplaces'), allows] : [allows, CT('conPairWarn')])], code: data.code, no: CT('conDeny'), ok: CT('conAllow') }
   }
   if (kind === 'connector-start') {
-    return { title: T('consentRecTitle'), body: [CT('conStartNote')], no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }
+    const languages = data?.language && {
+      label: T('langSrc'), selected: data.language.selected,
+      options: MEETING_LANGUAGES.map((l) => ({ value: l.value, label: T(l.key) })),
+    }
+    return { title: T('consentRecTitle'), body: [CT('conStartNote')], languages, no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }
   }
   if (kind === 'voiceprint') {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), ...(data?.download ? [T('consentVpDownload')] : []), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }
@@ -74,6 +78,7 @@ export default function ConnectorHost() {
   const card = useRef(null)
   const safe = useRef(null)
   const [armedFor, setArmedFor] = useState(null)  // the dialog whose buttons work
+  const [picked, setPicked] = useState('')  // the meeting's language, where the card asks for it
   const armed = !!dialog && armedFor === dialog
 
   const close = useCallback((answer) => {
@@ -99,6 +104,7 @@ export default function ConnectorHost() {
     const ask = (kind, data) => new Promise((resolve) => {
       if (handling.current === 'gone') return resolve(null)
       open.current = resolve
+      setPicked(data?.language?.selected || '')
       // What the card about a meeting already ended is to know of it comes with the notice.
       setDialog({ kind, data: kind === 'unattended_ended' ? { off: !!state.ended_off } : data })
     })
@@ -125,7 +131,7 @@ export default function ConnectorHost() {
       post: (path, body) => handling.current === 'gone' ? null : post(path, body, { quiet: true }),
     }
     try {
-      if (state.start) await answerStart(io, state.start.id)
+      if (state.start) await answerStart(io, state.start.id, state.start.meeting_language)
       else if (state.pair) await answerPair(io, state.pair)
       else if (state.still) await answerStill(io, state.still)
       else await answerAway(io, state.away)
@@ -210,10 +216,11 @@ export default function ConnectorHost() {
           {i === 0 && w.code && <p className="connector-code">{w.code}</p>}
         </Fragment>
       ))}
+      {w.languages && <LanguagePick {...w.languages} picked={picked} onPick={setPicked} disabled={!armed} />}
       <div className="connector-btns">
-        {w.choices?.map((c) => <button key={c.name} lang={c.lang} disabled={!armed} onClick={() => close(c)}>{c.name}</button>)}
         {w.no && <button className="primary" ref={safe} disabled={!armed} onClick={() => close({ ok: false })}>{w.no}</button>}
-        {w.ok && <button className={w.no ? 'answer-yes' : 'primary answer-yes'} disabled={!armed} onClick={() => close({ ok: true })}>{w.ok}</button>}
+        <button className={w.no ? 'answer-yes' : 'primary answer-yes'} disabled={!armed || (!!w.languages && !picked)}
+                onClick={() => close({ ok: true, language: picked })}>{w.ok}</button>
         {w.stop && <button className="ghost answer-stop" disabled={!armed} onClick={() => close({ ok: false, disconnect: true })}>{w.stop}</button>}
       </div>
     </div>

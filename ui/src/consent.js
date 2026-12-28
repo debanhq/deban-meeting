@@ -5,11 +5,14 @@ import { modal } from './components/Modal.jsx'
 import * as flow from './consentFlow.js'
 
 function ask(kind, service) {
-  if (kind === 'language') return modal.language({ title: T('meetingLangTitle'), options: flow.MEETING_LANGUAGES })
   if (kind === 'recording') {
     return modal.consent({
       kind, title: T('consentRecTitle'), body: [],
       okText: T('consentRecOk'), noText: T('cancel'), checkText: T('consentRecDontAsk'),
+      languages: service && {
+        label: T('langSrc'), selected: service.selected,
+        options: flow.MEETING_LANGUAGES.map((l) => ({ value: l.value, label: T(l.key) })),
+      },
     })
   }
   if (kind === 'voiceprint') {

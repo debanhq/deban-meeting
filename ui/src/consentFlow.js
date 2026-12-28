@@ -19,33 +19,29 @@ export async function voiceprintChoice({ post, ask }, state) {
   return await post('/consent', { voiceprint: answer.ok }) ? answer.ok : null
 }
 
-// The meeting's language, asked where the system's is none of Deban's: each in its own
-// name, with the language of the speech and of what is written for the person.
+// What meetings can be held in: asked once, with the recording question, and shown from then on.
 export const MEETING_LANGUAGES = [
-  { name: 'English', lang: 'en', src_lang: 'en', out_lang: 'en' },
-  { name: '日本語', lang: 'ja', src_lang: 'ja', out_lang: 'ja' },
-  { name: '简体中文', lang: 'zh-Hans', src_lang: 'zh', out_lang: 'zh' },
-  { name: '繁體中文', lang: 'zh-Hant', src_lang: 'zh', out_lang: 'zh-Hant' },
+  { value: 'ja', key: 'langJapanese' },
+  { value: 'zh', key: 'langChinese' },
+  { value: 'en', key: 'langEnglish' },
 ]
 
-// true: chosen and saved, false: dismissed or not saved. Dismissed is never a choice.
-export async function languageChoice({ post, ask }) {
-  const chosen = await ask('language')
-  if (!chosen?.src_lang) return false
-  return !!await post('/settings', { src_lang: chosen.src_lang, out_lang: chosen.out_lang })
+// true: saved. Nothing chosen is never taken as a choice.
+export async function keepLanguage({ post }, language) {
+  return !!language && !!await post('/settings', { src_lang: language })
 }
 
 // Resolves true only when the meeting may start.
 export async function confirmBeforeStart(io) {
   const state = await io.api('/consent')
   if (!state) return false
-  if (state.language && !await languageChoice(io)) return false
   if (state.ai && await aiNotice(io, state.ai) === null) return false
   if (state.voiceprint === 'undecided' && await voiceprintChoice(io, state) === null) return false
-  if (state.recording_notice) {
+  if (state.recording_notice || state.language) {
     // Last on purpose: its button is the click that browser capture needs.
-    const answer = await io.ask('recording')
+    const answer = await io.ask('recording', state.language)
     if (!answer?.ok) return false
+    if (state.language && !await keepLanguage(io, answer.language)) return false
     if (answer.checked) await io.post('/consent', { recording_notice: false })
   }
   return true

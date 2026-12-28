@@ -3,20 +3,22 @@
 //
 // `ask(kind, data)` resolves to { ok } for an answered dialog and to null when it
 // is dismissed. Only an explicit ok is a yes.
-import { aiNotice, languageChoice, voiceprintChoice } from './consentFlow.js'
+import { aiNotice, keepLanguage, voiceprintChoice } from './consentFlow.js'
 
 // A meeting the plugin asked for. Unlike a start in the window, the recording
 // question is always shown: the reminder setting does not apply to it.
-export async function answerStart(io, id) {
+// `said`: the language the app sent with its request, which is then not asked for.
+export async function answerStart(io, id, said) {
   const no = () => io.post(`/connector/start/${id}/cancel`, {})
   const state = await io.api('/consent')
   if (!state) return no()
-  if (state.language && !await languageChoice(io)) return no()
   if (state.ai && await aiNotice(io, state.ai) === null) return no()
   if (state.voiceprint === 'undecided' && await voiceprintChoice(io, state) === null) return no()
-  const answer = await io.ask('connector-start')
+  const language = said ? null : state.language
+  const answer = await io.ask('connector-start', language ? { language } : undefined)
   if (answer?.disconnect) return io.post('/connector/disconnect', {})
   if (answer?.ok !== true) return no()
+  if (language && !await keepLanguage(io, answer.language)) return no()
   if (io.prepare) await io.prepare(id)  // the system's own questions, before anything records
   return io.post(`/connector/start/${id}/confirm`, {})
 }

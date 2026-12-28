@@ -128,11 +128,77 @@ out = {"consent": server._consent_state()["language"],
        "start": server.meeting_start(server.StartIn()),
        "meetings": server.db.query_one("SELECT COUNT(*) n FROM meetings")["n"]}
 server.settings_post({"translate_default": False})
-out["other_settings"] = config.language_unchosen()
-server.settings_post({"src_lang": "zh", "out_lang": "zh-Hant"})
-out["chosen"] = [config.language_unchosen(), server._consent_state()["language"]]
+out["other_settings"] = config.language_to_ask()
+server.settings_post({"src_lang": "zh"})  # what the box saves
+out["chosen"] = [config.language_to_ask(), server._consent_state()["language"]]
 config.reload()
-out["later"] = [config.get("src_lang"), config.get("out_lang"), config.language_unchosen()]
+out["later"] = [config.get("src_lang"), config.get("out_lang"), config.language_to_ask()]
+print(json.dumps(out))
+"""
+
+# A meeting from the question to its captions. Recognition is a stand-in that writes a
+# sentence of whichever language it is told to listen for: no model, no sound device.
+MEETING = """
+import numpy as np
+from app import server
+SENTENCES = {"ja": "来週の予定を確認します", "zh": "我们确认一下下周的安排", "en": "Let us check the plan for next week"}
+told = []
+class Heard:
+    engine, last_conf, last_drop = True, {}, None
+    def set_glossary(self, terms):
+        pass
+    def transcribe(self, audio, language=None):
+        told.append(language)
+        return SENTENCES[language], language
+pipeline = server.pipeline
+pipeline.asr, pipeline.ready = Heard(), True
+server.consent.recording_notice_needed = lambda: False
+def say(mid):
+    pipeline._process_segment(mid, "computer", datetime.datetime.now(), np.full(16000 * 3, 0.1, dtype=np.float32))
+    row = server.db.query_one("SELECT text, lang FROM utterances WHERE meeting_id=? ORDER BY id DESC", (mid,))
+    return [told[-1], row["lang"], row["text"] == SENTENCES[told[-1]]]
+out = {"asked": server._consent_state()["language"]}
+server.settings_post({"src_lang": "{first}"})  # chosen in the box
+mid = server.meeting_start(server.StartIn(consent=True))["meeting_id"]
+out["first"] = say(mid)
+server.settings_post({"src_lang": "{second}", "translate_default": False})  # put right during the meeting
+out["second"] = say(mid)
+out["rest_of_the_settings_wait"] = config.get("translate_default")
+pipeline.end_meeting(expected_mid=mid, by_user=True)
+config.reload()
+out["kept"] = [config.get("src_lang"), config.get("out_lang"), server._consent_state()["language"]]
+print(json.dumps(out, ensure_ascii=False))
+"""
+
+# Whoever starts a meeting and says its language: saved only where the meeting starts.
+SAID = """
+from app import server
+server.pipeline.ready, server.pipeline.asr.engine = True, True
+def now():
+    config.reload()
+    return [config.get("src_lang"), config.get("out_lang"), config.language_to_ask()]
+def start(**more):
+    result = server.meeting_start(server.StartIn(**more))
+    return result.get("error") or "started"
+out = {"before": now()}
+server.consent.recording_notice_needed = lambda: True
+out["not_agreed"] = [start(meeting_language="en"), now()]
+server.consent.recording_notice_needed = lambda: False
+server.pipeline.ready = False
+out["not_ready"] = [start(meeting_language="en"), now()]
+server.pipeline.ready = True
+real = server._start_meeting
+server._start_meeting = lambda s: {"error": "capture_unavailable"}
+out["no_capture"] = [start(meeting_language="en"), now()]
+server._start_meeting = real
+def full(path, settings):
+    raise OSError(28, "No space left on device")
+write, config._write = config._write, full
+out["not_saved"] = [start(meeting_language="en"), server.db.query_one("SELECT COUNT(*) n FROM meetings")["n"]]
+config._write = write
+out["after_not_saved"] = now()
+out["started"] = [start(meeting_language="en"), now()]
+out["while_one_goes_on"] = [start(meeting_language="ja"), now()]
 print(json.dumps(out))
 """
 
@@ -241,9 +307,32 @@ class NewInstallationTests(unittest.TestCase):
 
     def test_no_known_language_is_asked_for_before_a_meeting_and_never_taken_for_japanese(self):
         out, stored = self.play(["fr-FR"], ASKED)
-        self.assertEqual(out, {"consent": True, "start": {"error": "language_required"}, "meetings": 0,
-                               "other_settings": True, "chosen": [False, False], "later": ["zh", "zh-Hant", False]})
+        self.assertEqual(out, {"consent": {"selected": ""}, "start": {"error": "language_required"}, "meetings": 0,
+                               "other_settings": "", "chosen": [None, None], "later": ["zh", "zh", None]})
         self.assertEqual(stored["first_lang"], "kept")
+
+    def test_three_meetings_in_another_language_than_the_systems_or_the_same(self):
+        for system, first, second, selected, out_lang in (
+                ("zh-CN", "ja", "zh", "zh", "zh"),    # a Chinese system, a meeting in Japanese
+                ("en-US", "en", "ja", "en", "en"),    # an English system, a meeting in English
+                ("ja-JP", "zh", "en", "ja", "ja"),    # a Japanese system, a meeting in Chinese
+                ("zh-TW", "ja", "en", "zh", "zh-Hant")):
+            with self.subTest(system=system, meeting=first):
+                out, stored = self.play([system], MEETING.replace("{first}", first).replace("{second}", second))
+                self.assertEqual(out, {"asked": {"selected": selected}, "first": [first, first, True],
+                                       "second": [second, second, True], "rest_of_the_settings_wait": True,
+                                       "kept": [second, out_lang, None]})
+                self.assertEqual(stored["out_lang"], out_lang)  # what the person reads stays the system's
+
+    def test_a_language_said_with_the_start_is_saved_only_if_the_meeting_starts(self):
+        self.maxDiff = None
+        out, stored = self.play(["zh-CN"], SAID)
+        untouched = ["zh", "zh", "zh"]
+        self.assertEqual(out, {"before": untouched, "not_agreed": ["consent_required", untouched],
+                               "not_ready": ["not_ready", untouched], "no_capture": ["capture_unavailable", untouched],
+                               "not_saved": ["not_saved", 0], "after_not_saved": untouched,
+                               "started": ["started", ["en", "zh", None]],
+                               "while_one_goes_on": ["busy", ["en", "zh", None]]})
 
     def test_a_default_name_is_in_the_interfaces_language(self):
         out, _ = self.play(["ja-JP"], TITLES)

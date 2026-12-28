@@ -39,9 +39,9 @@ DEFAULTS = {
     "src_lang": "ja",
     "out_lang": "zh",
     # Settled once, for whichever of the two above is not stored: the system's language where
-    # nothing has been recorded yet; "none" where Deban has no such language, and the person is
-    # then asked before the first meeting; "kept" where meetings were recorded under the two
-    # above, which are not changed under them.
+    # nothing has been recorded yet, or "none" where Deban has no such language; either way the
+    # person is asked with the first meeting what it is held in. "kept" once they have chosen,
+    # and where meetings were recorded under the two above: nothing is asked then.
     "first_lang": "",
     "max_spk": 0,
     "record_audio": False,
@@ -176,7 +176,7 @@ def load():
             if first in _ENUMS["out_lang"]:
                 cfg.update(_meeting_languages(first))
             cfg.update(stored)
-            cfg["first_lang"] = first
+            cfg["first_lang"] = "kept" if first and "src_lang" in stored else first
             for k in DEFAULTS:
                 env = os.environ.get("MC_" + k.upper())
                 if env is None:
@@ -243,10 +243,54 @@ def _mac_languages():
         cf.CFRelease(languages)
 
 
+def language_to_ask():
+    """None where the meeting's language is not to be asked. On a new installation where nobody
+    has chosen it: what to have selected in the question, "" for nothing."""
+    first = get("first_lang")
+    if first in ("", "kept") or "MC_SRC_LANG" in os.environ:
+        return None
+    return "" if first == "none" else get("src_lang")
+
+
 def language_unchosen():
-    """A new installation on a system whose language is none of Deban's, and nobody has
-    said yet what meetings are held in: not to be taken for Japanese."""
-    return get("first_lang") == "none" and "MC_SRC_LANG" not in os.environ
+    """Nobody has said what meetings are held in and the system's language does not tell:
+    not to be taken for Japanese."""
+    return language_to_ask() == ""
+
+
+def keep_meeting_language(language):
+    """For a meeting that is being started in it: saved, or OSError and nothing changed.
+    Returns what puts the settings back, for a meeting that did not start after all."""
+    keys = ("src_lang", "out_lang", "first_lang")
+    cfg = load()
+    with _lock:
+        held = {k: cfg[k] for k in keys}
+        stored = _stored()
+
+    def put_back():
+        with _lock:
+            cfg.update(held)
+            disk = {k: v for k, v in _stored().items() if k not in keys}
+            disk.update({k: stored[k] for k in keys if k in stored})
+            if not hold_defaults:
+                try:
+                    _write(_config_path(), disk)
+                except OSError:
+                    pass  # no room: what was just written stays
+
+    try:
+        update({"src_lang": language})
+    except OSError:
+        cfg.update(held)
+        raise
+    return put_back
+
+
+def _stored():
+    try:
+        return {k: v for k, v in json.loads(_config_path().read_text()).items() if k in DEFAULTS}
+    except Exception:
+        return {}
 
 
 def reload():
@@ -289,10 +333,8 @@ def _validate(k, v):
 def update(patch: dict):
     cfg = load()
     with _lock:
-        try:
-            disk = {k: v for k, v in json.loads(_config_path().read_text()).items() if k in DEFAULTS}
-        except Exception:
-            disk = {}
+        disk = _stored()
+        chosen = False
         for k, v in patch.items():
             if k not in DEFAULTS or v is None:
                 continue
@@ -301,8 +343,13 @@ def update(patch: dict):
                 continue
             cfg[k] = v
             disk[k] = v
-            if k == "src_lang" and cfg["first_lang"] == "none":  # chosen now
-                cfg["first_lang"] = disk["first_lang"] = "kept"
+            chosen = chosen or k == "src_lang"
+        if chosen and cfg["first_lang"] not in ("", "kept"):  # the first time: not asked again
+            if "out_lang" not in disk:  # still the system's, or with none, the one just chosen
+                if cfg["first_lang"] == "none":
+                    cfg["out_lang"] = cfg["src_lang"]
+                disk["out_lang"] = cfg["out_lang"]
+            cfg["first_lang"] = disk["first_lang"] = "kept"
         # While the earlier data has no copy, its settings file is part of what
         # must stay as it is (the page saves its language as soon as it opens).
         if not hold_defaults:

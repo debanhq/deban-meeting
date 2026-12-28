@@ -8,6 +8,7 @@ import { modal } from './Modal.jsx'
 import PrioBadge from './PrioBadge.jsx'
 import { needsProxyNote } from '../liveStatus.js'
 import { listTitle, shortDate } from '../days.js'
+import { MEETING_LANGUAGES } from '../consentFlow.js'
 
 // A meeting's title on a small label: without the time it may begin with.
 const shortTitle = (title) => listTitle({ title, title_by: /^\d{4}-/.test(title) ? 'auto' : '' })
@@ -37,7 +38,6 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     setMic(c.mic_enabled !== false)
   }) }, [])
   const saveLanguage = (patch) => {
-    if (!srcLang && patch.src_lang) patch = { ...patch, out_lang: patch.src_lang }  // the first choice, as the system would have been
     if (patch.src_lang) setSrcLang(patch.src_lang)
     if (patch.out_lang) setOutLang(patch.out_lang)
     post('/settings', patch)
@@ -165,6 +165,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
     setDrawer('people')
   }
 
+  const language = MEETING_LANGUAGES.find((l) => l.value === srcLang)  // none chosen or found: the globe
   const option = (name, label, icon, count, off) => (
     <button type="button" className={'opt' + (off ? ' off' : '') + (open === name ? ' open' : '')} data-option={name}
             title={label} aria-label={label} aria-expanded={open === name} onClick={() => setOpen(open === name ? '' : name)}>
@@ -194,7 +195,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
       <div className="opts">
         {option('people', T('participants'), <IcUsers size={18} />, chosen.length + unknown || (prevId ? '↩' : 0))}
         {option('docs', T('attachContext'), <IcDoc size={18} />, selected.length || (brief.trim() ? '✎' : 0))}
-        {option('lang', T('langSrc'), <IcLanguage size={18} />)}
+        {option('lang', T('langSrc'), language ? <span className="opt-lang">{T(language.key)}</span> : <IcLanguage size={18} />)}
         {option('sound', T('recordThis'), <IcWave size={18} />, 0, !record)}
       </div>
       <input ref={fileRef} type="file" style={{ display: 'none' }}
@@ -266,8 +267,7 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
             <span>{T('langSrc')}</span>
             <select aria-label={T('langSrc')} value={srcLang} onChange={(e) => saveLanguage({ src_lang: e.target.value })}>
               {!srcLang && <option value="">—</option>}
-              <option value="en">English</option><option value="ja">日本語</option>
-              <option value="zh">{T('langChinese')}</option>
+              {MEETING_LANGUAGES.map((l) => <option key={l.value} value={l.value}>{T(l.key)}</option>)}
             </select>
           </div>
           {onOff(T('translateThis'), llmOn && translate, saveTranslateDefault, !llmOn)}

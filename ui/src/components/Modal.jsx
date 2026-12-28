@@ -10,9 +10,19 @@ export const modal = {
   confirm: (opts) => new Promise((resolve) => _open({ type: 'confirm', ...opts, resolve })),
   consent: (opts) => new Promise((resolve) => _open({ type: 'consent', ...opts, resolve })),
   form: (opts) => new Promise((resolve) => _open({ type: 'form', ...opts, resolve })),
-  language: (opts) => new Promise((resolve) => _open({ type: 'language', ...opts, resolve })),
   choose: (opts) => new Promise((resolve) => _open({ type: 'choose', ...opts, resolve })),
   split: (opts) => new Promise((resolve) => _open({ type: 'split', ...opts, resolve })),
+}
+
+export function LanguagePick({ label, options, picked, onPick, disabled }) {
+  return (
+    <div className="lang-pick" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.value} type="button" role="radio" data-lang={o.value} aria-checked={picked === o.value}
+                className={picked === o.value ? 'on' : ''} disabled={disabled} onClick={() => onPick(o.value)}>{o.label}</button>
+      ))}
+    </div>
+  )
 }
 
 export function ModalHost() {
@@ -24,6 +34,7 @@ export function ModalHost() {
   const [regName, setRegName] = useState('')
   const [facet, setFacet] = useState({})
   const [checked, setChecked] = useState(false)
+  const [picked, setPicked] = useState('')
   const inputRef = useRef(null)
 
   useEffect(() => {
@@ -34,6 +45,7 @@ export function ModalHost() {
       setFilter(''); setRegName('')
       setFacet({})
       setChecked(false)
+      setPicked(opts.languages?.selected || '')
       setM(opts)
     }
     return () => { _open = null }
@@ -160,21 +172,6 @@ export function ModalHost() {
     )
   }
 
-  if (m.type === 'language') {
-    // One press answers; Escape or the backdrop chooses nothing.
-    return (
-      <>
-        <div className="iv-backdrop" style={{ zIndex: 120 }} onClick={dismiss} />
-        <div className="modal language-dialog" role="dialog" aria-modal="true" aria-labelledby="language-title" data-consent="language">
-          <div className="m-title" id="language-title">{m.title}</div>
-          <div className="language-choices">
-            {m.options.map((o) => <button key={o.name} lang={o.lang} onClick={() => close(o)}>{o.name}</button>)}
-          </div>
-        </div>
-      </>
-    )
-  }
-
   if (m.type === 'consent') {
     // No Enter shortcut and the initial focus is on the safe button: agreeing
     // has to be a deliberate act. Escape or the backdrop answers nothing.
@@ -184,6 +181,7 @@ export function ModalHost() {
         <div className="modal consent-dialog" role="dialog" aria-modal="true" aria-labelledby="consent-title" data-consent={m.kind}>
           <div className="m-title" id="consent-title">{m.title}</div>
           {m.body.map((text, i) => <p key={i} className={i ? 'consent-more' : 'consent-main'}>{text}</p>)}
+          {m.languages && <LanguagePick {...m.languages} picked={picked} onPick={setPicked} />}
           {m.checkText && (
             <label className="consent-check">
               <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> {m.checkText}
@@ -191,7 +189,8 @@ export function ModalHost() {
           )}
           <div className="m-btns">
             <button className="ghost" autoFocus key={m.kind} onClick={() => close({ ok: false, checked })}>{m.noText}</button>
-            <button className="primary" onClick={() => close({ ok: true, checked })}>{m.okText}</button>
+            <button className="primary" disabled={!!m.languages && !picked}
+                    onClick={() => close({ ok: true, checked, language: picked })}>{m.okText}</button>
           </div>
         </div>
       </>
