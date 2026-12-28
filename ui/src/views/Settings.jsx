@@ -7,6 +7,7 @@ import InfoTip from '../components/InfoTip.jsx'
 import TrashCard from '../components/TrashCard.jsx'
 import AISettings from '../components/AISettings.jsx'
 import ConnectedApps from '../components/ConnectedApps.jsx'
+import AgentAccess from '../components/AgentAccess.jsx'
 import { voiceprintChoice } from '../consent.js'
 import { macBridge, openScreenRecordingSettings } from '../macShell.js'
 import { modal } from '../components/Modal.jsx'
@@ -166,6 +167,8 @@ export default function Settings({ mode, llmOn, initialTab }) {
       </div>
 
       <ConnectedApps />
+
+      <AgentAccess />
 
       <div className="card set-card">
       <h3>{T('setSecAlerts')}</h3>

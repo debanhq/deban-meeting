@@ -1291,3 +1291,17 @@ ruby rt { font-size: .62em; font-weight: 400; color: var(--dim); }
 .undeleted { font-size: 12.5px; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--red); border-radius: 8px; overflow-wrap: anywhere; }
 .undeleted ul { margin: 6px 0 8px; padding-left: 18px; }
 .undeleted button { padding: 4px 10px; font-size: 12px; margin-right: 8px; }
+
+/* Settings: the card that lets agents look up meetings */
+.agent-row { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; color: var(--text); }
+.agent-row > svg { color: var(--accent); flex: none; }
+.agent-row > span { flex: 1; }
+/* Kept where the keyboard and a screen reader find it, unlike the other switches. */
+.agent-row .switch { position: relative; }
+.agent-row .switch input { display: block; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.agent-row .switch input:focus-visible + .tr { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-note { margin: 10px 0 0 28px; }
+.agent-copies { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 28px; }
+.agent-copy { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 11px; font-size: 12px; font-weight: 700; color: var(--text2); }
+.agent-copy.done { color: var(--green); background: var(--green-soft); border-color: transparent; }
+.agent-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
