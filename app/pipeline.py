@@ -23,7 +23,7 @@ from .events import bus
 from .llm import LLM, LLMUnavailable
 from .logging_setup import describe, remove_old_logs
 from .recorder import Recorder
-from .speakers import SpeakerStore, SELF, SPK_MIN_DUR
+from .speakers import SpeakerStore, SELF, SPK_MIN_DUR, UNSURE
 
 MIC_MIN_DUR = 1.0
 MIC_NO_SPEECH_MAX = 0.5
@@ -211,6 +211,8 @@ class Pipeline:
         self.unsaved_recording = None  # the window has yet to be told about one of those
         self.sound_now = {"computer": "", "microphone": ""}  # what the running meeting is not getting
         self.others_playing = None    # another program sending sound out; None: the capture does not say
+        # meeting -> [(when, whether the computer's sound is known to be had from then on)]
+        self.confirmations = {}
         self.sound_gaps = {}          # meeting -> why some of its sound was not recorded
         self.silent_said = set()      # meetings already told their computer's sound may be only zeros
         self.mic_absent = False       # the capture has no microphone to give, wanted or not
@@ -537,9 +539,9 @@ class Pipeline:
             try:
                 last = db.query_one("SELECT id, end_ts FROM topics WHERE meeting_id=? ORDER BY id DESC LIMIT 1", (mid,))
                 since = (last or {}).get("end_ts") or 0
-                tail = db.query("""SELECT id, ts, speaker_id, text, corrected_text FROM utterances
+                tail = db.query("""SELECT id, ts, speaker_id, unsure, text, corrected_text FROM utterances
                                    WHERE meeting_id=? AND ts>? ORDER BY id""", (mid, since))
-                buf = [{"uid": u["id"], "ts": u["ts"], "spk": u["speaker_id"], "text": u["corrected_text"] or u["text"]}
+                buf = [{"uid": u["id"], "ts": u["ts"], "spk": self._spk_of(u), "text": u["corrected_text"] or u["text"]}
                        for u in tail]
                 if len(buf) >= 2:
                     try:
@@ -579,6 +581,8 @@ class Pipeline:
                 self.llm.set_meeting_ctx(None)
 
     def disp(self, spk, mid=None):
+        if spk == UNSURE:
+            return config.unsure_label()
         if spk == SELF or self.speakers.is_named(spk):
             return self.speakers.name(spk)
         if mid is None or mid == self.meeting_id:
@@ -696,6 +700,9 @@ class Pipeline:
             self.capture_seen = None  # a slow start is not audio that stopped coming
             self.sound_now = {"computer": "", "microphone": ""}
             self.others_playing = None    # not yet said by the capture
+            self.confirmations[self.meeting_id] = [(time.time(), not self._capture_says_whether_confirmed())]
+            for old in list(self.confirmations)[:-8]:
+                del self.confirmations[old]
             self.mic_absent = False
             self.sys_heard = False
             self.mic_problem = None
@@ -994,11 +1001,11 @@ class Pipeline:
             mids.add(self.meeting_id)
         parts, total = [], 0
         for mid in sorted(mids):
-            rows = db.query("SELECT meeting_id, speaker_id, ts, text, corrected_text FROM utterances "
+            rows = db.query("SELECT meeting_id, speaker_id, unsure, ts, text, corrected_text FROM utterances "
                             "WHERE meeting_id=? ORDER BY ts, id", (mid,))
             written = {(r["ts"], r["speaker_id"], r["text"]) for r in rows}
             rows += [r for r in waiting if r["meeting_id"] == mid and (r["ts"], r["speaker_id"], r["text"]) not in written]
-            lines = [f"[{datetime.datetime.fromtimestamp(r['ts']):%H:%M:%S}] {self._name_of(r['speaker_id'], mid)}: "
+            lines = [f"[{datetime.datetime.fromtimestamp(r['ts']):%H:%M:%S}] {self._name_of(self._spk_of(r), mid)}: "
                      f"{r.get('corrected_text') or r['text']}" for r in sorted(rows, key=lambda r: r["ts"])]
             total += len(lines)
             if lines:
@@ -1006,6 +1013,8 @@ class Pipeline:
         return {"text": "\n\n".join(parts), "lines": total}
 
     def _name_of(self, spk, mid):
+        if spk == UNSURE:
+            return config.unsure_label()
         if spk == SELF:
             return config.get("self_name") or {"zh": "我", "zh-Hant": "我", "ja": "自分"}.get(localization.language(), "Me")
         number = self.labels_of.get(mid, {}).get(spk)
@@ -1694,7 +1703,8 @@ class Pipeline:
         if self.state == "idle" or not self.meeting_id or member_id is None or member_id < 0:
             return {"error": "not live"}
         mid = self.meeting_id
-        rows = db.query("SELECT id FROM utterances WHERE meeting_id=? AND speaker_id=?", (mid, member_id))
+        rows = db.query("SELECT id FROM utterances WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
+                        (mid, member_id))
         new_sid = db.insert("speakers", {"created_at": db.now()})
         for r in rows:
             rec = self.live_embs.get(r["id"])
@@ -1703,7 +1713,7 @@ class Pipeline:
                 if dur >= SPK_MIN_DUR:
                     self.speakers.unlearn(emb, member_id)
                     self.speakers.learn(emb, dur, new_sid, False)
-        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=?",
+        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                    (new_sid, mid, member_id))
         self._undo_bind_voice(member_id)
         with self.lock:
@@ -1725,7 +1735,7 @@ class Pipeline:
         if old_spk == new_spk or old_spk < 0 or new_spk < 0:
             return {"error": "bad target"}
         mid = self.meeting_id
-        rows = db.query("SELECT id FROM utterances WHERE meeting_id=? AND speaker_id=?",
+        rows = db.query("SELECT id FROM utterances WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                         (mid, old_spk))
         moved = 0
         for r in rows:
@@ -1736,7 +1746,7 @@ class Pipeline:
                     self.speakers.unlearn(emb, old_spk)
                     self.speakers.learn(emb, dur, new_spk, False)
             moved += 1
-        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=?",
+        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                    (new_spk, mid, old_spk))
         self._undo_bind_voice(old_spk)
         self.roster.add(new_spk)
@@ -1813,6 +1823,8 @@ class Pipeline:
         self._pub_state()
 
     COMPUTER_GAPS = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent")
+    # And those after which what the microphone hears may be the other side out of the speakers.
+    UNHAD = ("waiting", "denied", "unsure", "lost", "stuck", "still_silent", "reconnecting")
 
     def sound_note(self, mid, word):
         """A word from the capture about sound that is missing or back. What was missed
@@ -1823,6 +1835,9 @@ class Pipeline:
                 if word.startswith("check: others="):  # and what the one sentence goes by
                     with self.lock:
                         self.others_playing = word.endswith("=1")
+                elif word.startswith("check: confirmed="):
+                    with self.lock:
+                        self._note_confirmed(mid, word.endswith("=1"))
             return
         with self.lock:
             if mid != self.meeting_id:
@@ -1831,6 +1846,8 @@ class Pipeline:
             kind = word[len("computer-"):].replace("-", "_") if word.startswith("computer-") else None
             was = self.sound_now["computer"]
             explained = self._silence_explained()
+            if kind in self.UNHAD:  # said of the computer's sound: whatever the capture said before
+                self._note_confirmed(mid, False)
             if kind == "gap":  # for the record only: nothing on screen, no window brought up
                 if self.state == "paused":
                     return  # nothing is being recorded then anyway
@@ -2316,7 +2333,7 @@ class Pipeline:
     def _final_summary(self, mid, brief=None):
         """Raises LLMUnavailable when a summary was due and none came."""
         brief = self.cur_brief if brief is None else brief
-        utts = db.query("""SELECT id, speaker_id, text, corrected_text
+        utts = db.query("""SELECT id, speaker_id, unsure, text, corrected_text
                            FROM utterances WHERE meeting_id=? ORDER BY start_time""", (mid,))
         if len(utts) < 3:
             return [], [], []
@@ -2332,10 +2349,15 @@ class Pipeline:
             parts.append("=== Topic summaries ===\n" + "\n".join(
                 f"{t['title']}: {_pts_line(json.loads(t['points']))}" for t in topics))
         labels = meetings.speaker_labels(mid)
+        def who(u):
+            if u["unsure"]:
+                return config.unsure_label()
+            return labels.get(u["speaker_id"], self.speakers.name(u["speaker_id"]))
         parts.append("=== Transcript ===\n" + "\n".join(
-            f"#{u['id']} {labels.get(u['speaker_id'], self.speakers.name(u['speaker_id']))}: "
-            f"{u['corrected_text'] or u['text']}"
-            for u in utts[-400:]))
+            f"#{u['id']} {who(u)}: {u['corrected_text'] or u['text']}" for u in utts[-400:]))
+        unsure = {u["id"] for u in utts if u["unsure"]}
+        if unsure:
+            parts.append(self._unsure_note())
         system = localization.localized_prompt("final", FINAL_SYS_TMPL, out=out_name(), src=self.src_lang_name(mid))
         native = explain.native_language()
         limits = {"max_tokens": 2500}
@@ -2348,6 +2370,9 @@ class Pipeline:
             raise LLMUnavailable("no_usable_answer")
         valid = {u["id"] for u in utts}
         names = self.reasoning._names()
+        # Whatever was answered: nothing said by nobody knows whom is put on the person.
+        theirs = {name.strip().lower() for name in
+                  [config.get("self_name") or "", "Me", "我", "自分", *(config.get("my_names") or [])] if name.strip()}
         def norm(field):
             out = []
             for it in answers.entries(data, field):
@@ -2369,10 +2394,19 @@ class Pipeline:
                 if native and native_text.written_in(meaning, native, names):
                     item["native"] = meaning[:600]
                 if owner := answers.text(it, "owner"):
-                    item["owner"] = owner[:30]
+                    if not (item["uid"] in unsure and owner.strip().lower() in theirs):
+                        item["owner"] = owner[:30]
                 out.append(item)
             return [x for x in out if x["text"]]
         return norm("summary"), norm("todos"), norm("decisions")
+
+    @staticmethod
+    def _unsure_note():
+        label = config.unsure_label()
+        return (f"Lines marked {label} were picked up by the microphone while it could not be told whether "
+                "they are the user's or the other side coming out of the speakers. Never take them as what the "
+                "user said, decided or promised, never make the user the owner of a to-do from them, and never "
+                "learn from them what the user is called.")
 
     def _translate_summary_later(self, mid):
         if explain.native_language() and self.llm.available:
@@ -2421,6 +2455,33 @@ class Pipeline:
                 self._auto_end_check()
             except Exception:
                 log.exception("auto-end check failed")
+
+    # --- whether a line on the microphone can be taken for the person's ---
+
+    def _capture_says_whether_confirmed(self) -> bool:
+        """The Mac app's capture says whether the computer's sound is confirmed to arrive.
+        A browser and Windows do not check, and their lines are as they were."""
+        return sys.platform == "darwin" and bool(os.environ.get("MC_AUDIO_FIFO"))
+
+    def _note_confirmed(self, mid, confirmed):
+        history = self.confirmations.get(mid)
+        if history and history[-1][1] != confirmed:
+            history.append((time.time(), confirmed))
+            del history[1:-200]
+
+    def _unconfirmed_during(self, mid, began, ended) -> bool:
+        """At any time of a stretch of speech. Then what the microphone heard may have been
+        the other side out of the speakers."""
+        history = self.confirmations.get(mid)
+        if not history:
+            return False
+        then = history[0][1]
+        for when, confirmed in history:
+            if when <= began:
+                then = confirmed
+            elif when <= ended and not confirmed:
+                return True
+        return not then
 
     def _silence_explained(self) -> bool:
         """No sound at all, for a reason the meeting has been told: macOS is still asking,
@@ -2574,13 +2635,13 @@ class Pipeline:
 
     def _remember(self, line, uid):
         row = line["row"]
-        entry = {"uid": uid, "ts": row["ts"], "spk": row["speaker_id"], "text": row["text"], "zh": "",
+        entry = {"uid": uid, "ts": row["ts"], "spk": self._spk_of(row), "text": row["text"], "zh": "",
                  "lang": row["lang"] or None}
         line["entry"] = entry
         with self.lock:
             self.recent.append(entry)
             del self.recent[:-40]
-        if entry["spk"] != SELF:
+        if entry["spk"] not in (SELF, UNSURE):
             self._late_echo_fix(entry)
 
     def _insert_line(self, line):
@@ -2622,10 +2683,16 @@ class Pipeline:
     def _unsaved_of(self, mid):
         return sum(line["row"]["meeting_id"] == mid for line in list(self.unsaved))
 
+    @staticmethod
+    def _spk_of(row):
+        """The speaker of a line as it is held here: the unknown one marked unsure in the
+        database is told apart from an unknown voice of the other side."""
+        return UNSURE if row.get("unsure") else row["speaker_id"]
+
     def _caption(self, line, uid, pending_tr):
         row = line["row"]
-        spk = row["speaker_id"]
-        return {"type": "utterance", "uid": uid, "spk": spk,
+        spk = self._spk_of(row)
+        return {"type": "utterance", "uid": uid, "spk": row["speaker_id"], **({"unsure": True} if row.get("unsure") else {}),
                 "name": (config.get("self_name") or "") if spk == SELF else self.disp(spk),
                 "named": self.speakers.is_named(spk), "lang": row["lang"],
                 "off": round(row["start_time"], 2), "pending_tr": pending_tr,
@@ -2651,6 +2718,7 @@ class Pipeline:
     def _process_segment(self, mid, channel, started_at, audio):
         dur = len(audio) / SAMPLE_RATE
         emb, spk, is_new, newcomer = None, SELF, False, False
+        unsure = False  # a line on the microphone that may not be the person's
         live = (mid == self.meeting_id)
         ectx = None if live else self.ended_ctx.get(mid) or {}
         roster = self.roster if live else ectx.setdefault("roster", set())
@@ -2672,6 +2740,7 @@ class Pipeline:
             if overlap >= ECHO_OVERLAP:
                 self._dropped(channel, audio, "echo_of_computer", overlap=overlap)
                 return
+            known_to_be_theirs = False
             if speaker_enabled:
                 try:
                     mic_emb = self.speakers.embed(audio.astype("float32"))
@@ -2683,10 +2752,15 @@ class Pipeline:
                     if self.speakers.self_n >= SELF_GATE_MIN_N and sim_me < SELF_GATE_SIM:
                         self._dropped(channel, audio, "not_my_voice", me=sim_me)
                         return
+                    known_to_be_theirs = self.speakers.self_n >= SELF_GATE_MIN_N \
+                        and sim_me >= float(config.get("spk_threshold")) and sim_me > sim
                 except Exception:
                     pass
             if overlap > 0.1:
                 mic_emb = None
+            if self._unconfirmed_during(mid, t0, t0 + dur):
+                unsure = not known_to_be_theirs     # unless the voice itself says who it is
+                mic_emb = None                      # and nothing is learned from such a time
         else:
             spk = 0
             try:
@@ -2721,7 +2795,7 @@ class Pipeline:
             import difflib
             now_ts = started_at.timestamp()
             for e in self.recent[-6:]:
-                if e.get("spk") != SELF and abs(e["ts"] - now_ts) <= 6.0 \
+                if e.get("spk") not in (SELF, UNSURE) and abs(e["ts"] - now_ts) <= 6.0 \
                         and difflib.SequenceMatcher(None, e["text"], text).ratio() >= ECHO_TEXT_SIM:
                     self._dropped(channel, audio, "echo_same_text", line=e["uid"])
                     return
@@ -2758,8 +2832,9 @@ class Pipeline:
             except Exception:
                 log.exception("start of meeting %s not known", mid)
         offset = max(0.0, ts - (base or ts))
-        self._keep_line({"row": {"meeting_id": mid, "speaker_id": spk, "start_time": offset,
-                                 "end_time": offset + dur, "ts": ts, "lang": det or "", "text": text},
+        self._keep_line({"row": {"meeting_id": mid, "speaker_id": 0 if unsure else spk, "start_time": offset,
+                                 "end_time": offset + dur, "ts": ts, "lang": det or "", "text": text,
+                                 "unsure": int(unsure)},
                          "emb": emb, "dur": dur, "newcomer": newcomer, "temp": None,
                          "since": time.monotonic()})
 
@@ -2769,7 +2844,8 @@ class Pipeline:
         if uid is None:
             bus.publish({"type": "utterance_delete", "uid": temp})
             return
-        mid, spk, ts, offset, text = (row[k] for k in ("meeting_id", "speaker_id", "ts", "start_time", "text"))
+        mid, ts, offset, text = (row[k] for k in ("meeting_id", "ts", "start_time", "text"))
+        spk = self._spk_of(row)
         det = row["lang"] or None
         live = mid == self.meeting_id
         if temp is not None and not live:
@@ -2866,7 +2942,7 @@ class Pipeline:
     def _late_echo_fix(self, entry):
         import difflib
         victims = [e for e in self.recent[-10:]
-                   if e.get("spk") == SELF and abs(e["ts"] - entry["ts"]) <= 8.0 and len(e["text"]) >= 6
+                   if e.get("spk") in (SELF, UNSURE) and abs(e["ts"] - entry["ts"]) <= 8.0 and len(e["text"]) >= 6
                    and difflib.SequenceMatcher(None, e["text"], entry["text"]).ratio() >= ECHO_TEXT_SIM]
         for e in victims:
             if e["uid"] < 0:  # still waiting to be written: then it is not
@@ -3098,6 +3174,8 @@ class Pipeline:
                 prev_pts = json.loads(row["points"] or "[]")
                 valid_uids |= {p["uid"] for p in prev_pts if isinstance(p, dict) and p.get("uid")}
                 prev += f"=== Previous topic ===\n{row['title']}: {_pts_line(prev_pts, with_uid=True)}\n\n"
+        if any(e.get("spk") == UNSURE for e in buf):
+            lines += "\n\n" + self._unsure_note()
         data = self.llm.chat_json(localization.localized_prompt("summary", SUMMARY_SYS_TMPL, out=out_name(), src=self.src_lang_name(mid)), prev + lines, max_tokens=2500, role="summary")
         data = answers.mapping(data, "topic")
         if not data:

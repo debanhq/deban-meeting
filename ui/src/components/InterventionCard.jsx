@@ -187,7 +187,7 @@ export default function InterventionCard({ iv, onClose, utts, compact }) {
           <div className="ctx-k">{T('ctxLbl')}</div>
           {ctxLines.map((u) => (
             <div key={u.uid} className={'cl' + (u.uid === iv.uid ? ' trig' : '')} onClick={() => jump(u.uid)}>
-              <span className="who"><SpeakerChip spk={u.spk} name={u.name} named={u.named} /></span>
+              <span className="who"><SpeakerChip spk={u.spk} name={u.name} named={u.named} unsure={u.unsure} /></span>
               <span className="tx">{lang === 'src' ? u.text : (u.zh || u.text)}</span>
             </div>
           ))}

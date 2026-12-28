@@ -206,6 +206,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
     uid: u.id, spk: u.speaker_id, off: u.start_time,
     name: u.speaker_id < 0 ? T('me') : (names[u.speaker_id] || `話者${u.speaker_id}`),
     named: u.speaker_id < 0 || !!names[u.speaker_id],
+    unsure: !!u.unsure,
     lang: u.lang, ts: new Date(u.ts * 1000).toLocaleTimeString(),
     text: u.corrected_text || u.text, revised: !!u.corrected_text,
     zh: u.translation, pendingZh: false,
@@ -569,7 +570,7 @@ export default function History({ onRenamed, mode, histTick, openId, onOpened, o
                               <div className="ctx-k">{T('ctxLbl')}</div>
                               {ctxLines.map((u) => (
                                 <div key={u.uid} className={'cl' + (u.uid === iv.utterance_id ? ' trig' : '')} onClick={() => jumpTo(u.uid)}>
-                                  <span className="who"><SpeakerChip spk={u.spk} name={u.name} named={u.named} /></span><span className="tx">{cardLang === 'src' ? u.text : (u.zh || u.text)}</span>
+                                  <span className="who"><SpeakerChip spk={u.spk} name={u.name} named={u.named} unsure={u.unsure} /></span><span className="tx">{cardLang === 'src' ? u.text : (u.zh || u.text)}</span>
                                 </div>
                               ))}
                             </div>

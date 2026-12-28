@@ -159,6 +159,7 @@ for mic in [[1], [2], [3], [1, 2], [1, 1], [2, 2]] {
                    "first": identifyTap(device: [tap] + mic, terminals: [0] + kinds, tap: tap, microphone: mic) ?? -1])
 }
 out["shapes"] = shapes
+out["spacing"] = TapCapture.Timing().rebuildSpacing
 let micr = kAudioStreamTerminalTypeMicrophone
 out["byKind"] = [
     identifyTap(device: [1, 1], terminals: [micr, 0], tap: 1, microphone: [1]) ?? -1,
@@ -346,6 +347,36 @@ class MacSoundFaultTests(unittest.TestCase):
         self.assertEqual((quiet["both"], quiet["words"]), (1, []))
         self.assertEqual(playing["both"], 2)
         self.assertEqual(playing["words"][0], "computer-reconnecting")
+
+    def test_the_service_is_told_whether_the_computers_sound_is_confirmed_to_arrive(self):
+        # Whose words the microphone's are goes by this: unsure until it is confirmed.
+        for name, state, said in (
+                ("healthy, nobody playing", "onlyTheTone", [0, 1]), ("healthy, others silent", "mutedVideo", [0, 1]),
+                ("cannot listen alone", "cannotListen", [0, 1]), ("broken once", "brokenOnce", [0, 1]),
+                ("broken for good", "brokenForGood", [0]), ("others never received", "othersNeverReceived", [0, 1, 0]),
+                ("others not received, then mended", "othersNotReceived", [0, 1, 0, 1]),
+                ("received, then not", "provenThenQuiet", [0, 1, 0]), ("just allowed", "justAllowed", [0, 1]),
+                ("the wrong way round", "swappedOnce", [0, 1]), ("the desk shaking", "rumble", [0])):
+            with self.subTest(name):
+                noted = self.notes(self.out[state][-1], "confirmed=")
+                self.assertEqual(noted[:len(said)], [f"confirmed={value}" for value in said], self.out[state][-1]["notes"])
+                if said[-1] == 0:
+                    self.assertEqual(len(noted), len(said), self.out[state][-1]["notes"])
+
+    def test_the_second_building_again_comes_soon(self):
+        self.assertLessEqual(self.out["spacing"], 10)
+
+    def test_a_meeting_started_in_the_window_waits_for_none_of_the_systems_questions(self):
+        main = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        handler = main[main.index('if action == "prepareSound" ||'):main.index('if action == "computer" {')]
+        self.assertIn("if throughTap {", handler)
+        tap = handler[handler.index("if throughTap {"):]
+        tap = tap[:tap.index("return")]
+        self.assertIn("requestAccess(for: .audio)", tap)          # the microphone's is put, not waited for
+        self.assertNotIn("awaitAnswers", tap)
+        self.assertLess(handler.index("if throughTap {"), handler.index("awaitAnswers"))
+        native = (ROOT / "native/mac/NativeAudio.swift").read_text(encoding="utf-8")
+        self.assertIn('note("confirmed=1")', native)                # screen recording receives, once it has started
 
     def test_whether_other_programs_are_playing_is_passed_on_when_it_changes(self):
         state, _ = self.out["speaksLate"]

@@ -115,6 +115,7 @@ final class NativeAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             if let stream {
                 let began = Date()
                 markReady(stream)
+                note("confirmed=1")  // screen recording has no way of receiving nothing that the tap has
                 debanLog("Deban native audio capture started (session \(id), microphone \(micOn ? "on" : "off"))")
                 logIfSilent(id)
                 waitForSessionEnd(id, mic: mic)

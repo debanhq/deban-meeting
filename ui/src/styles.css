@@ -222,6 +222,7 @@ label.switch, .form-row label.switch {
   color: #fff; cursor: pointer; letter-spacing: .01em;
 }
 .spk:hover { filter: brightness(1.12); }
+.spk.unsure { color: var(--dim); border: 1px dashed var(--border2); padding: .5px 8px; }
 .lang-tag {
   font-size: 9.5px; font-weight: 700; color: var(--dim); border: 1px solid var(--border2);
   border-radius: 5px; padding: 0 5px; text-transform: uppercase; letter-spacing: .05em;

@@ -219,5 +219,13 @@ def _write(path, settings):
 _ANON_LABEL = {"ja": "話者{}", "zh": "发言人{}", "zh-Hant": "發言人{}", "en": "Speaker {}"}
 
 
+_UNSURE = {"ja": "話者不明", "zh": "不确定是谁", "zh-Hant": "不確定是誰", "en": "Speaker unsure"}
+
+
+def unsure_label():
+    """Who said a line that may or may not be the person's."""
+    return _UNSURE.get(get("ui_lang") or _system_lang() or "en", _UNSURE["en"])
+
+
 def anon_label(n):
     return _ANON_LABEL.get(get("ui_lang") or _system_lang() or "en", _ANON_LABEL["en"]).format(n)

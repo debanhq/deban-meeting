@@ -6,6 +6,7 @@ import time
 from .. import answers, config, db, explain, localization, native_text
 from ..context import profile, glossary, files
 from .. import memory
+from ..speakers import UNSURE
 from ..events import bus
 from ..llm import LLMUnavailable
 from ..logging_setup import describe
@@ -205,12 +206,12 @@ class ReasoningEngine:
                 continue
         if uids:
             ph = ",".join("?" * len(uids[:6]))
-            rows = db.query(f"SELECT id, speaker_id, text, meeting_id FROM utterances WHERE id IN ({ph})", tuple(uids[:6]))
+            rows = db.query(f"SELECT id, speaker_id, unsure, text, meeting_id FROM utterances WHERE id IN ({ph})", tuple(uids[:6]))
             by_id = {r["id"]: r for r in rows}
             for uid in uids[:6]:
                 r = by_id.get(uid)
                 if r:
-                    utts.append({"uid": uid, "by": self.disp(r["speaker_id"]),
+                    utts.append({"uid": uid, "by": self.disp(UNSURE if r["unsure"] else r["speaker_id"]),
                                  "text": (r["text"] or "")[:80], "mid": r["meeting_id"]})
         return {"materials": mats, "utterances": utts}
 

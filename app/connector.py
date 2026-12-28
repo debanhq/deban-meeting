@@ -958,12 +958,14 @@ class Connector:
         state, reason = self._state_of(row)  # before the lines: "final" must not be ahead of them
         mid = row["id"]
         running = state in ("recording", "paused")
-        lines = db.query("""SELECT id, speaker_id, start_time, text, corrected_text, translation, lang FROM utterances
+        lines = db.query("""SELECT id, speaker_id, unsure, start_time, text, corrected_text, translation, lang FROM utterances
                             WHERE meeting_id=? AND id>? ORDER BY id LIMIT ?""", (mid, after, PAGE_LINES + 1))
         names = None if running else meetings.speaker_labels(mid)
         own_name = config.get("self_name") or ""
 
-        def speaker(number):
+        def speaker(number, unsure=False):
+            if unsure:
+                return config.unsure_label()
             if number < 0:
                 return own_name
             return pipeline.disp(number, mid) if running else names.get(number, "")
@@ -992,7 +994,8 @@ class Connector:
             "title": row["title"] or (pipeline.live_title() if running else ""),
             "started_at": row["started_at"], "duration": row["duration"],
             "line_count": db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=?", (mid,))["c"],
-            "lines": [{"id": u["id"], "at": round(u["start_time"], 2), "speaker": speaker(u["speaker_id"]),
+            "lines": [{"id": u["id"], "at": round(u["start_time"], 2), "speaker": speaker(u["speaker_id"], u["unsure"]),
+                       **({"unsure": True} if u["unsure"] else {}),
                        "self": u["speaker_id"] < 0, "text": u["corrected_text"] or u["text"],
                        "translation": u["translation"] or "",
                        **({"lang": u["lang"]} if u["lang"] in LINE_LANGUAGES else {})} for u in lines[:PAGE_LINES]],

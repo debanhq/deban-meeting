@@ -357,7 +357,7 @@ final class TapCapture {
         var verifyZeros = 5.0    // nothing but zeros this long while others play: listen to them alone,
         var verifyAgain = 15.0   // and not again before this long has passed
         var rebuildLimit = 2     // built again for a capture that receives nothing, this often in a meeting,
-        var rebuildSpacing = 30.0  // and not sooner than this after the last time
+        var rebuildSpacing = 10.0  // and not sooner than this after the last time
         var handover = 1.0       // the longest the old one is kept for the new one to deliver
     }
 
@@ -422,6 +422,7 @@ final class TapCapture {
     private var confirmed: Set<String> = []  // device layouts whose two streams the tone has been looked for in
     private var doubted = false           // a capture looked to have its two streams the wrong way round
     private var held = false              // and nothing of this one is passed on until its own check says otherwise
+    private var confirmedSaid: Bool?      // what the service was last told about the computer's sound arriving
     private let paused: () -> Bool
     private var note: (String) -> Void = { _ in }
 
@@ -626,8 +627,18 @@ final class TapCapture {
         return real
     }
 
+    /// Told to the service when it changes: whether the computer's sound is known to be
+    /// arriving. Until it is, what the microphone hears may be the other side coming out
+    /// of the speakers, and is not put down as the person's.
+    private func confirm(_ value: Bool) {
+        if value == confirmedSaid { return }
+        confirmedSaid = value
+        note("confirmed=\(value ? 1 : 0)")
+    }
+
     /// Shown to receive nothing of what is there: said, and built again if any rebuild is left.
     private func broken(_ by: String, _ say: (SoundWord) -> Void) {
+        confirm(false)
         if owed { owed = false; note("after_rebuild=still") }
         brokenBy = by
         brokenAt = Date()
@@ -759,6 +770,7 @@ final class TapCapture {
     /// Nothing of a capture whose two streams may be the wrong way round is passed on,
     /// what it has delivered and is not yet sent included.
     private func hold() {
+        confirm(false)
         lock.lock()
         held = true
         sound = nil
@@ -865,6 +877,7 @@ final class TapCapture {
         while !isStopped {
             lock.lock(); rebuild = false; noticed = nil; sound = nil; held = doubted; lock.unlock()
             due = nil  // whatever was to be built again is being built now
+            confirm(false)  // a new capture has yet to be seen to receive
             let token = newToken()
             let fresh = unanswered()  // macOS has yet to have its question answered
             breakIfAsked(token)
@@ -954,6 +967,8 @@ final class TapCapture {
                 if got { lookForSilence(say) }
                 if got { lookAtOthers(openedAt, send, say) }
                 if let brokenAt, let sound = realSound, sound > brokenAt { mended(say) }
+                // Sound that has arrived, in a shape of the devices already checked with the tone.
+                if !held, brokenAt == nil, confirmed.contains(layout), let sound = realSound, sound >= openedAt { confirm(true) }
                 let now = Date()
                 let arriving = heard.map { now.timeIntervalSince($0) < timing.again } ?? false
                 if arriving {
@@ -1048,6 +1063,8 @@ final class TapCapture {
                     } else if toneCame && (brokenBy == "tone" || brokenBy == "swapped") {
                         mended(say)
                     }
+                    // The tone arrived, and nothing has shown that other programs' sound does not.
+                    if answer == .heard && toneCame && brokenBy != "others" { confirm(true) }
                     check = Date().addingTimeInterval(timing.again)
                     lock.lock(); arrived = Date(); lock.unlock()  // the probe's own time is not a stall
                 }
@@ -1065,6 +1082,7 @@ final class TapCapture {
                         note("rebuild n=\(rebuilt) how=beside reason=\(why)")
                         run.close()
                         run = next
+                        confirm(false)
                         describe(run)
                         openedAt = Date()
                         check = openedAt.addingTimeInterval(timing.firstCheck)
@@ -1078,6 +1096,7 @@ final class TapCapture {
             }
             drain(send, say)
             run.close()
+            confirm(false)
             if let aloneUntil {
                 microphoneOnly(microphone, until: aloneUntil, send, say)
                 continue

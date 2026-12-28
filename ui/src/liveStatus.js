@@ -77,3 +77,13 @@ export function isLocalAddress(provider, baseUrl) {
     return false
   }
 }
+
+// Who the chip says spoke. A line the service could not tell was the user's or not is nobody's.
+export function chipLabelKey(spk, unsure) {
+  return unsure ? 'unsureSpeaker' : spk < 0 ? 'me' : null
+}
+
+// A person said who spoke the line: it is not unsure any more.
+export function reassigned(line, ev) {
+  return { ...line, spk: ev.spk, name: ev.name, named: ev.named, unsure: false }
+}

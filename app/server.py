@@ -371,8 +371,10 @@ def meeting_ask(mid: int, body: MeetingQuestionIn):
         raise HTTPException(400, "Invalid question")
     if not pipeline.llm.available:
         raise HTTPException(503, "AI unavailable")
-    rows = db.query("SELECT id, speaker_id, text, corrected_text FROM utterances WHERE meeting_id=? ORDER BY id DESC LIMIT 200", (mid,))
-    transcript = "\n".join(f"[{r['id']}] Speaker {r['speaker_id']}: {r['corrected_text'] or r['text']}" for r in reversed(rows))[-24000:]
+    rows = db.query("SELECT id, speaker_id, unsure, text, corrected_text FROM utterances WHERE meeting_id=? ORDER BY id DESC LIMIT 200", (mid,))
+    transcript = "\n".join(
+        f"[{r['id']}] {config.unsure_label() if r['unsure'] else 'Speaker ' + str(r['speaker_id'])}: "
+        f"{r['corrected_text'] or r['text']}" for r in reversed(rows))[-24000:]
     language = {"zh": "Simplified Chinese", "zh-Hant": "Traditional Chinese", "ja": "Japanese", "en": "English"}.get(localization.language(), "English")
     system = (f"Answer the user's question about the meeting in {language}. Use only the supplied transcript. "
               "If the transcript does not contain enough information, say so. Cite relevant utterance numbers when possible. "
@@ -626,7 +628,8 @@ def utterance_split(uid: int, s: SplitIn):
     new_id = db.insert("utterances", {
         "meeting_id": u["meeting_id"], "speaker_id": s.speaker_id2,
         "start_time": mid, "end_time": u["end_time"], "ts": u["ts"] + dur * ratio,
-        "lang": u["lang"], "text": t2, "translation": zh2})
+        "lang": u["lang"], "text": t2, "translation": zh2,
+        "unsure": u.get("unsure") if s.speaker_id2 == 0 else 0})
     if u["meeting_id"] == pipeline.meeting_id:
         bus.publish({"type": "utterance_split",
                      "orig": {"uid": uid, "text": t1, "zh": zh1},
@@ -647,7 +650,7 @@ class UttSpkIn(BaseModel):
 def utterance_speaker(uid: int, s: UttSpkIn):
     old = db.query_one("SELECT speaker_id, meeting_id FROM utterances WHERE id=?", (uid,))
     umid = (old or {}).get("meeting_id")
-    db.execute("UPDATE utterances SET speaker_id=? WHERE id=?", (s.speaker_id, uid))
+    db.execute("UPDATE utterances SET speaker_id=?, unsure=0 WHERE id=?", (s.speaker_id, uid))  # the person says
     pipeline.reassign_feedback(uid, (old or {}).get("speaker_id"), s.speaker_id, mid=umid)
     if umid:
         meetings.drop_empty_anon_label(umid, (old or {}).get("speaker_id"), store=pipeline.speakers)

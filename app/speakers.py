@@ -9,6 +9,10 @@ from . import config, consent, db, models, upgrade_backup
 log = logging.getLogger("speakers")
 
 SELF = -1
+# A line on the microphone that may not be the person's: in memory only. The database
+# has the unknown speaker (0) with the line marked unsure, so that nothing older reads
+# it as the person's own.
+UNSURE = -2
 SPK_MIN_DUR = 2.0
 NEW_SPK_MIN_DUR = 3.0
 LANG_STICKY_DUR = 4.0
@@ -242,6 +246,8 @@ class SpeakerStore:
     def name(self, spk_id):
         if spk_id == SELF:
             return config.get("self_name") or "Me"
+        if spk_id == UNSURE:
+            return config.unsure_label()
         with self.lock:
             if spk_id in self.names:
                 return self.names[spk_id]

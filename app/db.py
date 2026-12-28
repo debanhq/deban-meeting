@@ -272,7 +272,8 @@ def _open():
             DROP TABLE meeting_contexts;
             ALTER TABLE meeting_contexts_new RENAME TO meeting_contexts;
         """)
-    for mig in ("ALTER TABLE meeting_participants ADD COLUMN name TEXT DEFAULT ''",
+    for mig in ("ALTER TABLE utterances ADD COLUMN unsure INTEGER DEFAULT 0",
+                "ALTER TABLE meeting_participants ADD COLUMN name TEXT DEFAULT ''",
                 "ALTER TABLE meetings ADD COLUMN max_spk INTEGER DEFAULT 0",
                 "ALTER TABLE meetings ADD COLUMN summary TEXT DEFAULT '[]'",
                 "ALTER TABLE meetings ADD COLUMN todos TEXT DEFAULT '[]'",

@@ -16,7 +16,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -440,7 +440,7 @@ export default function App() {
           setUtts((u) => u.filter((x) => x.uid !== ev.uid))
           break
         case 'utterance_speaker':
-          setUtts((u) => u.map((x) => x.uid === ev.uid ? { ...x, spk: ev.spk, name: ev.name, named: ev.named } : x))
+          setUtts((u) => u.map((x) => x.uid === ev.uid ? reassigned(x, ev) : x))
           break
         case 'utterance_split':
           setUtts((u) => {

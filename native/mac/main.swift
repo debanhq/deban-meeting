@@ -290,17 +290,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             return
         }
         if action == "prepareSound" || action == "prepareSoundAndMic" {
-            // A meeting waits for this: whatever has not been asked, asked now and answered first.
             let askMicrophone = action == "prepareSoundAndMic" && AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
-            let askComputer = throughTap && !UserDefaults.standard.bool(forKey: NativeAudioCapture.askedKey)
-            if !askMicrophone && !askComputer { replyHandler(permissionState(), nil); return }
+            // Through the tap nothing is waited for. The meeting begins at once, records what
+            // it already may, says what is being asked and takes the rest up when answered:
+            // the capture itself asks about the computer's sound.
+            if throughTap {
+                if askMicrophone { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+                replyHandler(permissionState(), nil)
+                return
+            }
+            // Screen recording takes the microphone only as it was allowed when it began.
+            if !askMicrophone { replyHandler(permissionState(), nil); return }
             DispatchQueue.global(qos: .userInitiated).async {
-                var hardware: AudioHardware?
-                if askComputer, #available(macOS 14.2, *) { hardware = SystemAudioHardware() }
                 let ask: ((@escaping () -> Void) -> Void) = { done in AVCaptureDevice.requestAccess(for: .audio) { _ in done() } }
-                if awaitAnswers(microphone: askMicrophone ? ask : nil, computer: hardware, limit: 60) && askComputer {
-                    UserDefaults.standard.set(true, forKey: NativeAudioCapture.askedKey)
-                }
+                _ = awaitAnswers(microphone: ask, computer: nil, limit: 60)
                 DispatchQueue.main.async { replyHandler(self.permissionState(), nil) }
             }
             return

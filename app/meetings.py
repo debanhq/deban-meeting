@@ -4,6 +4,7 @@ import pathlib
 import sqlite3
 
 from . import config, db
+from .speakers import UNSURE
 
 
 def list_meetings(active_id=None):
@@ -21,7 +22,7 @@ def list_meetings(active_id=None):
               WHERE u3.meeting_id = m.id AND s3.name != '' AND s3.name IS NOT NULL)) AS participant_ids,
           COALESCE(NULLIF((SELECT COUNT(*) FROM meeting_participants mp WHERE mp.meeting_id = m.id), 0),
                    (SELECT COUNT(DISTINCT u2.speaker_id) FROM utterances u2
-                    WHERE u2.meeting_id = m.id AND u2.speaker_id >= 0)) AS n_people
+                    WHERE u2.meeting_id = m.id AND u2.speaker_id >= 0 AND COALESCE(u2.unsure, 0) = 0)) AS n_people
         FROM meetings m LEFT JOIN utterances u ON u.meeting_id = m.id
         WHERE m.status='done' OR m.id != COALESCE(?, -1)
         GROUP BY m.id ORDER BY m.started_at DESC""", (active_id,))
@@ -65,7 +66,7 @@ def speaker_labels(meeting_id):
     next_n = max(fixed.values(), default=0) + 1
     labels = {}
     for r in db.query("""SELECT speaker_id, MIN(start_time) t FROM utterances
-                         WHERE meeting_id=? AND speaker_id >= 0
+                         WHERE meeting_id=? AND speaker_id >= 0 AND COALESCE(unsure, 0) = 0
                          GROUP BY speaker_id ORDER BY t""", (meeting_id,)):
         sid = r["speaker_id"]
         if sid in named:
@@ -259,7 +260,7 @@ def pt_text(p):
 def drop_empty_anon_label(meeting_id, sid, store=None):
     if sid is None or sid < 0 or (store and store.is_named(sid)):
         return
-    n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=? AND speaker_id=?",
+    n = db.query_one("SELECT COUNT(*) c FROM utterances WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                      (meeting_id, sid))["c"]
     if n == 0:
         db.execute("DELETE FROM meeting_anon_labels WHERE meeting_id=? AND speaker_id=?",
@@ -284,7 +285,7 @@ def speaker_edit(meeting_id, action, sid, target=None, store=None):
             return {"error": "source is a named person"}
         if action == "bind" and store:
             store.transfer_voice(sid, target)
-        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=?",
+        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                    (target, meeting_id, sid))
         db.execute("DELETE FROM meeting_participants WHERE meeting_id=? AND speaker_id=?",
                    (meeting_id, sid))
@@ -296,7 +297,7 @@ def speaker_edit(meeting_id, action, sid, target=None, store=None):
         return {"ok": True}
     if action == "detach":
         new_sid = db.insert("speakers", {"created_at": db.now()})
-        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=?",
+        db.execute("UPDATE utterances SET speaker_id=? WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                    (new_sid, meeting_id, sid))
         db.execute("DELETE FROM meeting_participants WHERE meeting_id=? AND speaker_id=?",
                    (meeting_id, sid))
@@ -304,7 +305,8 @@ def speaker_edit(meeting_id, action, sid, target=None, store=None):
         replace_topic_label(meeting_id, old_label, new_label)
         return {"ok": True}
     if action == "delete_utts":
-        db.execute("DELETE FROM utterances WHERE meeting_id=? AND speaker_id=?", (meeting_id, sid))
+        db.execute("DELETE FROM utterances WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
+                   (meeting_id, sid))
         db.execute("DELETE FROM meeting_participants WHERE meeting_id=? AND speaker_id=?",
                    (meeting_id, sid))
         db.execute("DELETE FROM meeting_anon_labels WHERE meeting_id=? AND speaker_id=?",
@@ -413,7 +415,8 @@ def export_md(meeting_id, speaker_name):
     out.append("## Transcript\n")
     for u in d["utterances"]:
         text = u["corrected_text"] or u["text"]
-        out.append(f"**[{_fmt_ts(u['start_time'])}] {speaker_name(u['speaker_id'])}**: {text}")
+        who = speaker_name(UNSURE if u.get("unsure") else u["speaker_id"])
+        out.append(f"**[{_fmt_ts(u['start_time'])}] {who}**: {text}")
         if u["translation"]:
             out.append(f"> {u['translation']}")
         out.append("")

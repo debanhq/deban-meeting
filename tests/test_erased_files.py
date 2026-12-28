@@ -23,6 +23,7 @@ OTHER_DELETIONS = {
     ("disk_room.py", "give_back"),            # its own file holding room for the database, by that exact name
     ("llm.py", "_write"),                     # its own temporary file
     ("llm.py", "clear"),                      # ai-connection.json
+    ("lifecycle.py", "_mark_unwritten"),      # "unwritten" and "recoverable" beside the pairing folder, by those exact names
     ("logging_setup.py", "remove_old_logs"),  # app.log*
     ("models.py", "ensure"),                  # downloaded model files
     ("models.py", "_fetch"),                  # its own .part of a file named in the model list, which no try could go on from
@@ -30,6 +31,7 @@ OTHER_DELETIONS = {
     ("partial_audio.py", "_remove"),          # folders listed from recording-unfinished/
     ("partial_audio.py", "discard_temps"),    # meeting-<n>[-p<n>].wav.tmp in audio/, by that exact name
     ("partial_audio.py", "note_unsaved"),     # its own note that a warning is waiting, and that note's temporary file
+    ("pipeline.py", "_pause_mark"),           # "<the capture's pipe>.paused", beside the pipe the Mac app named
     ("recorder.py", "save_segment"),          # its own temporary file
     ("server.py", "context_upload"),          # the upload's temporary file
     ("server.py", "import_archive"),          # the upload's temporary file

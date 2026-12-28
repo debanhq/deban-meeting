@@ -28,7 +28,7 @@ export default function Transcript({ utterances, onSeek, onEdit, onReassign, onS
           <div className="meta">
             <span className="ts" style={onSeek ? { cursor: 'pointer' } : {}}
                   onClick={() => onSeek && onSeek(u.off)}>{u.ts}</span>
-            <SpeakerChip spk={u.spk} name={u.name} named={u.named} />
+            <SpeakerChip spk={u.spk} name={u.name} named={u.named} unsure={u.unsure} />
             {u.lang ? <span className="lang-tag">{u.lang}</span> : null}
             {u.marker ? <span>{u.marker}</span> : null}
             {saved && onReassign ? <span className="edit-btn" onClick={() => onReassign(u)}>⇄ {T('reassign')}</span> : null}
