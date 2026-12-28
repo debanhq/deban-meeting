@@ -587,6 +587,7 @@ final class TapCapture {
             if isStopped { return nil }
             Thread.sleep(forTimeInterval: timing.tick)
             drain(send, say)
+            lookAtPlaying(helperMayBe: true)
         }
         return answer
     }
@@ -635,6 +636,7 @@ final class TapCapture {
         while done.wait(timeout: .now() + timing.tick) != .success {
             if isStopped { return nil }
             drain(send, say)
+            lookAtPlaying(helperMayBe: false)  // they may stop while being listened to
         }
         drain(send, say)
         return .some(level)
