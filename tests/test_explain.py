@@ -723,9 +723,12 @@ print(json.dumps(out))
             self.assertEqual(sent, [True, False], ui)  # asked of the main reply only
             for word in ('"reply_kind"', "opinion", "request", "fact", "してもらえましたか", "してもらえますか"):
                 self.assertIn(word, text, f"{ui}: {word}")
-        for ui, words in {"zh": ["只要有一处在问事实就填 fact", "拿不准"], "zh-Hant": ["只要有一處在問事實就填 fact", "拿不準"],
-                          "ja": ["一部でも事実を聞いていれば fact", "判断に迷う場合"],
-                          "en": ['If any part asks for a fact, use "fact"', "in doubt"]}.items():
+        # Asking for an explanation is put as a request and is a question of fact all the same.
+        for ui, words in {"zh": ["有一处问事实就是 fact", "拿不准", "但“説明してもらえますか”等请人说明、告知内容的是 fact"],
+                          "zh-Hant": ["有一處問事實就是 fact", "拿不準", "但「説明してもらえますか」等請人說明、告知內容的是 fact"],
+                          "ja": ["一部でも事実を聞いていれば fact", "迷う場合", "ただし「説明してもらえますか」など内容を教えてほしい依頼は fact"],
+                          "en": ['Any part asking for a fact makes it "fact"', "in doubt",
+                                 'but asking to be told or explained something ("説明してもらえますか") is "fact"']}.items():
             for word in words:
                 self.assertIn(word, out[ui][1], f"{ui}: {word}")
 
