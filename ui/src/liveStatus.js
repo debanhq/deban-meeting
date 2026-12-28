@@ -20,6 +20,13 @@ export function captionCheck(hint, platform) {
   return platform === 'mac' ? 'captionCheckMac' : platform === 'windows' ? 'captionCheckWindows' : null
 }
 
+// The status over a meeting whose recording is off for lack of room: the meeting goes on, and it
+// is not to look as if it were being recorded.
+export function recordingOffKey(mode, roomStop) {
+  if (mode !== 'recording' || !roomStop) return null
+  return roomStop.at ? 'pillRecStopped' : 'pillNotRecording'
+}
+
 // `said`: the capture's own notice about the microphone is up, which is enough.
 export function micMessage(problem, platform, said = false) {
   if (!problem || said) return null

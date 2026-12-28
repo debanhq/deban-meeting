@@ -24,6 +24,7 @@ export async function answerStart(io, id) {
 // off for lack of room, it does not say "still recording": the words for that.
 export function leftBehind(kind, data) {
   const off = data?.off ? 'Off' : ''
+  if (kind === 'unattended_ended') return { title: 'conEndedTitle', body: `conEndedBody${off}` }
   if (kind === 'connector-still') return { title: `conStillTitle${off}`, body: `conStillBody${off}` }
   if (data?.paused) return { title: 'conAwayPausedTitle', body: 'conAwayPausedBody' }
   return { title: `conAwayTitle${off}`, body: `conAwayBody${off}` }

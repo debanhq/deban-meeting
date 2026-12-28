@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  CAPTION_WAIT_SEC, captionCheck, captionHint, isLocalAddress, micMessage, needsProxyNote, stanceGivenUp, summaryReasonKey,
+  CAPTION_WAIT_SEC, captionCheck, captionHint, isLocalAddress, micMessage, needsProxyNote, recordingOffKey, stanceGivenUp, summaryReasonKey,
 } from '../ui/src/liveStatus.js'
 import { STATUS_STRINGS } from '../ui/src/statusStrings.js'
 
@@ -129,4 +129,16 @@ test('one notice for one missing sound: the capture\'s, which knows why', () => 
   assert.equal(micMessage('unavailable', 'mac', false), 'micMac')
   const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
   assert.ok(app.includes('computerSaid={!!sound.computer} micSaid={!!sound.microphone}'))
+})
+
+test('with the recording stopped, the status over the meeting says so and does not look like recording', () => {
+  assert.equal(recordingOffKey('recording', null), null)
+  assert.equal(recordingOffKey('recording', { at: 1, saved: true }), 'pillRecStopped')
+  assert.equal(recordingOffKey('recording', { at: null }), 'pillNotRecording')
+  // Paused or over, the status already says nothing of recording.
+  assert.equal(recordingOffKey('paused', { at: 1 }), null)
+  assert.equal(recordingOffKey('idle', { at: 1 }), null)
+  for (const [language, strings] of Object.entries(STATUS_STRINGS)) {
+    for (const key of ['pillRecStopped', 'pillNotRecording']) assert.ok(strings[key], `${language} ${key}`)
+  }
 })

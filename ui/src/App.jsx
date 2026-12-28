@@ -16,7 +16,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, clock, modelFailedKey } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -576,10 +576,12 @@ export default function App() {
     }
   }, [])
 
+  const recordingOff = recordingOffKey(mode, roomStop)
   const statusText = conn === 'dead' ? T('disconnected')
     : conn === 'connecting' ? T('connecting')
+    : recordingOff ? T(recordingOff)
     : mode === 'recording' ? T('listening') : mode === 'paused' ? (pausedByApp ? connectorText(getUiLang(), 'conPaused') : T('paused')) : T('idle')
-  const pillCls = conn === 'dead' || !ready ? 'warn' : mode === 'recording' ? 'rec' : ''
+  const pillCls = conn === 'dead' || !ready || recordingOff ? 'warn' : mode === 'recording' ? 'rec' : ''
 
   const [navHidden, setNavHidden] = useState(() => { try { return localStorage.getItem('mc.navHidden') === '1' } catch { return false } })
 
@@ -720,7 +722,7 @@ export default function App() {
             {' '}<button onClick={showAiNotice}>{T('aiNoticeShow')}</button>
           </div>}
           {view === 'live' && (
-            <Live aiPending={aiPending} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
+            <Live aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
                   thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
                   computerSaid={!!sound.computer} micSaid={!!sound.microphone}

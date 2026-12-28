@@ -184,3 +184,13 @@ test('putting the page behind a card takes nothing away', () => {
   assert.deepEqual(run(null), [['view', 'live']])
   for (const tag of ['INPUT', 'TEXTAREA', 'SELECT']) assert.deepEqual(run(tag), [], tag)
 })
+
+test('the card about a meeting ended for want of an answer says what was kept when its recording had stopped', () => {
+  assert.deepEqual(leftBehind('unattended_ended', { off: false }), { title: 'conEndedTitle', body: 'conEndedBody' })
+  assert.deepEqual(leftBehind('unattended_ended', { off: true }), { title: 'conEndedTitle', body: 'conEndedBodyOff' })
+  const recorded = { zh: '录到的', 'zh-Hant': '錄到的', ja: '録音した', en: 'recorded' }
+  for (const [language, word] of Object.entries(recorded)) {
+    const said = CONNECTOR_STRINGS[language].conEndedBodyOff
+    assert.ok(said && !said.includes(word), `${language}: ${said}`)
+  }
+})

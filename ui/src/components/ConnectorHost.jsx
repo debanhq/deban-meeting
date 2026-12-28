@@ -52,7 +52,10 @@ function words(kind, data) {
     return { title: CT(said.title), body: [CT(said.body)], no: CT('conCompetingOk'), ok: CT('conStillEnd') }
   }
   if (kind === 'recording_waiting') return { title: CT('conWaitTitle'), body: [CT('conWaitBody')], ok: CT('conCompetingOk') }
-  if (kind === 'unattended_ended') return { title: CT('conEndedTitle'), body: [CT('conEndedBody')], ok: CT('conCompetingOk') }
+  if (kind === 'unattended_ended') {
+    const said = leftBehind(kind, data)
+    return { title: CT(said.title), body: [CT(said.body)], ok: CT('conCompetingOk') }
+  }
   if (kind === 'taken') return { title: CT('conCompetingTitle'), body: [CT('conTaken')], ok: CT('conCompetingOk') }
   if (kind === 'not_saved') return { title: CT('conCompetingTitle'), body: [CT('conNotSaved')], ok: CT('conCompetingOk') }
   if (kind === 'revoke_unsaved') return { title: CT('conUnsavedTitle'), body: [CT('conRevokeUnsaved')], ok: CT('conCompetingOk') }
@@ -92,7 +95,8 @@ export default function ConnectorHost() {
     const ask = (kind, data) => new Promise((resolve) => {
       if (handling.current === 'gone') return resolve(null)
       open.current = resolve
-      setDialog({ kind, data })
+      // What the card about a meeting already ended is to know of it comes with the notice.
+      setDialog({ kind, data: kind === 'unattended_ended' ? { off: !!state.ended_off } : data })
     })
     if (!current) {
       if (NOTICES.includes(state.notice) && !told.current && !open.current) {

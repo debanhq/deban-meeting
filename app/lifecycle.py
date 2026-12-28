@@ -66,6 +66,7 @@ class Lifecycle:
         self.quit_wanted = False
         self.said_leave = None
         self.said_held = False      # that a recording is waiting to be written, and why Deban stays
+        self.ended_off = False      # the meeting ended for want of an answer was no longer being recorded
         self.failure_shown = False  # the window is up to say why Deban could not start
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
@@ -190,6 +191,7 @@ class Lifecycle:
 
     def _end_unattended(self, pipeline, mid):
         self.question = self.away = None
+        self.ended_off = bool(pipeline.room_stop)  # gone once the meeting is: its card says what was kept
         before, self.connector.notice = self.connector.notice, "unattended_ended"  # first: the window stays for it
         if pipeline.end_meeting(expected_mid=mid):
             log.info("meeting %s ended: nobody answered", mid)
@@ -229,6 +231,7 @@ class Lifecycle:
                       if question else None),
             "away": ({"id": away["id"], "paused": pipeline.state == "paused", "off": off}
                      if away and not away["seen"] and not question else None),
+            "ended_off": self.ended_off and self.connector.notice == "unattended_ended",
         }
 
     # --- leaving ---

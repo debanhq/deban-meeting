@@ -30,7 +30,7 @@ function fmt(sec) {
 
 const fmtOff = (s) => { const n = Math.max(0, Math.floor(s || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` }
 
-export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem, computerSaid, micSaid }) {
+export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, ivs, onRenamed, showIv, goHistory, rosterTick, micOn, autoEnd, rosterLocked, suggests, llmOn, llmError, alertMissed, translationMissed, aiPending, thinkLess, llmLocal, sysHeard, micProblem, computerSaid, micSaid, recordingOff }) {
   const [askOpen, setAskOpen] = useState(false)
   const [askPosition, setAskPosition] = useState(null)
   const askPanelRef = useRef(null)
@@ -207,7 +207,7 @@ export default function Live({ mode, startedAt, meetingId, ctl, utts, topics, iv
       <div className="live-body" ref={bodyRef}>
         <div className="col tr-col" style={{ flex: `${layout.wTr} 1 0%` }}>
           <div className="col-title live-head">
-            <span className={'statuspill mini ' + (mode === 'recording' ? 'rec' : '')}>
+            <span className={'statuspill mini ' + (recordingOff ? 'warn' : mode === 'recording' ? 'rec' : '')}>
               <span className="dot" />
               <span className="lh-timer">{startedAt ? fmt(elapsedRef.current) : '00:00:00'}</span>
             </span>

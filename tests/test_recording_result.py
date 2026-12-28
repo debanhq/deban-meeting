@@ -176,6 +176,21 @@ print(json.dumps([before, after_stop, state()["away"]["off"]]))
         self.assertEqual(out, [[False, "ask-en"], [True, "ask-en-off"], True])
 
 
+    def test_the_card_about_an_ending_is_told_that_the_recording_had_stopped(self):
+        out = self.run_app(SETUP + ROOM + """
+who, uuid = plugin_meeting()
+left[0] = LOW; look()
+life.long_after = life.idle_after = 0; T.idle = 10 ** 6
+life.answer_within = 5
+later(life.gone_after + 4); later(20)
+settled(who, uuid)
+first = [state()["notice"], state().get("ended_off")]
+left[0] = 10 ** 11
+it.notice = ""
+print(json.dumps([first, state().get("ended_off")]))
+""")
+        self.assertEqual(out, [["unattended_ended", True], None])
+
 HELD = SETUP + ROOM + r"""
 life.for_plugin = True
 who = pair(); life.tick()
