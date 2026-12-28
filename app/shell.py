@@ -80,6 +80,12 @@ def _language():
     return chosen or config._system_lang() or "en"
 
 
+def said_in():
+    """The language of a word to the Mac app, before the settings are read."""
+    language = _language()
+    return language if language in ("zh", "zh-Hant", "ja") else "en"
+
+
 def when_told_to_quit(then, hurry=lambda: None, vanished=lambda: None,
                       asked_for_the_plugin=lambda: None, opened_by_person=lambda: None,
                       asked_to_end=lambda: None, said_still_there=lambda: None,
@@ -130,11 +136,13 @@ class _WaitingServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-def acquire_when_free(instance):
+def acquire_when_free(instance, waiting=lambda stage: None):
     """The app was killed and its service is still writing the recording it held, or
     another copy has this data. The window says which until the lock is free; the
-    lock itself is not bent."""
+    lock itself is not bent. waiting("began"), ("long") after PATIENCE_SEC and
+    ("over") tell of it to who has no window to read it in."""
     if instance.acquire():
+        waiting("over")  # nothing noted by an earlier run is left standing
         return
     port = int(os.environ.get("MC_PORT") or config.DEFAULTS["port"])
     began = time.monotonic()
@@ -173,9 +181,15 @@ def acquire_when_free(instance):
     server = _WaitingServer(("127.0.0.1", port), Waiting)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    waiting("began")
+    long = False
     try:
         while not instance.acquire():
+            if not long and time.monotonic() - began >= PATIENCE_SEC:
+                long = True
+                waiting("long")
             time.sleep(0.3)
     finally:
         server.shutdown()
         server.server_close()
+    waiting("over")

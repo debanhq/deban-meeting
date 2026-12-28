@@ -271,7 +271,7 @@ async def shell_status():
     a database that is failing is when the answer matters."""
     return {"state": pipeline.state, "archiving": sorted(pipeline.archiving_ids.copy()),
             "ui_lang": config.get("ui_lang"), "unfinished": pipeline.unfinished(),
-            "held": pipeline.recordings_waiting()}
+            "held": pipeline.recordings_waiting(), "only_in_memory": pipeline.only_in_memory()}
 
 
 @app.post("/api/quit-now")

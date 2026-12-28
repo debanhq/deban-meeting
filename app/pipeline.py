@@ -1427,6 +1427,31 @@ class Pipeline:
         return sum(1 for mid, part in list(self.halted.items())
                    if part["ended"] and part["snap"] is not None and mid not in self.held_deleted)
 
+    def only_in_memory(self) -> bool:
+        """A recording, or lines, that would be lost with this process: held for lack of
+        room, of a running meeting with no copy on disk, or lines the database has not
+        taken. Told from memory alone."""
+        held = any(part["snap"] is not None and mid not in self.held_deleted
+                   for mid, part in list(self.halted.items()))
+        unprotected = self.state != "idle" and self.cur_record and self.recorder.unprotected
+        return bool(held or unprotected or self.unsaved)
+
+    # A process that stays for what is only in memory looks this often.
+    KEEP_SECONDS = 5.0
+
+    def keep_until_written(self):
+        """After a quit nobody asked for (the app is gone without a word): while a
+        recording or lines are only in memory this process stays, and writes them
+        once it can. The person's "now" ends the wait, and so does ending this
+        process, as a shutdown of the computer does."""
+        said = False
+        while not self.hurried.is_set() and self.only_in_memory():
+            if not said:
+                said = True
+                log.warning("not quitting: something is only in memory, and is written once there is room")
+            time.sleep(self.KEEP_SECONDS)
+            self._write_held()
+
     def text_kept(self, mid):
         """Whether "the text is still there" can be said: every line was seen to be
         written. Only the run that ended the meeting can have seen that: lines that

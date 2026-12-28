@@ -152,7 +152,7 @@ key = "k" * 43
 access.set_shell_key(key)
 shell = {"Authorization": "Deban-Shell " + key}
 answer = anyone.get("/api/shell/status", headers=shell)
-print(json.dumps({"fields": sorted(answer.json()), "status": [
+print(json.dumps({"said": answer.json(), "status": [
     answer.status_code,
     status(ours, "GET", "/api/shell/status"),
     status(anyone, "GET", "/api/shell/status"),
@@ -164,7 +164,15 @@ print(json.dumps({"fields": sorted(answer.json()), "status": [
 ]}))
 """)
         self.assertEqual(out["status"], [200, 200, 401, 401, 401, 401, 401, 401])
-        self.assertEqual(out["fields"], ["archiving", "state", "ui_lang", "unfinished"])
+        # Every field, each one the desktop app reads before it quits (native/mac/Quit.swift): the
+        # state of a meeting, which ended ones are still being worked on (their row numbers, of which
+        # only "any" is used), the language of the question, two counts, and whether ending the program
+        # would lose something (asked when it is told to end from outside). Nothing of a meeting.
+        said = out["said"]
+        self.assertEqual(sorted(said), ["archiving", "held", "only_in_memory", "state", "ui_lang", "unfinished"])
+        self.assertEqual((said["state"], said["archiving"], said["held"], said["unfinished"], said["only_in_memory"]),
+                         ("idle", [], 0, 0, False))
+        self.assertIsInstance(said["ui_lang"], str)
 
     def test_a_launch_code_works_once(self):
         out = self.run_app("""

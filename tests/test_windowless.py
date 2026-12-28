@@ -271,19 +271,22 @@ print(json.dumps(seen))
 
     def test_what_is_not_yet_written_is_marked_for_whoever_would_end_the_program(self):
         out = self.run_copy("""
-mark = door.pair_dir().parent / "unwritten"
-own(); seen = []
-later(2); seen.append(mark.exists())
-who, uuid = recording(); seen.append(mark.exists())
-pipeline.end_meeting(); settled(who, uuid); later(2); seen.append(mark.exists())
-pipeline.recordings_waiting = lambda: 1; later(2); seen.append(mark.exists())
-del pipeline.recordings_waiting
-pipeline.archiving_ids.add(999); later(2); seen.append(mark.exists()); pipeline.archiving_ids.discard(999)
-pipeline.unsaved.append({"row": {"meeting_id": 0}}); later(2); seen.append(mark.exists()); pipeline.unsaved.clear()
-later(2); seen.append(mark.exists())
+home = door.pair_dir().parent
+def marks():
+    later(2)
+    return ["unwritten" if (home / "unwritten").exists() else "", "recoverable" if (home / "recoverable").exists() else ""]
+own(); seen = [marks()]
+who, uuid = recording(); seen.append(marks())
+pipeline.only_in_memory = lambda: True; seen.append(marks())      # ending it now would lose something
+del pipeline.only_in_memory
+pipeline.end_meeting(); settled(who, uuid); seen.append(marks())
+pipeline.archiving_ids.add(999); seen.append(marks()); pipeline.archiving_ids.discard(999)
+pipeline.unsaved.append({"row": {"meeting_id": 0}}); seen.append(marks()); pipeline.unsaved.clear()
+seen.append(marks())
 print(json.dumps(seen))
 """)
-        self.assertEqual(out, [False, True, False, True, True, True, False])
+        nothing, safe, memory = ["", ""], ["unwritten", "recoverable"], ["unwritten", ""]
+        self.assertEqual(out, [nothing, safe, memory, nothing, safe, memory, nothing])
 
 
 if __name__ == "__main__":

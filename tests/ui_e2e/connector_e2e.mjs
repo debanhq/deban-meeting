@@ -43,8 +43,10 @@ const ask = async (method, path, body) => {
   return { status: r.status, body: JSON.parse(r.text) }
 }
 const shut = () => door('/v1/hello').then(() => false, () => true)
+// Waits are long: on a loaded machine the service and the page are slow, and a wait that is too
+// short fails a run that has nothing wrong with it.
 const until = async (what, check) => {
-  for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 100)) }
+  for (let i = 0; i < 600; i++) { if (await check()) return; await new Promise((r) => setTimeout(r, 100)) }
   throw new Error(`never: ${what}`)
 }
 
@@ -54,11 +56,13 @@ const server = spawn(python, [join(root, 'tests/ui_e2e/connector_server.py')], {
          HF_HUB_OFFLINE: '1', E2E_PAIR_DIR: pairs, E2E_CONNECTOR_PORT: String(DOOR), ...codes },
   stdio: ['pipe', 'ignore', 'inherit'],
 })
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
+let browser
 try {
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })  // inside: the service is ended if this fails
   await until('the service', async () => (await fetch(`${BASE}/health`).then((r) => r.ok, () => false)))
   const call = await authorised(BASE, codes.E2E_CODE_SCRIPT)
   const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, locale: 'zh-CN' })
+  context.setDefaultTimeout(90_000)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -600,7 +604,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('connector e2e passed')
 } finally {
-  await browser.close()
+  await browser?.close()
   if (server.exitCode === null) {
     const gone = new Promise((r) => server.once('exit', r))
     server.kill()

@@ -35,6 +35,19 @@ print(json.dumps([first, told[:1], second["permissions"], setup(who)["permission
         self.assertEqual(out, [{"permissions": unknown, "names": None}, ["sound-check"],
                                {"microphone": "granted", "computer": "notAsked"}, unknown, True])
 
+    def test_the_status_says_whether_the_microphone_has_been_given(self):
+        out = self.run_setup("""
+who = pair(); told.clear()
+def heard():
+    return ask(who, "GET", "/v1/status")[1]["microphone"]
+seen = [heard()]
+for said in ("notAsked", "denied", "granted"):
+    it.sound_is("sound microphone=" + said + " computer=unknown")
+    seen.append(heard())
+print(json.dumps([seen, told]))                   # said as last heard: nothing is asked of the Mac app
+""")
+        self.assertEqual(out, [["unknown", "notAsked", "denied", "granted"], []])
+
     def test_a_click_asks_or_opens_the_settings(self):
         out = self.run_setup("""
 who = pair(); told.clear()

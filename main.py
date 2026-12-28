@@ -88,6 +88,33 @@ def main():
             from app.connector import connector
             connector.fault_seen()
 
+    told_of_waiting = []
+
+    def waiting_for_the_data(stage):
+        """An earlier run is still writing, and this one has nothing to show for it but a page
+        in a window that may never come. Started for the plugin, it notes that beside the
+        pairing files, where the plugin looks when nothing answers it, and after a while the
+        menu bar and a notification say a recording is still to be written."""
+        if not for_plugin:
+            return
+        from app.connector import pair_dir
+        mark = pair_dir().parent / "waiting"
+        try:
+            if stage == "began":
+                mark.parent.mkdir(parents=True, exist_ok=True)
+                mark.write_text(str(os.getpid()))
+            elif stage == "over":
+                mark.unlink(missing_ok=True)
+        except OSError as failed:
+            logging.getLogger("server").warning("could not note the wait: %s", failed.strerror)
+        if os.environ.get("MC_SHELL_WINDOW") != "1":
+            return
+        if stage == "long":
+            told_of_waiting.append(True)
+            shell.tell_app("fault-held-" + shell.said_in())
+        elif stage == "over" and told_of_waiting:
+            shell.tell_app("fault-none")
+
     # Read before anything waits for the quit word on the same pipe, and before
     # waiting for the data: the page shown while waiting needs the health value.
     desktop = from_the_shell()
@@ -98,6 +125,12 @@ def main():
         def quit_now():
             for pipeline in running:
                 pipeline.shutdown()
+                if pipeline.unattended and pipeline.only_in_memory():
+                    # Nobody asked for this end. The port for connected apps is given up, so that
+                    # the next start runs, waits for the data and says why.
+                    from app.connector import connector
+                    connector.close()
+                    pipeline.keep_until_written()
             # What matters is on disk. Closing connections and unloading the speech
             # libraries would only keep the person waiting.
             logging.shutdown()
@@ -113,7 +146,7 @@ def main():
 
         shell.when_told_to_quit(quit_now, hurry, vanished, plugin_asked, person_opened, end_asked, still_said,
                                 sound_said, fault_seen)
-        shell.acquire_when_free(instance)
+        shell.acquire_when_free(instance, waiting_for_the_data)
     elif not instance.acquire():
         setup().error("Deban is already using this data directory.")
         sys.exit(1)

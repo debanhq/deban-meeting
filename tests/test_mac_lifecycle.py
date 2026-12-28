@@ -181,6 +181,21 @@ do {
     out["noted opened"] = noted
     out["opened mark"] = Orca.openedMark(bundle: "/Users/u/Library/Application Support/Deban-Orca/app/Deban.app").path
 }
+// Told to end from outside with something only in memory: it stays and says so, unless the
+// computer is being shut down.
+do {
+    var went: [Bool] = [], notes = 0
+    for (holds, off) in [(true, false), (false, false), (true, true)] {
+        let orca = Orca(arguments: plugin)
+        orca.showFault = { _, _, _ in }
+        orca.notify = { _, _ in notes += 1 }
+        var gone = false
+        orca.toldToEnd(holds: holds, poweringOff: off) { gone = true }
+        went.append(gone)
+    }
+    out["told to end"] = went
+    out["told to end notes"] = notes
+}
 // The mark's menu. No item is put in the menu bar: the check gives none.
 do {
     let mark = RecordingMark()
@@ -545,6 +560,13 @@ class MacLifecycleTests(unittest.TestCase):
         self.assertEqual(out["opened mark"], "/Users/u/Library/Application Support/Deban-Orca/opened-by-person")
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.forgetOpened()", shell)   # at a start, once it holds the lock
+
+    def test_told_to_end_it_does_not_leave_what_is_only_in_memory(self):
+        out = self.results["release"]
+        self.assertEqual((out["told to end"], out["told to end notes"]), ([False, True, True], 1))
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        for line in ("signal(SIGTERM, { _ in })", "heldInMemory(port:", "willPowerOffNotification", "orca.toldToEnd("):
+            self.assertIn(line, shell)
 
     def test_the_panels_clicks_about_sound_reach_the_app_and_only_the_app_asks_macos(self):
         self.assertEqual(self.results["release"]["sound words"], ["sound-check", "sound-ask-microphone", "sound-ask-computer",

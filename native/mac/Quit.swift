@@ -143,6 +143,19 @@ final class QuitAfterSaving: NSObject {
         return .terminateLater
     }
 
+    /// Whether the service holds a recording or lines that ending it would lose. Answered on
+    /// the connection's own queue, so that it works with the main one stuck. Not known is no.
+    func heldInMemory(port: UInt16, _ answer: @escaping (Bool) -> Void) {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/shell/status")!)
+        request.timeoutInterval = 2
+        request.setValue("Deban-Shell \(statusKey)", forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            let fields = (ok ? data : nil).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            answer(fields["only_in_memory"] as? Bool ?? false)
+        }.resume()
+    }
+
     /// `unfinished` is nil when it is not known: the service did not answer as it should.
     private func status(_ answer: @escaping (_ archiving: Bool, _ inMeeting: Bool, _ language: String, _ unfinished: Int?, _ held: Int) -> Void) {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/shell/status")!)

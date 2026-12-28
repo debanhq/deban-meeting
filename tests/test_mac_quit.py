@@ -55,6 +55,20 @@ class MacQuitTests(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stderr)
                 return json.loads(run.stdout)
 
+            # Told to end from outside: whether that would lose something. Not known is "no".
+            def holds(said, code=200, port=None):
+                status.clear()
+                status.update(said)
+                answer["code"] = code
+                run = subprocess.run([str(check), str(port or server.server_port), "", "memory"],
+                                     capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                return run.stdout.split()[-1]
+
+            self.assertEqual([holds({"only_in_memory": True}), holds({"only_in_memory": False}), holds({}),
+                              holds({"only_in_memory": True}, code=500), holds({}, port=silent)],
+                             ["true", "false", "false", "false", "false"])
+
             three = ["Finish, Then Quit", "Quit Now", "Cancel"]
             # Speech still to be written down: how much, and three ways to answer.
             for choice, replied, said in ((0, True, ["quit"]), (1, True, ["now"]), (2, False, [])):

@@ -412,6 +412,13 @@ final class Orca: NSObject {
         if parts[0] != "mark" { notify(title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
     }
 
+    /// Told to end from outside (a SIGTERM: the plugin ending a recorder that answers nothing,
+    /// or anything else). With something only in memory it stays and says so; a computer
+    /// being shut down is not held up.
+    func toldToEnd(holds: Bool, poweringOff: Bool, _ go: () -> Void) {
+        if holds && !poweringOff { warn("fault-held-" + RecordingMark.preferred) } else { go() }
+    }
+
     /// The service ended though nobody asked it to, in a copy with no window to say so in.
     func crashed() {
         guard !dead else { return }

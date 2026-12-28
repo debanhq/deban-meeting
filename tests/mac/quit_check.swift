@@ -1,7 +1,8 @@
 // What quitting asks, and what it then tells the service. The service is a stand-in that
 // prints the words it is given; no window or dialog is shown.
 // Arguments: the port the status is read from; the numbers of the buttons to press, in
-// turn, separated by commas; "stays" if the service is not to exit until told "now".
+// turn, separated by commas; "stays" if the service is not to exit until told "now", or
+// "memory" to ask only whether the service holds something in memory alone.
 import AppKit
 
 let port = UInt16(CommandLine.arguments[1])!
@@ -19,6 +20,16 @@ let quitting = QuitAfterSaving(service: service, environment: &environment, stat
 quitting.patience = 0.5
 quitting.showsPanel = false
 try service.run()
+
+if CommandLine.arguments[3] == "memory" {
+    let answered = DispatchSemaphore(value: 0)
+    var holds = false
+    quitting.heldInMemory(port: port) { holds = $0; answered.signal() }
+    _ = answered.wait(timeout: .now() + 8)
+    service.terminate()
+    print(holds)
+    exit(0)
+}
 
 var asked: [[String]] = []
 var replied: Bool?

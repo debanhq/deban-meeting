@@ -84,7 +84,7 @@ class Lifecycle:
         self.told_fault = None      # (code, which one) the Mac app's menu bar shows
         self.notified = set()       # faults that have had their notification
         self.last_meeting = None    # the one running, or the last that did
-        self.noted_unwritten = None  # whether the mark for "not all written yet" is there
+        self.noted_unwritten = None  # which of the marks for "not all written yet" are there
         self.dismissed = set()      # faults the person has put aside in the menu bar
         self.unwritten_since = None  # since when some line could not be written
         self.ready_since = None  # when a quit that was asked for could first happen
@@ -302,30 +302,37 @@ class Lifecycle:
         if say or (told and access == "granted"):
             try:
                 config.update({"mic_left_told": say})
-            except OSError as error:  # said again another time, then
-                log.warning("could not note what was said about the microphone: %s", error.strerror)
+            except OSError as failed:  # said again another time, then
+                log.warning("could not note what was said about the microphone: %s", failed.strerror)
         return say
 
     # --- for whoever would end the program without its say ---
 
     def _mark_unwritten(self, pipeline):
-        """A file beside the plugin's copy while something is not yet written: a meeting
-        running, one being finished, sound or lines held in memory. The plugin does not
-        end by force a program that answers nothing while it is there."""
+        """Two files beside the plugin's copy, for the plugin when nothing answers it.
+        "unwritten": something is not yet written (a meeting running, one being
+        finished, sound or lines held), so the program is not ended by force.
+        "recoverable": none of that is in memory alone, so it may be told to end.
+        Without the second it is not told to at all. Both are made while there is
+        room, and taking one away works on a full disk too."""
         unwritten = bool(pipeline.state != "idle" or pipeline.archiving_ids or pipeline.recordings_waiting()
-                         or pipeline.unsaved)
-        if unwritten == self.noted_unwritten or not (self.for_plugin and self.connector.own_copy()):
+                         or pipeline.unsaved or pipeline.only_in_memory())
+        marks = (unwritten, unwritten and not pipeline.only_in_memory())
+        if marks == self.noted_unwritten or not (self.for_plugin and self.connector.own_copy()):
             return
-        mark = self.connector.pair_dir().parent / "unwritten"
+        folder = self.connector.pair_dir().parent
         try:
-            if unwritten:
-                mark.parent.mkdir(parents=True, exist_ok=True)
-                mark.touch(mode=0o600)
-            else:
-                mark.unlink(missing_ok=True)  # also on a full disk
-            self.noted_unwritten = unwritten
-        except OSError as error:
-            log.warning("could not mark whether all is written: %s", error.strerror)
+            folder.mkdir(parents=True, exist_ok=True)
+            if not marks[1]:
+                (folder / "recoverable").unlink(missing_ok=True)  # first: never less careful in between
+            for name, there in zip(("unwritten", "recoverable"), marks):
+                if there:
+                    (folder / name).touch(mode=0o600)
+                else:
+                    (folder / name).unlink(missing_ok=True)
+            self.noted_unwritten = marks
+        except OSError as failed:
+            log.warning("could not mark whether all is written: %s", failed.strerror)
 
     def fault_seen(self):
         """"OK" beside it in the menu bar."""

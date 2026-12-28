@@ -90,6 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private let recordingMark = RecordingMark()
     private static let screenGrantRelaunchKey = "screenGrantRelaunchAt"
     var lock: SingleInstanceLock?  // given up by an app that stays only to say its service died
+    private var endSignal: DispatchSourceSignal?
+    private var poweringOff = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         orca.showMark = { [recordingMark] on in recordingMark.show(on) }
@@ -199,9 +201,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         process.terminationHandler = { [weak self] _ in QuitAfterSaving.onMain { self?.serviceEnded() } }
         try process.run()
         backend = process
+        watchForTheEndSignal()
         try quitting?.send([launchCode, instanceValue, statusKey])
         orca.tell = { [weak quitting] word in quitting?.pass(word) }
         if orca.background { saySound() }  // the plugin's page shows it from the start
+    }
+
+    /// SIGTERM would end this app at once, and its service with what it holds only in memory.
+    /// Watched from after the service has started. A handler that does nothing, not "ignore":
+    /// what this app starts is not to inherit that.
+    private func watchForTheEndSignal() {
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification, object: nil,
+                                                          queue: .main) { [weak self] _ in self?.poweringOff = true }
+        signal(SIGTERM, { _ in })
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            let end = { signal(SIGTERM, SIG_DFL); _ = raise(SIGTERM) }  // as it would have been
+            guard let quitting = self.quitting else { end(); return }
+            quitting.heldInMemory(port: self.port) { holds in
+                if !holds { end(); return }  // also with the main thread stuck
+                QuitAfterSaving.onMain { self.orca.toldToEnd(holds: true, poweringOff: self.poweringOff, end) }
+            }
+        }
+        source.resume()
+        endSignal = source
     }
 
     private func waitForBackend(attempt: Int) {

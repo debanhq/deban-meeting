@@ -21,9 +21,14 @@ import unittest
 from test_connector_start import free_port, listening, wait_for
 from test_data_layer import ROOT, service_python
 
+sys.path.insert(0, str(ROOT))
+from app.instance import InstanceLock  # noqa: E402
+
 START = """
 import sys
-from app import connector as door
+from app import connector as door, shell
+if len(sys.argv) > 3:
+    shell.PATIENCE_SEC = float(sys.argv[3])
 door.connector.port = int(sys.argv[1])
 door.PAIR_DIR = sys.argv[2]
 door.own_copy = lambda: True            # the copy the plugin downloaded
@@ -82,7 +87,8 @@ def damaged(path):
 
 @unittest.skipIf(sys.platform == "win32", "the Mac app")
 class StartFailureTests(unittest.TestCase):
-    def failed_start(self, spoil):
+    def service(self, spoil, *more):
+        """The real service, started for the plugin over temporary data, spoilt first."""
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         folder = pathlib.Path(work.name).resolve()
@@ -100,7 +106,7 @@ class StartFailureTests(unittest.TestCase):
             "MC_ORCA_PAIR": name, "HF_HUB_OFFLINE": "1"})
         said, errors = folder / "said.txt", folder / "errors.txt"
         with said.open("wb") as out, errors.open("wb") as err:
-            process = subprocess.Popen([python, "-c", START, str(door), str(pairs)], cwd=ROOT, env=env,
+            process = subprocess.Popen([python, "-c", START, str(door), str(pairs), *more], cwd=ROOT, env=env,
                                        stdin=subprocess.PIPE, stdout=out, stderr=err)
 
         def end():
@@ -117,6 +123,10 @@ class StartFailureTests(unittest.TestCase):
         def words():
             return [line[7:] for line in said.read_text(errors="replace").splitlines() if line.startswith("@deban ")]
 
+        return folder, process, door, words, errors, secret, name
+
+    def failed_start(self, spoil):
+        _, _, door, words, errors, secret, name = self.service(spoil)
         self.assertTrue(wait_for(lambda: listening(door), 90), errors.read_text(errors="replace")[-2000:])
         plugin = Plugin(door)
         hello = plugin.pair(secret, name)
@@ -137,6 +147,26 @@ class StartFailureTests(unittest.TestCase):
         self.assertEqual(plugin.ask("POST", "/v1/quit", {})[1], {"state": "quitting"})
         self.assertTrue(wait_for(lambda: "quit" in words(), 40), words())
         self.assertNotIn("show", words())
+
+    def test_waiting_long_for_an_earlier_run_to_finish_writing_is_said(self):
+        held = []
+
+        def taken(database):                       # an earlier run has the data, and is writing
+            lock = InstanceLock(database.parent)
+            self.assertTrue(lock.acquire())
+            held.append(lock)
+
+        folder, process, door, words, errors, *_ = self.service(taken, "3")
+        mark = folder / "waiting"                  # beside the folder of the pairing files
+        self.assertTrue(wait_for(mark.exists, 60), errors.read_text(errors="replace")[-2000:])
+        self.assertEqual(mark.read_text(), str(process.pid))
+        self.assertTrue(wait_for(lambda: any(word.startswith("fault-held-") for word in words()), 30), words())
+        self.assertFalse(listening(door))
+        held[0].release()
+        self.assertTrue(wait_for(lambda: listening(door), 90), errors.read_text(errors="replace")[-2000:])
+        self.assertFalse(mark.exists())
+        said = words()
+        self.assertGreater(said.index("fault-none"), next(i for i, w in enumerate(said) if w.startswith("fault-held-")))
 
     def test_data_from_a_newer_version(self):
         self.check(newer, "data_too_new")

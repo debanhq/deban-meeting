@@ -865,6 +865,8 @@ class Connector:
         from .pipeline import pipeline
         if not self.lifecycle.quittable():
             return {}
+        if pipeline.meeting_id is not None and pipeline.state != "idle" and pipeline.only_in_memory():
+            return {"holding": "unsaved"}  # quitting would lose it, yes or no
         if pipeline.meeting_id is not None and pipeline.state != "idle":
             return {"holding": "recording"}
         if pipeline.archiving_ids:
@@ -893,6 +895,8 @@ class Connector:
                 # A connected AI service whose notice was never answered: nothing is sent to it.
                 "ai_pending": bool(pipeline.llm.notice_pending),
                 "quittable": self.lifecycle.quittable(),
+                # For the app to say, before a meeting, that it has not been given.
+                "microphone": self.sound_access["microphone"],
                 **self._fault(),
                 **self._holding(),
                 **({"start_failed": True, **self._problem(pipeline.boot_error)} if pipeline.boot_error else {})}
