@@ -207,7 +207,10 @@ try {
       await shot('6d-translation-missed')
 
       // A card whose answer and failure are both lost does not wait for ever.
-      const late = await context.newPage()
+      // In a context of its own: a made-up clock is the whole context's, and would take this
+      // page's timers with it, the one that puts a cancelled card away among them.
+      const other = await browser.newContext({ viewport: { width: 1280, height: 860 }, storageState: await context.storageState() })
+      const late = await other.newPage()
       await late.clock.install()
       await late.goto(BASE)
       await late.locator('.live').waitFor()
@@ -217,10 +220,10 @@ try {
       await late.clock.fastForward('03:01')
       await late.locator('.iv-card.cancelled').waitFor()
       assert.equal(await late.locator('.iv-card.pending:not(.cancelled)').count(), 0)
-      await late.close()
+      await other.close()
       await test('event?kind=intervention_cancel&uid=990001')
-      // Cancelled with nothing to say, the card goes by itself after a moment: waited for, since
-      // pressing its ✕ is a race with that.
+      // Cancelled with nothing to say, the card goes by itself after a moment (2.6 s): waited
+      // for, since pressing its ✕ is a race with that.
       await page.locator('.iv-dock').waitFor({ state: 'detached' })
       await test('mode?kind=alert&value=good')
 
