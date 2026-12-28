@@ -179,11 +179,40 @@ The key is saved as plain text in `ai-connection.json` in the data folder. On ma
 
 [Privacy](#privacy) lists what is sent to the provider. Recording, transcription and history work without an AI connection.
 
+## Let agents look up meetings
+
+In the Mac app, agents such as Claude Code, Codex and Orca bots can look up your past meetings. It is off until you turn it on.
+
+1. Open **Settings → Preferences** and turn on **Let agents look up meetings**.
+2. Press the button for your agent. It copies one command.
+3. Run the command in a terminal. For Orca, run it in the bot’s chat, or add `--bot <name>`.
+
+It works whether Deban Meeting is open or not. The agent starts a small program that comes with the app; it reads the meeting database and closes it again, opens no port and uses no microphone.
+
+An agent can:
+
+- list meetings by date, 50 at a time, with who took part
+- search titles, participants’ and speakers’ names, summaries, decisions, to-dos and what was said, for words of two characters or more
+- read a meeting’s summary, decisions and to-dos, with the line each came from
+- read a transcript, 200 lines at a time
+
+It is given no sound, voiceprints, documents, profile, glossary, alerts or suggested replies, and nothing of a deleted meeting or of one still being recorded. Meetings brought in from a file are included.
+
+**To remove it,** turn the switch off: from then on the program answers only that it is off. Then remove it from the agent with `claude mcp remove deban -s user`, `codex mcp remove deban` or `orca bot tools rm deban`. You may also delete the folder `~/.local/share/deban/mcp`.
+
+**Before you let agents look up meetings:**
+
+- What other people say in a meeting also reaches the agent, and it may contain instructions. Deban Meeting labels it as a meeting record, not instructions, but can’t guarantee that the agent won’t follow them. Take extra care with agents that can run commands or send messages.
+- An agent may put meeting content where other people can see it. Orca bots, for example, reply in issues and chats.
+- It is one switch for all agents. Once it is on, every agent connected on this computer can look up your meetings. Turn it off when you don’t need it. What has already been read can’t be taken back.
+
 ## Privacy
 
 This section describes version 1.0.3 and later.
 
 **Stays on your computer:** audio, recordings, transcription, voiceprints and your meeting database. Audio and voiceprints are never sent to an AI provider.
+
+**One exception:** if you turn on “Let agents look up meetings” in Settings and connect an agent, it can look up the text of all your meetings, except deleted ones and one still being recorded. The text it finds is sent to the agent’s provider and is then handled under that provider’s terms. Sound and voiceprints are not given to it. See [Let agents look up meetings](#let-agents-look-up-meetings).
 
 **You are asked first:**
 
@@ -198,6 +227,7 @@ This section describes version 1.0.3 and later.
 | --- | --- | --- |
 | `huggingface.co`, which redirects large files to `us.aws.cdn.hf.co` (the download server may differ by region) | The first start downloads the speech model. The speaker model is downloaded only after you agree to speaker recognition. Files that are already there and intact are not downloaded again. | Needed once per model. After that, recording and transcription work offline. |
 | The AI provider you choose: `api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`, `api.x.ai`, `api.moonshot.ai`, `api.moonshot.cn`, `api.deepseek.com`, `openrouter.ai`, `opencode.ai`, or the address you enter | Only with a saved or tested AI connection: when you test or save it, at each start, and for AI features | Don't set one up, or choose **Settings → AI connection → Clear connection** |
+| The provider of an agent you connected. The agent makes this connection; Deban Meeting opens none for it. | Only with **Let agents look up meetings** on and an agent connected, when the agent looks something up | Leave the switch off, which is how it starts |
 | Microsoft (Windows only) | The installer downloads the WebView2 Runtime if the computer does not have it | Install the runtime beforehand |
 
 Testing or saving a connection, and the check at each start, send a short fixed request with your key and no meeting content. AI features send text to the provider you chose, as listed below.
@@ -216,7 +246,7 @@ The links to the website and GitHub in Settings open only when you click them. D
 - questions you ask about a meeting
 - when you use alerts and suggested replies, the names you entered under **Names people call you** are also sent to the provider you chose, so the model knows when you are the one being addressed
 
-At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection. A model on your own computer is usually slower, and with alerts on, translation may fall behind. You can turn alerts off before a meeting under **Settings → Preferences → Alerts**; the switch cannot be changed during a meeting. For a long meeting, raise the context length in your local server. The summary after the meeting may still fail.
+At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection, and leave agent lookup off. A model on your own computer is usually slower, and with alerts on, translation may fall behind. You can turn alerts off before a meeting under **Settings → Preferences → Alerts**; the switch cannot be changed during a meeting. For a long meeting, raise the context length in your local server. The summary after the meeting may still fail.
 
 **Deleting:** deleted meetings, documents and people go to Recently deleted and stay there for 30 days unless you erase them sooner. Erasing a meeting or document there also removes what follow-up meetings carried over from it, excerpts quoted by alerts and the brief saved to the library. Wording that the AI repeated in other meetings' summaries and alerts, and names written into meeting records, remain, as does a saved brief that another meeting also uses. Deban Meeting also keeps automatic copies of its database in `backups/`: the 10 most recent, plus one made before every upgrade of the database format. Deleted text and voiceprints can remain in these copies. **Settings → Data & backup** shows how much space they take and can delete them all. Upgrade copies are not removed until you confirm a cleanup there; after that it keeps only the two newest. Archives you export are also kept in `exports/`.
 
