@@ -422,7 +422,7 @@ print(json.dumps(seen))
 
     def test_a_recording_written_during_the_summary_stays_on_the_meeting(self):
         out = self.run_disk(HELD + """
-def summary(mid, brief):  # room is freed while the summary is being made
+def summary(mid, brief, named=None):  # room is freed while the summary is being made
     left[0] = 10 ** 11
     look()
     return [], [], [], ""

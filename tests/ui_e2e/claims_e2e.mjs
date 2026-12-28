@@ -125,6 +125,9 @@ try {
   // Capturing in a browser needs Chrome or Edge, so starting a meeting is checked there.
   if (engine === 'chromium') {
     await page.locator('.start-btn').click()
+    // A new installation is asked, with its first recording, what the meeting is held in.
+    await page.locator('.modal [data-lang="ja"]').click()
+    await page.locator('.modal button.primary').click()
     await page.locator('.live').waitFor()
     const meeting = await until(async () => (await get('/status')).meeting_id, Boolean, 'no meeting started')
     const chosen = await get(`/meeting/${meeting}/contexts`)
