@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from swift_check import HELPER_LEAVES, run_check
@@ -966,6 +967,7 @@ final class Made {
     static var block: AudioDeviceIOBlock?
     static var started = false
     static var rateAfterStart: Float64?   // the microphone goes into call mode while the device starts
+    static var startTakes = 0.0           // starting a device hangs this long
     static var micStreams: [UInt32] = [1] // the microphone's input streams, by their channels
     static var tapChannels: UInt32 = 2    // as the tap was asked for
     static var tapFirst = false           // the tap's stream ahead of the microphone's
@@ -1059,6 +1061,7 @@ func AudioDeviceCreateIOProcIDWithBlock(_ proc: UnsafeMutablePointer<AudioDevice
 }
 func AudioDeviceDestroyIOProcID(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) -> OSStatus { noErr }
 func AudioDeviceStart(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID?) -> OSStatus {
+    Thread.sleep(forTimeInterval: Made.locked { Made.startTakes })
     Made.locked {
         Made.started = true
         if let rate = Made.rateAfterStart { Made.rateAfterStart = nil; Made.rates[11] = rate; Made.rates[200] = rate }
@@ -1098,6 +1101,11 @@ Thread.detachNewThread {
 }
 
 var out: [String: Any] = [:]
+if CommandLine.arguments.contains("linger") {   // the helper's own way out, with nothing else to end it
+    ProbeTone.endInTime(0.5)
+    Thread.sleep(forTimeInterval: 30)
+    exit(1)
+}
 SystemAudioHardware.helperProgram = { nil }   // no helper at all, but the stand-in further down
 let hardware = SystemAudioHardware()
 var changes = 0
@@ -1190,6 +1198,18 @@ _ = both.wait(timeout: .now() + 30)
 Thread.sleep(forTimeInterval: 0.3)
 watched.lock(); watching = false; watched.unlock()
 out["helpers"] = ["started": lines("pids").count, "mostAtOnce": most, "left": running(), "marked": lines("marks")]
+// The probe itself is stuck in the system: the helper is ended all the same.
+let limit = SystemAudioHardware.helperLimit, known = lines("pids").count
+SystemAudioHardware.helperLimit = 0.8
+Made.locked { Made.startTakes = 3 }
+let stuck = DispatchGroup()
+DispatchQueue.global().async(group: stuck) { _ = hardware.probe() }
+Thread.sleep(forTimeInterval: 2.0)
+out["stuckProbe"] = ["started": lines("pids").count - known, "helperRunning": running(),
+                     "probeStillAtIt": stuck.wait(timeout: .now()) == .timedOut]
+_ = stuck.wait(timeout: .now() + 20)
+Made.locked { Made.startTakes = 0 }
+SystemAudioHardware.helperLimit = limit
 setenv(ProbeTone.mark, "1", 1)
 let startedBefore = lines("pids").count
 let answer = hardware.probe()
@@ -1234,6 +1254,8 @@ class MacSystemAudioDeviceTests(unittest.TestCase):
             assert not cls.real, cls.real           # before it is run
             (work / "helper").write_text(STAND_IN, encoding="utf-8")
             (work / "helper").chmod(0o700)
+            began = time.monotonic()
+            cls.lingered = run_check(work / "check", work, "linger", timeout=30)[0], time.monotonic() - began
             code, output, errors = run_check(work / "check", work, timeout=120)
             assert code == 0, output[-2000:] + errors[-2000:]
             cls.out = json.loads(output.strip().splitlines()[-1])
@@ -1263,6 +1285,17 @@ class MacSystemAudioDeviceTests(unittest.TestCase):
         helpers = self.out["helpers"]
         self.assertEqual((helpers["started"], helpers["mostAtOnce"], helpers["left"]), (2, 1, 0))
         self.assertEqual(helpers["marked"], ["1", "1"])
+
+    def test_the_helper_is_ended_in_time_though_the_probe_is_stuck(self):
+        self.assertEqual(self.out["stuckProbe"], {"started": 1, "helperRunning": 0, "probeStillAtIt": True})
+
+    def test_a_helper_ends_by_itself(self):
+        code, took = self.lingered
+        self.assertEqual(code, 0)
+        self.assertLess(took, 10)
+        hal = (ROOT / "native/mac/SystemAudioHAL.swift").read_text(encoding="utf-8")
+        run = hal[hal.index("    static func run() -> Never {"):]
+        self.assertLess(run.index("endInTime()"), run.index("AVAudioEngine()"))  # before anything can hang
 
     def test_a_helper_never_starts_a_helper(self):
         self.assertEqual(self.out["fromAHelper"], {"started": 0, "unavailable": True})

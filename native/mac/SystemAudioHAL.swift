@@ -195,7 +195,7 @@ final class SystemAudioHardware: AudioHardware {
     /// What is started as the helper: this app again. A check puts a stand-in here.
     static var helperProgram: () -> URL? = { Bundle.main.executableURL }
     private static let helperTurn = DispatchSemaphore(value: 1)  // one helper at a time, whoever asks
-    private static let helperLimit = 8.0                         // and none lives longer than this
+    static var helperLimit = 8.0                                 // and none lives longer than this
     private(set) var probePeak: Float = 0
 
     /// Gone before this returns: asked to end, and if that does not do it, made to.
@@ -569,10 +569,17 @@ enum ProbeTone {
         return on > 0.002 && on > 8 * off
     }
 
+    static let lifetime = 10.0
+
+    /// This process ends by itself after that long, whatever it is doing.
+    static func endInTime(_ seconds: Double = lifetime) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { exit(0) }
+    }
+
     static func run() -> Never {
-        // Ends by itself whatever happens to it or to the one that started it: set first,
-        // so that nothing that hangs further down gets in the way.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(0) }
+        // Whatever happens to it or to the one that started it: set first, so that
+        // nothing that hangs further down gets in the way.
+        endInTime()
         // 1870 Hz only when asked by name, by the first real test; its listener mutes it.
         let pitch = CommandLine.arguments.last == "1870" ? 1870.0 : frequency
         setvbuf(stdout, nil, _IONBF, 0)
