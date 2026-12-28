@@ -241,6 +241,36 @@ print(json.dumps([before, answer, leaving()[:1]]))
 """)
         self.assertEqual(out, [1, 200, ["quit"]])
 
+    def test_the_app_is_told_that_a_recording_is_held_until_it_is_written(self):
+        out = self.run_room("""
+who = pair()
+def held(uuid):
+    return ask(who, "GET", "/v1/meeting/" + uuid)[1]["recording_held"]
+stopped = begin(who)                              # stops during the meeting, and no room to write
+pipeline.PART_LEAVES = 10 ** 12
+left[0] = LOW; look()
+during = held(stopped)
+end(); settled(who, stopped)
+after = held(stopped)
+room_again(); settled(who, stopped)
+written = held(stopped)
+left[0] = 10 ** 11
+full_at_end = begin(who)                          # no stop: the disk has no room when it ends
+pipeline.PART_LEAVES = 10 ** 12
+end(); settled(who, full_at_end)
+print(json.dumps([during, after, written, held(full_at_end)]))
+""")
+        self.assertEqual(out, [False, True, False, True])
+
+    def test_a_quit_that_is_not_gone_through_with_is_told_once_and_not_again(self):
+        out = self.run_app(HELD + """
+ask(who, "POST", "/v1/quit", {})
+later(16); first = leaving()
+later(200); again = leaving()                     # "Cancel" in the app's box: the plugin still beats
+print(json.dumps([first.count("quit"), again.count("quit"), life.quit_wanted]))
+""")
+        self.assertEqual(out, [1, 1, False])
+
     def test_one_of_a_deleted_meeting_keeps_nothing_waiting(self):
         out = self.run_app(HELD + """
 window.delete(f"/api/meeting/{number(uuid)}")

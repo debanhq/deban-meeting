@@ -281,6 +281,10 @@ class Lifecycle:
             self.said_leave = now
             log.info("nothing left to do for the plugin: the app may leave")
             self.connector._tell("quit" if self.quit_wanted else "gone")
+            if self.quit_wanted and pipeline.recordings_waiting():
+                # The app asks the person, who may keep it open to make room: asked once, or the
+                # question would come back every half minute until they gave in.
+                self.quit_wanted = False
 
     def _say_held(self):
         if self.said_held or self.connector.notice:
