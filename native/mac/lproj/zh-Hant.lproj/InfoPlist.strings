@@ -1,2 +1,3 @@
 // {app} is filled in from Info.plist's display name when the app is built.
+NSMicrophoneUsageDescription = "{app} 用麥克風把你在會議裡說的話轉成文字。";
 NSAudioCaptureUsageDescription = "{app} 會在開會時錄下電腦播放的聲音，把別人說的話轉成文字。其他應用程式的聲音也會錄進去。不錄螢幕。";

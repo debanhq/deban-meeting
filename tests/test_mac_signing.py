@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 
+import fake_app
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NAMED = "Developer ID Application: Example Co (ABCDE12345)"
 TOOLS = ("bash", "basename", "cat", "chmod", "cp", "dirname", "find", "grep", "mkdir", "mktemp", "mv", "rm",
@@ -43,7 +45,7 @@ cat > "$dest/python/bin/python3" <<'PY'
 #!/bin/bash
 case "$*" in
   *"-m compileall"*) for a; do case "$a" in */approot) : > "$a/main.pyc" ;; esac; done ;;
-  *"flavor.py name"*) echo Deban-test.app ;;
+  *"flavor.py name"*) echo TestFake-built.app ;;
 esac
 PY
 chmod +x "$dest/python/bin/python3"
@@ -75,6 +77,8 @@ class SigningTests(unittest.TestCase):
                      ".build-cache/cpython-3.12.14+20260901-aarch64-apple-darwin-install_only_stripped.tar.gz"):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             (self.repo / path).write_text("x", encoding="utf-8")
+        fake_app.rename_sources(self.repo)
+        self.env["DEBAN_APP"] = str(self.repo / "dist" / "TestFake-package")
 
     def run_script(self, name, sign_id=None):
         env = dict(self.env) if sign_id is None else {**self.env, "DEBAN_MAC_SIGN_ID": sign_id}
@@ -94,10 +98,10 @@ class SigningTests(unittest.TestCase):
         return found
 
     def built(self):
-        app = self.repo / "dist" / "Deban.app" / "Contents"
+        app = self.repo / "dist" / "TestFake-package" / "Contents"
         app.mkdir(parents=True)
         (app / "Info.plist").write_bytes(plistlib.dumps(
-            {"CFBundleShortVersionString": "1.0.5", "CFBundleIdentifier": "com.example.deban"}))
+            {"CFBundleShortVersionString": "1.0.5", "CFBundleIdentifier": fake_app.IDENTIFIER + ".package"}))
 
     def test_a_build_with_nothing_named_is_signed_ad_hoc_and_looks_for_no_certificate(self):
         for sign_id in (None, "", "none", "-"):

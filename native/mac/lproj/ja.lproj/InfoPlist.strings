@@ -1,2 +1,3 @@
 // {app} is filled in from Info.plist's display name when the app is built.
+NSMicrophoneUsageDescription = "{app} は、会議でのご自身の発言を文字にするためにマイクを使います。";
 NSAudioCaptureUsageDescription = "{app} は、会議中にコンピューターで再生される音声を録音し、相手の発言を文字にします。ほかのアプリの音声も録音されます。画面は収録しません。";

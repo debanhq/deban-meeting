@@ -30,7 +30,7 @@ class CheckTests(unittest.TestCase):
         self.work = pathlib.Path(temporary.name)
 
     def test_a_normal_package_passes(self):
-        done = check(made(self.work, "Deban.app", {"Contents/Resources/backend/python/lib/x.so": b"benchmark"}))
+        done = check(made(self.work, "TestFake", {"Contents/Resources/backend/python/lib/x.so": b"benchmark"}))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_mark_in_the_program_or_in_any_binary_inside_refuses_it(self):
@@ -39,12 +39,12 @@ class CheckTests(unittest.TestCase):
                 ("Contents/Resources/backend/python/lib/x.dylib", b"INTERNAL_BENCH"),
                 ("Contents/Frameworks/y", b"check: bench_say=1"))):
             with self.subTest(mark=mark):
-                done = check(made(self.work, f"{index}.app", {where: b"\0" * 70000 + mark + b"\0"}))
+                done = check(made(self.work, f"TestFake-{index}", {where: b"\0" * 70000 + mark + b"\0"}))
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
                 self.assertIn(where, done.stdout)
 
     def test_looking_at_nothing_is_never_a_pass(self):
-        self.assertEqual(check(self.work / "Gone.app").returncode, 1)
+        self.assertEqual(check(self.work / "TestFake-gone").returncode, 1)
 
 
 class ScriptTests(unittest.TestCase):
@@ -81,13 +81,13 @@ class CompiledTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             work = pathlib.Path(temporary)
             for name, flags, expected in (("given", [], 0), ("internal", ["-D", "INTERNAL_BENCH"], 1)):
-                binary = work / f"{name}.app/Contents/MacOS/Deban"
+                binary = work / f"TestFake-{name}/Contents/MacOS/Deban"
                 binary.parent.mkdir(parents=True)
                 done = subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos15.0", *flags,
                                        *[str(ROOT / f"native/mac/{part}.swift") for part in NATIVE], "-o", str(binary)],
                                       capture_output=True, text=True, timeout=600)
                 self.assertEqual(done.returncode, 0, done.stderr[-3000:])
-                found = check(work / f"{name}.app")
+                found = check(work / f"TestFake-{name}")
                 self.assertEqual(found.returncode, expected, name + ": " + found.stdout + found.stderr)
                 if expected:
                     self.assertIn("INTERNAL_BENCH BUILD, never", found.stdout)  # the mark that does not go by any switch
@@ -95,7 +95,7 @@ class CompiledTests(unittest.TestCase):
                     # With the symbols taken off, the mark is still there.
                     done = subprocess.run(["strip", str(binary)], capture_output=True, text=True, timeout=120)
                     self.assertEqual(done.returncode, 0, done.stderr)
-                    stripped = check(work / f"{name}.app")
+                    stripped = check(work / f"TestFake-{name}")
                     self.assertEqual(stripped.returncode, 1, stripped.stdout + stripped.stderr)
                     self.assertIn("INTERNAL_BENCH BUILD, never", stripped.stdout)
 

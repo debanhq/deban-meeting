@@ -122,7 +122,8 @@ print(json.dumps([channel, samples.tolist(), source.read(), said]))
         build = (ROOT / "scripts/build-macos.sh").read_text()
         for language in ("en", "zh-Hans", "zh-Hant", "ja"):
             text = (ROOT / f"native/mac/lproj/{language}.lproj/InfoPlist.strings").read_text(encoding="utf-8")
-            self.assertRegex(text, r'(?m)^NSAudioCaptureUsageDescription = "\{app\} [^"]+";$', language)
+            for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
+                self.assertRegex(text, rf'(?m)^{key} = "\{{app\}} [^"]+";$', language)
             self.assertIn(language, re.search(r"for language in ([^;]+); do", build)[1])
         self.assertIn("CFBundleDisplayName", build)
 

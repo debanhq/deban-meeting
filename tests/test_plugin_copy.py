@@ -225,13 +225,16 @@ print(json.dumps(seen))
 
     def test_a_linked_app_folder_is_not_the_plugins(self):
         out = self.run_copy("""
-elsewhere = pathlib.Path(tempfile.mkdtemp())
-(elsewhere / "Deban.app/Contents/Resources/backend/approot/app").mkdir(parents=True)
+made = tempfile.TemporaryDirectory()
+elsewhere = pathlib.Path(made.name)
+(elsewhere / "TestFake/Contents/Resources/backend/approot/app").mkdir(parents=True)
 os.symlink(elsewhere, kept / "app")
-door.__file__ = str(kept / "app/Deban.app/Contents/Resources/backend/approot/app/connector.pyc")
+door.__file__ = str(kept / "app/TestFake/Contents/Resources/backend/approot/app/connector.pyc")
 linked = door.own_copy()
-door.__file__ = str(elsewhere / "Deban.app/Contents/Resources/backend/approot/app/connector.pyc")
-print(json.dumps([linked, door.own_copy()]))
+door.__file__ = str(elsewhere / "TestFake/Contents/Resources/backend/approot/app/connector.pyc")
+answer = [linked, door.own_copy()]
+made.cleanup()
+print(json.dumps(answer))
 """)
         self.assertEqual(out, [False, False])
 

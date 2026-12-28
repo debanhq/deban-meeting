@@ -13,6 +13,7 @@ import time
 import unittest
 import unittest.mock
 
+import fake_app
 from test_connector_start import free_port, listening, wait_for
 from test_data_layer import ROOT, service_python
 
@@ -23,9 +24,19 @@ import flavor  # noqa: E402
 LANGUAGES = ("en", "zh-Hans", "zh-Hant", "ja")
 
 
+def built_plist(which):
+    """The Info.plist this flavor's build writes: in a file by itself, no part of anything."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder) / "written.plist"
+        shutil.copy(ROOT / "native/mac/Info.plist", path)
+        flavor.plist(which, path)
+        return plistlib.loads(path.read_bytes())
+
+
 def staged(folder, which):
-    """What build-macos.sh puts into the app for this flavor, less the bundled Python."""
-    app = pathlib.Path(folder) / flavor.file_name(which)
+    """What build-macos.sh puts into the app for this flavor, less the bundled Python. The
+    folder is no ".app", and its identifier and name are a test's own."""
+    app = pathlib.Path(folder) / f"{fake_app.NAME}-{which}"
     contents = app / "Contents"
     approot = contents / "Resources" / "backend" / "approot"
     approot.mkdir(parents=True)
@@ -42,7 +53,8 @@ def staged(folder, which):
         (lproj / "InfoPlist.strings").write_text(text.replace("{app}", name), encoding="utf-8")
     flavor.localize(which, contents / "Resources")
     (contents / "MacOS").mkdir()
-    (contents / "MacOS" / "Deban").write_bytes(b"an executable\n")
+    (contents / "MacOS" / "Deban").write_bytes(b"an executable\n")   # the name the build checks look for
+    fake_app.rename(contents / "Info.plist")
     return app, approot
 
 
@@ -58,7 +70,7 @@ def sentences(which):
     """Every place a build says its name to the system, finished."""
     with tempfile.TemporaryDirectory() as folder:
         app, _ = staged(folder, which)
-        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        info = built_plist(which)
         found = {"name": info["CFBundleName"], "shown": info["CFBundleDisplayName"],
                  "mic": info["NSMicrophoneUsageDescription"], "audio": info["NSAudioCaptureUsageDescription"]}
         for language in LANGUAGES:
@@ -74,10 +86,11 @@ class NameTests(unittest.TestCase):
         self.assertTrue(found["audio"].startswith(f"{names['en']} records the sound your computer plays"), found["audio"])
         for language in LANGUAGES:
             name = names.get(language, names["en"])
-            line = next(l for l in found[language].splitlines() if l.startswith("NSAudioCaptureUsageDescription"))
-            self.assertTrue(line.startswith(f'NSAudioCaptureUsageDescription = "{name} '), line)
+            for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"):
+                line = next(l for l in found[language].splitlines() if l.startswith(key))
+                self.assertTrue(line.startswith(f'{key} = "{name} '), line)
+                self.assertEqual(line.count("Deban"), 1, line)          # no name put inside a name
             self.assertNotIn("{app}", found[language])
-            self.assertEqual(line.count("Deban"), 1, line)          # no name put inside a name
 
     def test_every_identity_in_every_language(self):
         self.check("release", {"en": SHOWN_NAME})
@@ -95,11 +108,9 @@ class NameTests(unittest.TestCase):
     def test_a_trial_copy_can_be_given_the_old_name_and_a_lower_version(self):
         with unittest.mock.patch.dict(os.environ, {"DEBAN_SHOWN_NAME": "Deban 测试", "DEBAN_BUILD_VERSION": "1.0.6"}):
             self.check("trial", {"en": "Deban 测试"})
-            with tempfile.TemporaryDirectory() as folder:
-                app, _ = staged(folder, "trial")
-                info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-                self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleShortVersionString"]),
-                                 ("Deban 测试2.app", "app.deban.desktop.trial2", "1.0.6"))
+            info = built_plist("trial")
+            self.assertEqual((flavor.file_name("trial"), info["CFBundleIdentifier"], info["CFBundleShortVersionString"]),
+                             ("Deban 测试2.app", "app.deban.desktop.trial2", "1.0.6"))
             self.check("release", {"en": SHOWN_NAME})                # the released build takes neither
 
     def test_nothing_else_writes_the_name_out(self):
@@ -142,11 +153,11 @@ class TrialTests(unittest.TestCase):
     def test_the_released_build_is_the_sources_with_the_shown_name_put_in(self):
         with tempfile.TemporaryDirectory() as folder:
             app, approot = staged(folder, "release")
-            self.assertEqual(app.name, "Deban.app")
+            self.assertEqual(flavor.file_name("release"), "Deban.app")
             for name in ("main.py", "app/identity.py"):
                 self.assertEqual((approot / name).read_bytes(), (ROOT / name).read_bytes(), name)
             source = plistlib.loads((ROOT / "native/mac/Info.plist").read_bytes())
-            built = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            built = built_plist("release")
             self.assertEqual(built, {key: value.replace("{app}", SHOWN_NAME) if key in flavor.NAMED else value
                                      for key, value in source.items()})
             self.assertEqual((built["CFBundleIdentifier"], built["CFBundleExecutable"]), ("app.deban.desktop", "Deban"))
@@ -159,8 +170,9 @@ class TrialTests(unittest.TestCase):
     def test_a_trial_build_has_its_own_of_everything_and_says_it_is_a_trial(self):
         with tempfile.TemporaryDirectory() as folder:
             app, approot = staged(folder, "trial")
-            info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-            self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleDisplayName"], info["DebanSupportFolder"]),
+            info = built_plist("trial")
+            self.assertEqual((flavor.file_name("trial"), info["CFBundleIdentifier"], info["CFBundleDisplayName"],
+                              info["DebanSupportFolder"]),
                              ("Deban 测试2.app", "app.deban.desktop.trial2", "Deban Meeting Trial", "Deban-Desktop-Trial2"))
             self.assertTrue(info["NSMicrophoneUsageDescription"].startswith("Deban Meeting Trial uses "))
             self.assertTrue(info["LSHasLocalizedDisplayName"])

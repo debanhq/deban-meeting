@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import flavor  # noqa: E402
@@ -439,6 +440,17 @@ print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .
 """
 
 
+# What each build's stand-in is called: a test's identifier and name, told from Deban at a glance.
+STAND_INS = {"release": ("test.check.lifecycle.release", "Check App"),
+             "trial": ("test.check.lifecycle.trial", "Check App Trial")}
+LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def forget(folder):
+    """Should the system have noted the stand-in when it ran, it is taken off its list."""
+    subprocess.run([LSREGISTER, "-u", str(folder)], capture_output=True, timeout=60)
+
+
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "needs macOS and Swift")
 class MacLifecycleTests(unittest.TestCase):
     @classmethod
@@ -452,18 +464,26 @@ class MacLifecycleTests(unittest.TestCase):
         cls.work = work
         cls.results = {}
         for which in ("release", "trial"):   # the same program inside each build's Info.plist
-            contents = work / which / "Check.app" / "Contents"
+            identifier, name = STAND_INS[which]
+            contents = work / which / "Check" / "Contents"          # no ".app", and nothing of Deban's name
             (contents / "MacOS").mkdir(parents=True)
-            shutil.copy(work / "check", contents / "MacOS" / "Deban")
+            program = contents / "MacOS" / "Check"
+            shutil.copy(work / "check", program)
             shutil.copy(ROOT / "native/mac/Info.plist", contents / "Info.plist")
             flavor.plist(which, contents / "Info.plist")
-            run = subprocess.run([str(contents / "MacOS" / "Deban")], capture_output=True, text=True, timeout=120,
+            info = plistlib.loads((contents / "Info.plist").read_bytes())
+            info.update({"CFBundleIdentifier": identifier, "CFBundleName": name, "CFBundleDisplayName": name,
+                         "CFBundleExecutable": "Check"})
+            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+            run = subprocess.run([str(program)], capture_output=True, text=True, timeout=120,
                                  env={**os.environ, "CFFIXED_USER_HOME": str(work), "HOME": str(work)})
             assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
             cls.results[which] = json.loads(run.stdout.strip().splitlines()[-1])
 
     @classmethod
     def tearDownClass(cls):
+        for which in STAND_INS:
+            forget(pathlib.Path(cls.folder.name) / which / "Check")
         cls.folder.cleanup()
 
     def test_it_leaves_only_what_the_person_has_not_made_theirs(self):
@@ -506,7 +526,7 @@ class MacLifecycleTests(unittest.TestCase):
             out = self.results["release"]["marked, " + who]
             self.assertEqual(out["marks"], [True, False, True, False], who)  # off again with the service gone
             self.assertEqual([title for title, _ in out["notes"]], ["録音を開始しました", "Recording started"], who)
-            self.assertTrue(all("{app}" not in body and "Deban" in body for _, body in out["notes"]), who)
+            self.assertTrue(all("{app}" not in body and "Check App" in body for _, body in out["notes"]), who)
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.showMark = ", shell)       # the real one is given by the app alone
         self.assertIn("orca.serviceGone()", shell)
@@ -548,7 +568,7 @@ class MacLifecycleTests(unittest.TestCase):
                          [["Your microphone is not being recorded", "-"], ["A recording could not be saved", "-", "OK"], ["-"]])
         opening = [menu[-1] for menu in menus[5:]]
         self.assertEqual([opening[0].split(" ")[0], opening[1].split(" ")[0]], ["Open", "打开"])
-        self.assertTrue(all("Deban" in line for line in opening), opening)
+        self.assertTrue(all("Check App" in line for line in opening), opening)
         self.assertEqual(out["mark pressed"], ["seen", "open"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         for line in ("orca.showFault = ", "recordingMark.onSeen = ", "recordingMark.onOpen = ", "orca.crashed()"):
@@ -641,22 +661,22 @@ class MacLifecycleTests(unittest.TestCase):
             self.assertIn(kept, body)
 
     def test_the_notification_names_the_app_as_its_window_does(self):
-        for which, name in (("release", "Deban Meeting"), ("trial", "Deban Meeting Trial")):
+        for which, (_, name) in STAND_INS.items():
             bodies = [body for _, body in self.results[which]["asked"]["notes"]]
             self.assertEqual(len(bodies), 4)
             for body in bodies:
                 self.assertIn(name, body)
                 self.assertNotIn("{app}", body)
                 if which == "release":
-                    self.assertNotIn("Deban Meeting Trial", body)
+                    self.assertNotIn(STAND_INS["trial"][1], body)
         # The window's name comes from the same place.
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn('env["MC_APP_NAME"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""', shell)
 
     def test_each_build_keeps_to_its_own_names_and_the_released_one_to_the_old(self):
-        self.assertEqual(self.results["release"]["names"], ["app.deban.desktop.open-for-orca", "Deban-Desktop"])
+        self.assertEqual(self.results["release"]["names"], ["test.check.lifecycle.release.open-for-orca", "Deban-Desktop"])
         self.assertEqual(self.results["trial"]["names"],
-                         ["app.deban.desktop.trial2.open-for-orca", "Deban-Desktop-Trial2"])
+                         ["test.check.lifecycle.trial.open-for-orca", "Deban-Desktop-Trial2"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("appendingPathComponent(Orca.supportFolder, isDirectory: true)", shell)
         leaving = (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8")
