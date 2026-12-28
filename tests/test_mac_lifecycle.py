@@ -509,7 +509,7 @@ class MacLifecycleTests(unittest.TestCase):
     def test_each_build_keeps_to_its_own_names_and_the_released_one_to_the_old(self):
         self.assertEqual(self.results["release"]["names"], ["app.deban.desktop.open-for-orca", "Deban-Desktop"])
         self.assertEqual(self.results["trial"]["names"],
-                         ["app.deban.desktop.trial.open-for-orca", "Deban-Desktop-Trial"])
+                         ["app.deban.desktop.trial2.open-for-orca", "Deban-Desktop-Trial2"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("appendingPathComponent(Orca.supportFolder, isDirectory: true)", shell)
         leaving = (ROOT / "native/mac/Orca.swift").read_text(encoding="utf-8")

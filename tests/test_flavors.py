@@ -99,7 +99,7 @@ class NameTests(unittest.TestCase):
                 app, _ = staged(folder, "trial")
                 info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
                 self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleShortVersionString"]),
-                                 ("Deban 测试.app", "app.deban.desktop.trial", "1.0.6"))
+                                 ("Deban 测试2.app", "app.deban.desktop.trial2", "1.0.6"))
             self.check("release", {"en": SHOWN_NAME})                # the released build takes neither
 
     def test_nothing_else_writes_the_name_out(self):
@@ -123,7 +123,22 @@ class NameTests(unittest.TestCase):
                         self.assertTrue(text[at.start():].startswith(SHOWN_NAME), f"{path}: {text[:80]}")
 
 
+# The trial copy handed out before this one: still installed where it was tried, with its data.
+EARLIER_TRIAL = ("Deban 测试.app", "app.deban.desktop.trial", "Deban-Desktop-Trial", "deban-trial", 47652,
+                 "Deban-Orca-Trial")
+RELEASED = ("Deban.app", "app.deban.desktop", "Deban-Desktop", "deban", 47651, "Deban-Orca")
+
+
 class TrialTests(unittest.TestCase):
+    def test_the_released_the_earlier_trial_and_this_one_can_all_be_there_at_once(self):
+        # File name, identifier, launcher lock, data folder, port, pairing folder: no two alike.
+        all_of_them = (RELEASED, EARLIER_TRIAL, *flavor.COPIES.values())
+        for at, what in enumerate(("file", "identifier", "lock", "data", "port", "pairing")):
+            values = [str(each[at]).lower() for each in all_of_them]
+            self.assertEqual(len(set(values)), len(values), what)
+        # The plugin's own download is told by where it lies: every pairing folder starts alike.
+        self.assertTrue(all(each[5].startswith("Deban-Orca") for each in all_of_them))
+
     def test_the_released_build_is_the_sources_with_the_shown_name_put_in(self):
         with tempfile.TemporaryDirectory() as folder:
             app, approot = staged(folder, "release")
@@ -146,7 +161,7 @@ class TrialTests(unittest.TestCase):
             app, approot = staged(folder, "trial")
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             self.assertEqual((app.name, info["CFBundleIdentifier"], info["CFBundleDisplayName"], info["DebanSupportFolder"]),
-                             ("Deban 测试.app", "app.deban.desktop.trial", "Deban Meeting Trial", "Deban-Desktop-Trial"))
+                             ("Deban 测试2.app", "app.deban.desktop.trial2", "Deban Meeting Trial", "Deban-Desktop-Trial2"))
             self.assertTrue(info["NSMicrophoneUsageDescription"].startswith("Deban Meeting Trial uses "))
             self.assertTrue(info["LSHasLocalizedDisplayName"])
             for language, shown in (("zh-Hans", "Deban Meeting 测试"), ("zh-Hant", "Deban Meeting 測試"),
@@ -166,9 +181,9 @@ print(json.dumps([str(config.DATA_DIR), identity.CONNECTOR_PORT, connector.PORT,
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
             data, port, served, pairs = json.loads(run.stdout.strip().splitlines()[-1])
             # Whatever the environment says, and the models with it (DATA_DIR/models).
-            self.assertEqual(data, str(home / ".local/share/deban-trial"))
-            self.assertEqual((port, served), (47652, 47652))
-            self.assertTrue(pairs.endswith("Deban-Orca-Trial/pair") or pairs.endswith("deban-orca-trial/pair"), pairs)
+            self.assertEqual(data, str(home / ".local/share/deban-trial2"))
+            self.assertEqual((port, served), (47654, 47654))
+            self.assertTrue(pairs.endswith("Deban-Orca-Trial2/pair") or pairs.endswith("deban-orca-trial2/pair"), pairs)
 
     @unittest.skipIf(sys.platform == "win32", "the Mac app")
     def test_a_running_trial_neither_reads_nor_writes_the_installed_debans_data(self):
@@ -186,11 +201,15 @@ print(json.dumps([str(config.DATA_DIR), identity.CONNECTOR_PORT, connector.PORT,
             older = home / ".local" / "share" / "deban-oss"   # an even earlier folder must not be moved either
             older.mkdir()
             (older / "config.json").write_bytes(b"{}")
-            before = snapshot(installed), snapshot(older)
+            earlier = home / ".local" / "share" / "deban-trial"    # the trial copy somebody has now
+            (earlier / "connector").mkdir(parents=True, mode=0o700)
+            for name in ("config.json", "database.sqlite", "app.log", "instance.lock", "connector/connections.json"):
+                (earlier / name).write_bytes(b"the earlier trial's " + name.encode())
+            before = snapshot(installed), snapshot(older), snapshot(earlier)
             seen = folder / "seen.txt"
             port, door = free_port(), free_port()
-            identity = approot / "app" / "identity.py"       # only the port: 47652 may be in use here
-            identity.write_text(identity.read_text().replace("CONNECTOR_PORT = 47652", f"CONNECTOR_PORT = {door}"))
+            identity = approot / "app" / "identity.py"       # only the port: 47654 may be in use here
+            identity.write_text(identity.read_text().replace("CONNECTOR_PORT = 47654", f"CONNECTOR_PORT = {door}"))
             start = f"""
 import os, sys
 seen = open({str(seen)!r}, "a", buffering=1)
@@ -217,7 +236,7 @@ main.main()
             try:
                 process.stdin.write(("0" * 64 + "\n").encode() * 3)
                 process.stdin.flush()
-                trial = home / ".local" / "share" / "deban-trial"
+                trial = home / ".local" / "share" / "deban-trial2"
                 self.assertTrue(wait_for(lambda: listening(door), 90))
                 self.assertTrue(wait_for(lambda: (trial / "database.sqlite").exists()
                                          and list((trial).glob("backups*/*")) , 60))
@@ -230,9 +249,9 @@ main.main()
             watched = seen.read_text().splitlines()
             self.assertTrue(any(str(trial) in line for line in watched), "nothing was watched")
             touched = [line for line in watched
-                       if any((line.split(" ", 1)[1] + "/").startswith(str(p) + "/") for p in (installed, older))]
+                       if any((line.split(" ", 1)[1] + "/").startswith(str(p) + "/") for p in (installed, older, earlier))]
             self.assertEqual(touched, [])
-            self.assertEqual((snapshot(installed), snapshot(older)), before)
+            self.assertEqual((snapshot(installed), snapshot(older), snapshot(earlier)), before)
             self.assertFalse(older.is_symlink())
 
 

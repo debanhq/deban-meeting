@@ -2,7 +2,7 @@
 # Package an existing desktop build for direct distribution, then notarize it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP="dist/Deban 测试.app"
+SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP="dist/Deban 测试2.app"
 NAME="$(basename "$SOURCE" .app)"
 # The certificate is named or nothing happens: none is ever picked from the keychain.
 SIGN_ID="${DEBAN_MAC_SIGN_ID:-}"
@@ -40,7 +40,7 @@ codesign --verify --deep --strict --verbose=1 "$APP"
 # A trial copy's installer is named, and looks, so that it is not taken for the released one's.
 BACKGROUND="$ROOT/native/mac/dmg-background.png"
 case "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Contents/Info.plist")" in
-  *.trial) BACKGROUND="$ROOT/native/mac/dmg-background-trial.png" ;;
+  *.trial|*.trial2) BACKGROUND="$ROOT/native/mac/dmg-background-trial.png" ;;
 esac
 DMG="$ROOT/dist/${DEBAN_DMG_NAME:-${NAME}-${VERSION}-macos-arm64}.dmg"
 command -v uv >/dev/null || { echo 'uv is required to create the installer layout' >&2; exit 1; }

@@ -7,7 +7,10 @@
 
 The released build ("release") only has the shown name (app/appname.txt) put
 where Info.plist says {app}; its file, identifier and folders stay. "trial" is the
-one handed to someone who already has Deban. "blind" is for blind tests: it also
+one handed to someone who already has Deban. Its identifier and folders are changed
+when somebody is to meet it for the first time again: the system remembers an answer
+about sound by identifier, and the copy given out before stays where it is, with its
+data. "blind" is for blind tests: it also
 takes made-up sound and pretend permissions (blindtest/), which no other build
 contains; check_blind_free.py shows that.
 """
@@ -22,7 +25,10 @@ RELEASE_ID = "app.deban.desktop"
 # The trial's file name says it is one: Finder shows the file name, whatever the display name.
 # flavor: (file name, bundle id, launcher lock folder, data folder, connector port, pairing folder)
 COPIES = {
-    "trial": ("Deban 测试.app", RELEASE_ID + ".trial", "Deban-Desktop-Trial", "deban-trial", 47652, "Deban-Orca-Trial"),
+    # The second trial. The first ("Deban 测试.app", .trial, deban-trial, 47652, Deban-Orca-Trial) is
+    # still installed where it was tried: nothing of its may be used again.
+    "trial": ("Deban 测试2.app", RELEASE_ID + ".trial2", "Deban-Desktop-Trial2", "deban-trial2", 47654,
+              "Deban-Orca-Trial2"),
     "blind": ("Deban-Blind.app", RELEASE_ID + ".blind", "Deban-Desktop-Blind", "deban-blind", 47653, "Deban-Orca-Blind"),
 }
 FLAVORS = ("release", *COPIES)
