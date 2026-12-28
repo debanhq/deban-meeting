@@ -362,6 +362,7 @@ def _open():
         "CREATE INDEX IF NOT EXISTS idx_utterances_meeting ON utterances(meeting_id)"))
     _conn.commit()
     carry_on_if_damaged(mark_named_titles)
+    carry_on_if_damaged(take_name_off_nobody)
     if uv < SCHEMA_VERSION:
         _conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         if had_tables:
@@ -401,6 +402,67 @@ def mark_named_titles():
             if not _tx_depth:
                 c.rollback()
             log.warning("db: titles were not marked: %s", describe(error))
+
+
+def take_name_off_nobody():
+    """Before 1.0.7 a name could be given to speaker 0, whoever on the other side no
+    voice told apart. Every meeting recorded afterwards then showed it. The name
+    moves to a number of its own, with the lines there are, so that they read as
+    before; which meeting it was given in was not kept. 0 has no name again.
+
+    The same in Recently deleted, or what is restored would read differently, or
+    put the name back on 0. A line marked unsure stays 0: it shows no name."""
+    with _lock:
+        c = conn()
+        try:
+            def held():
+                return c.execute("SELECT id, ref_id, kind, payload FROM trash ORDER BY deleted_at DESC, id DESC").fetchall()
+
+            named = c.execute("SELECT 1 FROM speakers WHERE id = 0").fetchone()
+            if not named and not c.execute("SELECT 1 FROM trash WHERE kind = 'speaker' AND ref_id = 0").fetchone():
+                return  # nothing is written, as with most databases
+
+            def number():  # never used before, and never given out again
+                new = c.execute("INSERT INTO speakers (created_at) VALUES (?)", (now(),)).lastrowid
+                c.execute("DELETE FROM speakers WHERE id = ?", (new,))
+                return new
+
+            with transaction():
+                to = None  # whose the lines of 0 are now
+                if named:
+                    to = number()
+                    c.execute("UPDATE speakers SET id = ? WHERE id = 0", (to,))
+                meetings = []
+                for row in held():
+                    try:
+                        payload = json.loads(row["payload"])
+                    except ValueError:
+                        continue
+                    if row["kind"] == "meeting":
+                        meetings.append((row["id"], payload))
+                    elif row["kind"] == "speaker" and row["ref_id"] == 0:
+                        new = number()
+                        to = to or new  # deleted under People: the last one so named
+                        for speaker in payload.get("speakers", []):
+                            speaker["id"] = new
+                        c.execute("UPDATE trash SET ref_id = ?, payload = ? WHERE id = ?",
+                                  (new, json.dumps(payload, ensure_ascii=False), row["id"]))
+                if to is None:
+                    return
+                c.execute("UPDATE utterances SET speaker_id = ? WHERE speaker_id = 0 AND COALESCE(unsure, 0) = 0", (to,))
+                for table in ("meeting_participants", "meeting_anon_labels"):
+                    c.execute(f"UPDATE {table} SET speaker_id = ? WHERE speaker_id = 0", (to,))
+                for trashed, payload in meetings:
+                    theirs = [row for table in ("utterances", "meeting_participants", "meeting_anon_labels")
+                              for row in payload.get(table, []) if row.get("speaker_id") == 0 and not row.get("unsure")]
+                    for row in theirs:
+                        row["speaker_id"] = to
+                    if theirs:
+                        c.execute("UPDATE trash SET payload = ? WHERE id = ?",
+                                  (json.dumps(payload, ensure_ascii=False), trashed))
+            log.info("db: the name on speaker 0 now has a number of its own")
+        except sqlite3.OperationalError as error:  # no room, or a column is not there yet
+            log.warning("db: speaker 0 keeps its name until the next start: %s", describe(error))
 
 
 def classify_error(e):

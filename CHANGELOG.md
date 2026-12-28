@@ -4,6 +4,9 @@
 
 **Fixes**
 
+- Japanese interface with speaker recognition off: naming an unidentified speaker (such as “話者1”), or picking a person for them during a meeting, now changes that meeting only. Before, the name also appeared in other meetings and in ones recorded later. New meetings no longer get it. Meetings that already show it keep it, because which one you meant was not recorded: open each one, press the name, and choose or type the right person. That changes only that meeting.
+- With speaker recognition on, naming a new voice during a meeting now remembers it in the Chinese and English interfaces too.
+
 **Agents**
 
 ## 1.0.6

@@ -314,7 +314,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
           <Transcript utterances={utts} pauses={pauses} empty={null} onReassign={onReassign} onSplit={onSplit} onDelete={onDelete} />
           <SpeakerSheet open={!!sheet} spk={sheet?.spk} name={sheet?.name} named={!!sheet?.named}
                         meetingId={meetingId} mode="live" suggest={sheet ? suggests[sheet.spk] : null}
-                        count={sheet ? utts.filter((u) => u.spk === sheet.spk).length : 0}
+                        count={sheet ? utts.filter((u) => u.spk === sheet.spk && !u.unsure).length : 0}
                         onClose={() => setSheet(null)} onRenamed={onRenamed}
                         onChanged={() => api(`/meeting/${meetingId}/roster`).then((r) => r && setRoster(r))} />
         </div>
