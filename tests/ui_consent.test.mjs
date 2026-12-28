@@ -92,6 +92,16 @@ test('every text exists in the four interface languages', () => {
   assert.doesNotMatch(hant, /数据|數據|默认|默認|软件|网络/)
 })
 
+test('the AI notice says the names people call you go with alerts and suggested replies', () => {
+  const said = {
+    en: /When you use alerts and suggested replies, the names you entered under “Names people call you” are also sent/,
+    ja: /通知と回答案の機能を使うと、「自分の呼ばれ方」に入力した名前も/,
+    zh: /使用提醒和建议回答时，您在“别人对你的称呼”里填写的称呼也会发给您选择的服务商/,
+    'zh-Hant': /使用提醒和建議回答時，您在「別人對你的稱呼」中填寫的稱呼也會傳送給您選擇的服務供應商/,
+  }
+  for (const [lang, phrase] of Object.entries(said)) assert.match(CONSENT_STRINGS[lang].consentAiBody('x'), phrase, lang)
+})
+
 test('alert kinds are fixed words in every language, not model output', () => {
   const text = readFileSync(new URL('../ui/src/i18n.js', import.meta.url), 'utf8')
   for (const key of ['yourTurn', 'consider', 'kindCONTRIBUTE', 'kindASK']) {
