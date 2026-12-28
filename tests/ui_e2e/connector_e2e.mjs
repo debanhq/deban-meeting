@@ -634,12 +634,12 @@ try {
   await mac.reload()
   await mac.evaluate(() => { window.__state.computer = null; window.__state.screen = null })
   const step = mac.locator('.ob-step', { hasText: '电脑声音' })
-  await step.locator('button', { hasText: '设置权限' }).click()
-  await step.locator('button', { hasText: '打开系统设置' }).waitFor()
-  assert.match(await step.innerText(), /没有允许/)
+  await step.getByRole('switch', { name: '电脑声音' }).click()
+  await step.locator('button', { hasText: '打开设置' }).waitFor()
+  assert.match(await step.innerText(), /仅系统录音/)
   await mac.screenshot({ path: join(out, 'guide-computer.png') })
   await mac.evaluate(() => { window.__answer = true })
-  await step.locator('button', { hasText: '再试一次' }).click()
+  await step.getByRole('switch', { name: '电脑声音' }).click()  // tried again
   await until('allowed', async () => (await mac.locator('.ob-step.ok', { hasText: '电脑声音' }).count()) === 1)
   assert.equal((await mac.evaluate(() => window.__asked)).includes('screen'), false)   // screen recording is never asked for
   await mac.close()
