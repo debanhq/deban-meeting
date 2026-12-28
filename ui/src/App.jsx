@@ -16,7 +16,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcLive, IcHistory, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -135,6 +135,7 @@ export default function App() {
   const [roomStop, setRoomStop] = useState(null)         // the running meeting is not recorded for it: {at, saved}
   const [textByHand, setTextByHand] = useState('')       // the clipboard would not take it: shown, selected
   const [sound, setSound] = useState({ computer: '', microphone: '' })  // what the running meeting is not getting
+  const [soundNotice, setSoundNotice] = useState(null)  // the one sentence about the sound, chosen by the service
   const [askingSound, setAskingSound] = useState(false)  // macOS is asking, and the meeting waits
   const [screenGranted, setScreenGranted] = useState(false)  // someone who gave screen recording before
   const showAiNotice = () => api('/consent', { quiet: true }).then((state) => { if (state?.ai) return aiNotice(state.ai) })
@@ -177,7 +178,6 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState(null)  // where Settings opens when a notice sends there
   const [thinkLess, setThinkLess] = useState(false)  // a missed alert that the "think less" switch could help
   const [llmLocal, setLlmLocal] = useState(true)
-  const [sysHeard, setSysHeard] = useState(null)  // sound from the computer in this meeting; null: not known
   const [micProblem, setMicProblem] = useState(null)  // why the user's voice is not being recorded (desktop)
   const [micLost, setMicLost] = useState(false)  // the browser's microphone stopped during the meeting
   const [summarizing, setSummarizing] = useState([])
@@ -289,7 +289,7 @@ export default function App() {
           if ('llm_on' in ev) setLlmOn(ev.llm_on !== false)
           if ('llm_error' in ev) setLlmError(ev.llm_error || '')
           if ('llm_local' in ev) setLlmLocal(!!ev.llm_local)
-          if ('sys_heard' in ev) setSysHeard(!!ev.sys_heard)
+          if ('sound_notice' in ev) setSoundNotice(ev.sound_notice || null)
           if ('unsaved' in ev) setUnsaved(ev.unsaved || 0)
           if ('recording_lost' in ev) setRecLost(ev.recording_lost || [])
           if ('quitting' in ev) setQuitting(!!ev.quitting)
@@ -614,6 +614,7 @@ export default function App() {
     const result = await post('/desktop/onboarding', {})
     if (result?.completed) setDesktopOnboarding(false)
   }} />
+  const said = soundHint(soundNotice, macBridge() ? 'mac' : window.__DEBAN_DESKTOP__ === true ? 'windows' : 'browser')
   return (
     <div className={'shell' + (navHidden ? ' nav-collapsed' : '')}>
       <aside className="sidenav">
@@ -705,14 +706,18 @@ export default function App() {
           {sound.computer && <div className="live-notice warn" role="alert" data-notice="computer-sound" data-reason={sound.computer}>
             {/* "Only your microphone is recorded" is not said where it is not. */}
             {/* "stuck" reads like "lost": it is still being tried, and screen recording is offered too. */}
-            {T(`sound_computer_${sound.computer === 'stuck' ? 'lost' : sound.computer}${(sound.microphone || !micOn) && !['unsure', 'silent'].includes(sound.computer) ? '_alone' : ''}`)}
-            {(sound.computer === 'denied' || sound.computer === 'unsure') && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+            {T(`sound_computer_${sound.computer === 'stuck' ? 'lost' : sound.computer}${(sound.microphone || !micOn) && !['unsure', 'silent', 'reconnecting', 'still_silent'].includes(sound.computer) ? '_alone' : ''}`)}
+            {['denied', 'unsure', 'still_silent'].includes(sound.computer) && macBridge() && <>{' '}<button onClick={() => openScreenRecordingSettings().catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
             {/* Only for someone who gave screen recording already, and only by their own press. */}
-            {['denied', 'unsure', 'stuck'].includes(sound.computer) && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
+            {['denied', 'unsure', 'stuck', 'still_silent'].includes(sound.computer) && screenGranted && macBridge() && <>{' '}<button data-action="old-way" onClick={() => macBridge().postMessage('useScreenAudio').catch(() => flash('desktopPermissionError'))}>{T('useScreenAudio')}</button></>}
           </div>}
-          {sound.microphone && <div className="live-notice warn" role="alert" data-notice="microphone-sound">
+          {/* With the lid shut over it, the microphone's permission is not the matter. */}
+          {sound.microphone && soundNotice !== 'lid_closed' && <div className="live-notice warn" role="alert" data-notice="microphone-sound">
             {T('sound_microphone')}
             {macBridge() && <>{' '}<button onClick={() => macBridge().postMessage('micSettings').catch(() => flash('desktopPermissionError'))}>{T('openSystemSettings')}</button></>}
+          </div>}
+          {said && <div className={'live-notice' + (['lid_closed', 'mic_silent'].includes(soundNotice) ? ' warn' : '')} role="status" data-notice="sound-hint" data-reason={soundNotice}>
+            {T(said.text)}{said.check && <>{' '}{T(said.check)}</>}
           </div>}
           {recLost.map((m) => (
             <div key={m.id} className="live-notice warn" role="alert" data-notice="recording-lost">
@@ -726,8 +731,8 @@ export default function App() {
           {view === 'live' && (
             <Live aiPending={aiPending} recordingOff={!!recordingOff} mode={mode} startedAt={startedAt} meetingId={meetingId} ctl={ctl} utts={utts}
                   rosterTick={rosterTick} micOn={micOn} autoEnd={autoEnd} rosterLocked={rosterLocked} suggests={suggests} llmOn={llmOn} llmError={llmError} alertMissed={alertMissed} translationMissed={translationMissed}
-                  thinkLess={thinkLess} llmLocal={llmLocal} sysHeard={sysHeard} micProblem={micProblem || (micLost ? 'unavailable' : null)}
-                  computerSaid={!!sound.computer} micSaid={!!sound.microphone}
+                  thinkLess={thinkLess} llmLocal={llmLocal} micProblem={micProblem || (micLost ? 'unavailable' : null)}
+                  micSaid={!!sound.microphone || soundNotice === 'lid_closed'}
                   topics={topics} ivs={ivs} onRenamed={onRenamed}
                   goHistory={(id) => { setHistOpenId(typeof id === 'number' ? id : null); setView('history') }}
                   showIv={(iv) => setCurrentIv(iv)} />

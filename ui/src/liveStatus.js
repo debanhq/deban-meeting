@@ -1,23 +1,14 @@
 // Which notice applies. No imports, so it can be tested without the page.
 
-export const CAPTION_WAIT_SEC = 30
+// The sentence about the meeting's sound is chosen by the service, one at a time. These
+// have no notice of their own; what the capture reports (computer_*, mic_missing) does,
+// with its buttons.
+export const SOUND_HINTS = ['lid_closed', 'mic_silent', 'computer_not_heard', 'not_recognised', 'no_voice']
 
-// The hint shown in place of "waiting" once a meeting has had no caption for a while.
-// `elapsed` is the recorded time, so it stands still during a pause.
-// B: nothing from the computer. C: sound, but nothing recognised. A: it cannot be told.
-// Where the capture has said why the computer's sound is missing, that notice stands
-// alone: A and B would only say the same, with less known.
-export function captionHint({ elapsed, captions, sysHeard, computerSaid = false }) {
-  if (captions > 0 || !(elapsed >= CAPTION_WAIT_SEC)) return null
-  if (computerSaid && sysHeard !== true) return null
-  if (typeof sysHeard !== 'boolean') return 'A'
-  return sysHeard ? 'C' : 'B'
-}
-
-// The line under it that says what to check; C has none.
-export function captionCheck(hint, platform) {
-  if (hint !== 'A' && hint !== 'B') return null
-  return platform === 'mac' ? 'captionCheckMac' : platform === 'windows' ? 'captionCheckWindows' : null
+export function soundHint(notice, platform) {
+  if (!SOUND_HINTS.includes(notice)) return null
+  // Windows has one more thing to look at when nothing comes from the computer.
+  return { text: 'hint_' + notice, check: notice === 'computer_not_heard' && platform === 'windows' ? 'captionCheckWindows' : null }
 }
 
 // The status over a meeting whose recording is off for lack of room: the meeting goes on, and it
@@ -27,7 +18,7 @@ export function recordingOffKey(mode, roomStop) {
   return roomStop.at ? 'pillRecStopped' : 'pillNotRecording'
 }
 
-// `said`: the capture's own notice about the microphone is up, which is enough.
+// `said`: the capture's own notice about the microphone is up, or the lid is shut over it.
 export function micMessage(problem, platform, said = false) {
   if (!problem || said) return null
   if (platform === 'mac') return 'micMac'
@@ -35,7 +26,6 @@ export function micMessage(problem, platform, said = false) {
   return 'micBrowser'
 }
 
-// Why the speech model is not ready, as the service tells it; where it cannot tell, nothing is guessed.
 export function modelFailedKey(reason) {
   return reason === 'download' || reason === 'load' ? `modelFailed_${reason}` : 'modelFailed'
 }

@@ -1187,7 +1187,6 @@ select:disabled { opacity: .5; cursor: not-allowed; }
 
 .live-notice { padding: 6px 14px; font-size: 12.5px; color: var(--muted, #8a8f98); background: color-mix(in srgb, var(--panel, #f4f5f7) 70%, transparent); border-bottom: 1px solid var(--border, #e5e7eb); text-align: center; }
 .live-notice.warn { color: var(--text, inherit); background: var(--amber-soft); border-bottom-color: var(--amber); }
-.empty-check { display: block; margin-top: 6px; font-size: 0.85em; }
 /* The alert card floats over the top right: these must stay readable beside it. */
 .live-notice[data-notice="mic"], .live-notice[data-notice="alert-missed"], .live-notice[data-notice="translation-missed"], .live-notice[data-notice="unsaved"], .live-notice[data-notice="disk-low"] { text-align: left; padding-right: min(490px, 50%); }
 .copy-by-hand { position: fixed; inset: 0; z-index: 10001; display: flex; align-items: center; justify-content: center; background: var(--bg); }

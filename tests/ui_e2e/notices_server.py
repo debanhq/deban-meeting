@@ -103,12 +103,13 @@ def say():
 def age(seconds: float):
     """As if the meeting had been recording for this much longer."""
     pipeline.meeting_started -= seconds
+    pipeline.sound.before += seconds
     pipeline._pub_state()
     return {}
 
 
-def sound():
-    pipeline.receive_native_audio(pipeline.meeting_id, "sys", np.full(1600, 0.1, dtype=np.float32))
+def sound(channel: str = "sys", level: float = 0.1):
+    pipeline.receive_native_audio(pipeline.meeting_id, channel, np.full(1600, level, dtype=np.float32))
     return {}
 
 

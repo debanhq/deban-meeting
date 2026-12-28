@@ -2,58 +2,32 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  CAPTION_WAIT_SEC, captionCheck, captionHint, isLocalAddress, micMessage, needsProxyNote, recordingOffKey, stanceGivenUp, summaryReasonKey,
+  isLocalAddress, micMessage, needsProxyNote, recordingOffKey, soundHint, stanceGivenUp, summaryReasonKey,
 } from '../ui/src/liveStatus.js'
+import { CAPTURE_STRINGS } from '../ui/src/captureStrings.js'
 import { STATUS_STRINGS } from '../ui/src/statusStrings.js'
 
-const at = (elapsed, captions, sysHeard) => captionHint({ elapsed, captions, sysHeard })
-
-test('no hint before 30 seconds, and none once there is a caption', () => {
-  assert.equal(CAPTION_WAIT_SEC, 30)
-  assert.equal(at(29.9, 0, false), null)
-  assert.equal(at(30, 0, false), 'B')
-  assert.equal(at(300, 1, false), null)
-  assert.equal(at(NaN, 0, false), null)
+test('the window says the sentences the service chose that have no notice of their own', () => {
+  for (const notice of ['lid_closed', 'mic_silent', 'computer_not_heard', 'not_recognised', 'no_voice']) {
+    assert.equal(soundHint(notice, 'mac').text, 'hint_' + notice)
+    for (const lang of ['zh', 'zh-Hant', 'ja', 'en']) assert.ok(CAPTURE_STRINGS[lang]['hint_' + notice], `${lang} ${notice}`)
+  }
+  // What the capture reports is shown with its buttons, not a second time.
+  for (const notice of [null, undefined, 'mic_missing', 'computer_denied', 'computer_silent', 'computer_still_silent', 'something_newer'])
+    assert.equal(soundHint(notice, 'mac'), null, String(notice))
 })
 
-test('silent all the way: nothing from the computer', () => {
-  for (const elapsed of [30, 60, 600]) assert.equal(at(elapsed, 0, false), 'B')
+test('only Windows has something more to check when the computer is not heard', () => {
+  assert.equal(soundHint('computer_not_heard', 'windows').check, 'captionCheckWindows')
+  assert.equal(soundHint('computer_not_heard', 'mac').check, null)
+  assert.equal(soundHint('no_voice', 'windows').check, null)
 })
 
-test('somebody speaks after 30 seconds: the hint shows and then goes', () => {
-  assert.equal(at(31, 0, false), 'B')
-  assert.equal(at(33, 0, true), 'C')
-  assert.equal(at(35, 1, true), null)
-})
-
-test('only the microphone has sound: still nothing from the computer', () => {
-  // The server counts only the computer's channel (tests/test_sound_heard.py).
-  assert.equal(at(45, 0, false), 'B')
-  // What the user says becomes a caption, and the hint goes.
-  assert.equal(at(46, 1, false), null)
-})
-
-test('only the other side has sound and none of it is recognised yet', () => {
-  assert.equal(at(45, 0, true), 'C')
-})
-
-test('a pause holds the recorded time, so the hint does not appear during it', () => {
-  // Live.jsx stops advancing the elapsed time while paused.
-  assert.equal(at(20, 0, false), null)
-  assert.equal(at(20, 0, false), null)
-})
-
-test('A when the sound cannot be told', () => {
-  assert.equal(at(40, 0, null), 'A')
-  assert.equal(at(40, 0, undefined), 'A')
-})
-
-test('what to check follows A and B only, by operating system', () => {
-  assert.equal(captionCheck('A', 'windows'), 'captionCheckWindows')
-  assert.equal(captionCheck('B', 'mac'), 'captionCheckMac')
-  assert.equal(captionCheck('C', 'mac'), null)
-  assert.equal(captionCheck('B', 'browser'), null)
-  assert.equal(captionCheck(null, 'mac'), null)
+test('what is said while it is reconnecting and after is written in all four languages', () => {
+  for (const lang of ['zh', 'zh-Hant', 'ja', 'en'])
+    for (const key of ['sound_computer_reconnecting', 'sound_computer_still_silent']) assert.ok(CAPTURE_STRINGS[lang][key], `${lang} ${key}`)
+  // Not heard yet is not the same as not recorded.
+  assert.ok(!CAPTURE_STRINGS.zh.hint_computer_not_heard.includes('没录到'))
 })
 
 test('the microphone notice says where to look on each system', () => {
@@ -119,16 +93,12 @@ test('the Windows microphone hints name all three system switches', () => {
       for (const name of names) assert.ok(STATUS_STRINGS[lang][key].includes(name), `${lang} ${key} ${name}`)
 })
 
-test('one notice for one missing sound: the capture\'s, which knows why', () => {
-  for (const sysHeard of [false, null, undefined]) {
-    assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard, computerSaid: true }), null)
-  }
-  assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard: true, computerSaid: true }), 'C')  // another matter
-  assert.equal(captionHint({ elapsed: 60, captions: 0, sysHeard: false, computerSaid: false }), 'B')
+test('one notice for one missing sound, and no permission is asked for with the lid shut', () => {
   assert.equal(micMessage('unavailable', 'mac', true), null)
   assert.equal(micMessage('unavailable', 'mac', false), 'micMac')
   const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
-  assert.ok(app.includes('computerSaid={!!sound.computer} micSaid={!!sound.microphone}'))
+  assert.ok(app.includes("micSaid={!!sound.microphone || soundNotice === 'lid_closed'}"))
+  assert.ok(app.includes("{sound.microphone && soundNotice !== 'lid_closed' &&"))
 })
 
 test('with the recording stopped, the status over the meeting says so and does not look like recording', () => {

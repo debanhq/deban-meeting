@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { authorised, launchCodes, openWindow } from './access.mjs'
 import { STATUS_STRINGS } from '../../ui/src/statusStrings.js'
+import { CAPTURE_STRINGS } from '../../ui/src/captureStrings.js'
 
 const root = resolve(import.meta.dirname, '../..')
 const { chromium } = createRequire(join(root, 'ui/package.json'))('playwright')
@@ -100,19 +101,27 @@ try {
       await page.locator('.live').waitFor()
       await page.waitForTimeout(2000)
 
-      // No captions: nothing before 30 seconds, then by whether there is sound.
-      assert.equal(await page.locator('[data-notice^="no-captions"]').count(), 0)
+      // What is said about the sound: nothing at first, then the one sentence that helps most.
+      const hint = '[data-notice="sound-hint"]', S = CAPTURE_STRINGS[ui]
+      assert.equal(await page.locator(hint).count(), 0)
       await page.locator('.col-title .col-act').first().waitFor()
-      await test('age?seconds=31')
-      await shows('[data-notice="no-captions-B"]', T.captionHintB)
-      await shot('1-no-sound')
+      await test('age?seconds=16')  // both channels of this window are silent
+      await shows(hint, S.hint_mic_silent)
+      await shot('1-microphone-silent')
+      await test('sound?channel=mic&level=0.002')
+      await shows(hint, S.hint_no_voice)
+      await shot('2-no-voice')
+      await test('age?seconds=5')
+      await shows(hint, S.hint_computer_not_heard)
+      await shot('3-computer-not-heard')
       await page.evaluate(() => { window.__DEBAN_DESKTOP__ = true })
-      await shows('[data-notice="no-captions-B"]', T.captionCheckWindows)
-      await shot('2-no-sound-windows')
+      await test('age?seconds=0')  // the window draws again with the next state it is told
+      await shows(hint, T.captionCheckWindows)
+      await shot('3b-computer-not-heard-windows')
       await test('sound')
-      await shows('[data-notice="no-captions-C"]', T.captionHintC)
-      assert.equal(await page.locator('.empty-check').count(), 0)
-      await shot('3-sound-no-speech')
+      await page.locator(hint).filter({ hasText: S.hint_computer_not_heard }).waitFor({ state: 'detached' })
+      await shot('3c-computer-heard')
+      assert.equal(await page.locator(hint).count(), 1)  // still no caption
 
       // The microphone.
       await test('microphone?problem=denied')
@@ -129,7 +138,7 @@ try {
       await test('mode?kind=alert&value=timeout')
       await test('say')
       await shows('[data-notice="alert-missed"]', T.alertThinkLessHint)
-      assert.equal(await page.locator('[data-notice^="no-captions"]').count(), 0, 'the hint stays after captions')
+      await page.locator(hint).waitFor({ state: 'detached' })  // gone with the first caption
       await shot('6-alert-missed')
 
       // Thinking used up the room: asked once more, then the card says so and leads to the switch.
