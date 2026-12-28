@@ -27,6 +27,7 @@ class NativeAudioTests(unittest.TestCase):
                                    cur_record=True, cur_mic=True, recorder=recorder,
                                    vads={"sys": vad, "mic": vad}, _native_record_anchor=10,
                                    _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0},
+                                   _not_from_the_pause=lambda channel, samples: samples,
                                    _hear=lambda samples: None, _after_sound=lambda: None,
                                    sound=SimpleNamespace(feed=lambda channel, samples: None))
         with patch('app.pipeline.time.monotonic', return_value=12):
@@ -95,6 +96,7 @@ print(json.dumps([channel, samples.tolist(), source.read(), said]))
             pipeline = SimpleNamespace(lock=threading.Lock(), meeting_id=1, state="recording", cur_record=True, cur_mic=True,
                                        recorder=recorder, vads={"sys": vad, "mic": vad}, _native_record_anchor=0.0,
                                        _native_record_offset=0, _native_record_samples={"sys": 0, "mic": 0},
+                                       _not_from_the_pause=lambda channel, samples: samples,
                                        _hear=lambda samples: None, _after_sound=lambda: None,
                                    sound=SimpleNamespace(feed=lambda channel, samples: None))
             now = 0.0

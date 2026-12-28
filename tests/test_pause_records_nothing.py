@@ -137,6 +137,7 @@ print(json.dumps([sorted(c for c, _ in stretches), db.query_one("SELECT COUNT(*)
         out = self.run_app("""
 start()
 pipeline.meeting_started -= 100                            # as if the meeting had gone on for a while
+began = pipeline.meeting_started
 go_on = threading.Event()
 pipeline.asr.transcribe = lambda audio, language=None: (go_on.wait(10), transcribe(audio))[1]
 give(SAID, 2.0)
@@ -145,11 +146,11 @@ time.sleep(1.5)
 client.post("/api/meeting/resume")
 go_on.set()
 settle()
-print(json.dumps([r["start_time"] for r in db.query("SELECT start_time FROM utterances")]))
+print(json.dumps([r["start_time"] - (r["ts"] - began) for r in db.query("SELECT start_time, ts FROM utterances")]))
 """)
         self.assertTrue(out)                               # the microphone's is taken for an echo
-        for offset in out:
-            self.assertAlmostEqual(offset, 100, delta=0.7)
+        for moved in out:                                  # from where it was spoken, not by the pause
+            self.assertAlmostEqual(moved, 0, delta=0.01)
 
     def test_what_arrives_at_the_moment_of_going_on_is_silence(self):
         # A block that the capture was still gathering when the person pressed to go on holds

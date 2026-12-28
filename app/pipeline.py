@@ -231,7 +231,7 @@ class Pipeline:
         self.labels_of = {}           # ended meeting -> the numbers its unnamed voices had on screen
         self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
-        self._shell_word = "idle"  # the last said to the Mac app  # what the Mac app was last told
+        self._shell_word = "idle"  # what the Mac app was last told
 
         self.transcribe_q = queue.Queue()
         self.segments_left = 0  # handed to recognition and not yet through it
