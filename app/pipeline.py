@@ -2018,7 +2018,6 @@ class Pipeline:
 
     def _pub_state(self):
         self.sound_notice = self._choose_notice()
-        bus.publish({"type": "state", "sound_notice": self.sound_notice}, store=False)
         bus.publish({"type": "state", "mode": self.state, "ready": self.can_record, "asr_loading": self.asr_loading, "asr_error": self.asr_error,
                      "asr_error_reason": self.asr_error_reason,
                      "models_waiting": self.models_waiting, "boot_error": self.boot_error, "tidying": self.tidying,
@@ -2028,6 +2027,7 @@ class Pipeline:
                      "unsaved": len(self.unsaved), "quitting": self.quitting, "unfinished": self.unfinished(),
                      "meeting_id": self.meeting_id, "paused_by_app": self.paused_by_app, "llm_on": self.llm.available,
                      **self._sound_at_risk(), "llm_error": self.llm.check_error,
+                     "sound_notice": self.sound_notice,
                      "recording_lost": self._lost_notices(),
                      "ai_notice_pending": self.llm.notice_pending,
                      "translate": self.cur_translate, "mic": self.cur_mic,
