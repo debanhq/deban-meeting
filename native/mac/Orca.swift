@@ -122,7 +122,7 @@ final class Orca: NSObject {
             "ja": ("Orca プラグインとの接続が切れました。会議は続いています", "メニューバーの {app} のアイコンから、終了して保存できます。"),
         ],
         "crash": [
-            "en": ("{app} stopped unexpectedly", "Restart the recording program from the Orca panel."),
+            "en": ("{app} stopped unexpectedly", "Restart the recorder from the Orca panel."),
             "zh": ("{app} 意外停止了", "请在 Orca 面板里重新启动录音程序。"),
             "zh-Hant": ("{app} 意外停止了", "請在 Orca 面板裡重新啟動錄音程式。"),
             "ja": ("{app} が予期せず停止しました", "Orca のパネルから録音プログラムを再起動してください。"),
@@ -130,6 +130,9 @@ final class Orca: NSObject {
     ]
     /// Over and done with: "OK" in the menu puts these aside.
     static let putAside: Set<String> = ["ended", "cut", "lost", "away", "crash"]
+    /// Beside these the menu offers to open Deban: its window has what mends them, and it
+    /// comes only on that click.
+    static let opens: Set<String> = ["start", "crash"]
     /// Each kind of notification under its own name: a later one does not take its place.
     static func noteID(_ title: String) -> String { "deban-" + title }
 
@@ -158,9 +161,9 @@ final class Orca: NSObject {
 
     // Said quietly at each start. The mark in the menu bar does not depend on it.
     static let began: [Word: (title: String, body: String)] = [
-        .beganEnglish: ("Recording started", "{app} is recording. Its icon stays in the menu bar while it does."),
-        .beganChinese: ("开始录音了", "{app} 正在录音。录音时菜单栏一直有它的图标。"),
-        .beganTraditional: ("開始錄音了", "{app} 正在錄音。錄音時選單列一直有它的圖示。"),
+        .beganEnglish: ("Recording started", "{app} is recording. Its icon is in the menu bar while it does."),
+        .beganChinese: ("开始录音了", "{app} 正在录音。录音时菜单栏会有它的图标。"),
+        .beganTraditional: ("開始錄音了", "{app} 正在錄音。錄音時選單列會有它的圖示。"),
         .beganJapanese: ("録音を開始しました", "{app} が録音しています。録音中はメニューバーにアイコンが表示されます。"),
     ]
 
@@ -369,9 +372,9 @@ final class Orca: NSObject {
     var markLanguage: (String) -> Void = { _ in }
     var soundWord: (Word) -> Void = { _ in }  // the app's to answer: only it asks macOS anything
     var questionPending: () -> Void = {}  // "keep recording" is offered in the mark's menu
-    /// The mark's warning: the line for its menu, nil when nothing is wrong; and whether
-    /// "OK" there puts it aside.
-    var showFault: (_ title: String?, _ putAside: Bool) -> Void = { _, _ in }
+    /// The mark's warning: the line for its menu, nil when nothing is wrong; whether "OK"
+    /// there puts it aside; and whether the menu offers to open Deban.
+    var showFault: (_ title: String?, _ putAside: Bool, _ open: Bool) -> Void = { _, _, _ in }
     /// A "fault-..." or "mark-..." line, read off the service's output. A check takes it at once.
     lazy var faulted: (String) -> Void = { [weak self] line in DispatchQueue.main.async { self?.warn(line) } }
     private(set) var dead = false  // the service is gone, and this app stays only to say so
@@ -380,11 +383,11 @@ final class Orca: NSObject {
     /// on the mark alone. "fault-none": nothing is wrong any more.
     func warn(_ line: String) {
         let parts = line.split(separator: "-", maxSplits: 2).map(String.init)
-        if parts.count == 2 && parts[1] == "none" { showFault(nil, false); return }
+        if parts.count == 2 && parts[1] == "none" { showFault(nil, false, false); return }
         guard parts.count == 3, let words = Self.faults[parts[1]]?[parts[2]] else { return }
         markLanguage(parts[2])
         let title = words.title.replacingOccurrences(of: "{app}", with: Self.appName)
-        showFault(title, Self.putAside.contains(parts[1]))
+        showFault(title, Self.putAside.contains(parts[1]), Self.opens.contains(parts[1]))
         if parts[0] == "fault" { notify(title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
     }
 
@@ -398,7 +401,7 @@ final class Orca: NSObject {
     /// The service has ended, however it ended: nothing is being recorded any more.
     func serviceGone() {
         showMark(false)
-        showFault(nil, false)
+        showFault(nil, false, false)
         indicate(false)
     }
 
@@ -607,10 +610,11 @@ final class RecordingMark: NSObject {
     private var language = RecordingMark.preferred
     private var asked = false
     private var recording = false
-    private var fault: (title: String, putAside: Bool)?
+    private var fault: (title: String, putAside: Bool, open: Bool)?
     var onEnd: () -> Void = {}
     var onStill: () -> Void = {}
     var onSeen: () -> Void = {}
+    var onOpen: () -> Void = {}
     /// The item in the menu bar. A check gives none, and reads the menu.
     var make: () -> NSStatusItem? = { NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength) }
 
@@ -620,12 +624,13 @@ final class RecordingMark: NSObject {
         return ["zh", "ja"].first { first.hasPrefix($0) } ?? "en"
     }
 
-    static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String) {
+    static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String, open: String) {
+        let app = Orca.appName
         switch language {
-        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了")
-        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了")
-        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる")
-        default: return ("Meeting in progress", "End and save", "Keep recording", "OK")
+        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)")
+        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)")
+        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く")
+        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)")
         }
     }
 
@@ -654,6 +659,9 @@ final class RecordingMark: NSObject {
         if recording {
             menu.addItem(withTitle: words.end, action: #selector(end), keyEquivalent: "").target = self
         }
+        if fault?.open == true {
+            menu.addItem(withTitle: words.open, action: #selector(openApp), keyEquivalent: "").target = self
+        }
         if fault?.putAside == true {
             menu.addItem(withTitle: words.seen, action: #selector(seen), keyEquivalent: "").target = self
         }
@@ -670,14 +678,16 @@ final class RecordingMark: NSObject {
 
     @objc private func seen() { onSeen() }
 
+    @objc private func openApp() { onOpen() }
+
     func show(_ on: Bool) {
         recording = on
         if !on { asked = false }
         refresh()
     }
 
-    func warn(_ title: String?, putAside: Bool) {
-        fault = title.map { ($0, putAside) }
+    func warn(_ title: String?, putAside: Bool, open: Bool = false) {
+        fault = title.map { ($0, putAside, open) }
         refresh()
     }
 

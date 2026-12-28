@@ -1,8 +1,9 @@
 """What Deban does when the connected app is no longer there, and when to leave.
 
 The plugin makes a signed request every 30 seconds while it is running. Silence
-means Orca was quit or the plugin turned off. (And when a Deban started for the
-plugin cannot start up, its window comes: only there does it say why.) Then:
+means Orca was quit or the plugin turned off. (And when a Deban started for the plugin
+cannot start up, its window comes: only there does it say why. Not the copy that shows
+none.) Then:
 
 (The copy the plugin downloaded shows no window: what a window would have said
 is told to the Mac app as a fault, for its menu bar and a quiet notification, and
@@ -142,11 +143,12 @@ class Lifecycle:
 
     def _watch_start_up(self, pipeline):
         """Why, and what can be done (try the copy again, open the data folder), is
-        said in the window, and the plugin's start keeps that away. It comes for any copy:
-        the buttons that mend it are there."""
+        said in the window, and the plugin's start keeps that away. The copy that shows no
+        window brings none: the app's page, the menu bar and a notification say it, and
+        the window comes when the person opens Deban there."""
         if self.for_plugin and pipeline.boot_error and not self.failure_shown:
             self.failure_shown = True
-            self.connector._attention(True, card=True)
+            self.connector._attention(True)
         elif self.failure_shown and pipeline.ready and not pipeline.boot_error:
             self.failure_shown = False  # mended by a press there: out of the way again
             self.connector._attention(False)

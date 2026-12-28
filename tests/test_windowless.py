@@ -202,15 +202,18 @@ print(json.dumps([stayed, said("gone")[:1]]))
 """)
         self.assertEqual(out, [[], ["gone"]])
 
-    def test_a_start_that_failed_brings_the_window_with_its_buttons_and_is_said(self):
+    def test_a_start_that_failed_is_said_and_brings_no_window_to_who_has_only_the_plugin(self):
         out = self.run_copy("""
-own(); pair(); told.clear()
-pipeline.boot_error = {"code": "db_error"}
-later(2)
-print(json.dumps([shows(), said("fault-")]))
-pipeline.boot_error = None
+seen = []
+for value in (True, False):                          # the plugin's copy, then one installed by hand
+    own(value); life.failure_shown = False; told.clear()
+    pipeline.boot_error = {"code": "db_error"}
+    later(2)
+    seen.append([shows(), said("fault-")])
+    pipeline.boot_error = None; later(2)
+print(json.dumps(seen))
 """)
-        self.assertEqual(out, [1, ["fault-start-ja"]])
+        self.assertEqual(out, [[0, ["fault-start-ja"]], [1, []]])
 
 
 if __name__ == "__main__":

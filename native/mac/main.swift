@@ -96,13 +96,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         orca.markLanguage = { [recordingMark] language in recordingMark.speak(language) }
         orca.questionPending = { [recordingMark] in recordingMark.question() }
         orca.soundWord = { [weak self] word in self?.sound(word) }
-        orca.showFault = { [recordingMark] title, putAside in recordingMark.warn(title, putAside: putAside) }
+        orca.showFault = { [recordingMark] title, putAside, open in recordingMark.warn(title, putAside: putAside, open: open) }
         recordingMark.onEnd = { [weak orca] in orca?.tell?("end") }
         recordingMark.onStill = { [weak orca] in orca?.tell?("still") }
         recordingMark.onSeen = { [weak orca] in
             guard let orca else { return }
             if orca.dead { orca.leave() } else { orca.tell?("seen") }
         }
+        recordingMark.onOpen = { [weak self] in self?.openFromTheMenu() }
         installMainMenu()
         launchedWithScreenCapture = CGPreflightScreenCaptureAccess()
         if let at = UserDefaults.standard.object(forKey: Self.screenGrantRelaunchKey) as? Date {
@@ -419,17 +420,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             while !CGPreflightScreenCaptureAccess() { Thread.sleep(forTimeInterval: 0.5) }
             DispatchQueue.main.async {
                 guard let self, self.onboardingActive else { return }
-                self.scheduleReopenAfterExit()
+                self.scheduleReopenAfterExit(arguments: self.orca.relaunchArguments)
                 NSApp.terminate(nil)
             }
         }
     }
 
-    private func scheduleReopenAfterExit() {
+    private func scheduleReopenAfterExit(arguments: [String]) {
         UserDefaults.standard.set(Date(), forKey: Self.screenGrantRelaunchKey)
         let reopen = Process()
         reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
-        reopen.arguments = ["-c", "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec /usr/bin/open \"$@\"", "deban-reopen", String(getpid()), Bundle.main.bundlePath] + orca.relaunchArguments
+        reopen.arguments = ["-c", "i=0; while kill -0 \"$1\" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.2; i=$((i+1)); done; shift; exec /usr/bin/open \"$@\"", "deban-reopen", String(getpid()), Bundle.main.bundlePath] + arguments
         do { try reopen.run() } catch { NSLog("Deban reopen helper failed: %@", error.localizedDescription) }
     }
 
@@ -480,12 +481,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         return false
     }
 
+    /// Opened by the person with the service gone: started again, as theirs, with its window.
+    /// Not for the plugin, or the copy that shows no window would show none.
+    private func startAgain() {
+        scheduleReopenAfterExit(arguments: [])
+        NSApp.terminate(nil)
+    }
+
+    /// "Open Deban Meeting" in the menu bar: the person's, as from the Finder. Only then does
+    /// the copy that shows no window bring one.
+    private func openFromTheMenu() {
+        if orca.dead { startAgain(); return }
+        orca.opened()
+        orca.unhide()
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(webview)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if orca.dead {  // opened by the person: started again, as theirs
-            scheduleReopenAfterExit()
-            NSApp.terminate(nil)
-            return true
-        }
+        if orca.dead { startAgain(); return true }
         orca.opened()
         if !flag { window?.makeKeyAndOrderFront(nil); window?.makeFirstResponder(webview) }
         return true
