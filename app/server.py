@@ -1489,6 +1489,8 @@ def settings_post(patch: dict):
         if pipeline.state != "idle":
             patch = {key: value for key, value in patch.items() if key == "ui_lang"}
         cfg = dict(config.update(patch))
+    if "ui_lang" in patch:
+        pipeline.tell_shell()  # the menu bar changes its language with the window
     bus.publish({"type": "settings", **{k: cfg[k] for k in
                  ("src_lang", "out_lang", "max_spk", "record_audio")}}, store=False)
     return cfg

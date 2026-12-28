@@ -576,6 +576,7 @@ class Connector:
             except OSError as error:  # it holds for this run
                 log.warning("the panel's language could not be saved: %s", describe(error))
             from .pipeline import pipeline
+            pipeline.tell_shell()  # the menu bar too, with a meeting going
             pipeline._pub_state()
         return True
 

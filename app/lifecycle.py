@@ -82,6 +82,7 @@ class Lifecycle:
         self.failure_shown = False  # the window is up to say why Deban could not start
         self.cut_short = None       # the meeting that was ended because its sound stopped coming
         self.told_fault = None      # (code, which one) the Mac app's menu bar shows
+        self.told_in = ""           # and in which language
         self.notified = set()       # faults that have had their notification
         self.last_meeting = None    # the one running, or the last that did
         self.noted_unwritten = None  # which of the marks for "not all written yet" are there
@@ -284,14 +285,15 @@ class Lifecycle:
             self.notified |= self._said_as(each)
         top = shown[0] if shown else None
         words = []
-        if top != self.told_fault or top in new:
+        language = localization.language()
+        if top != self.told_fault or top in new or (top and language != self.told_in):
             words.append("fault-none" if not top else f"{'fault' if top in new else 'mark'}-{top[0]}")
         words += [f"note-{each[0]}" for each in new if each != top]
         if windowless and self._mic_left_out_to_say(pipeline):
             words.append("note-mic")
-        self.told_fault = top
+        self.told_fault, self.told_in = top, language
         for word in words:
-            self.connector._tell(word if word == "fault-none" else f"{word}-{localization.language()}")
+            self.connector._tell(word if word == "fault-none" else f"{word}-{language}")
         if words:
             self.connector._changed()
 

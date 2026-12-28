@@ -237,6 +237,42 @@ print(json.dumps(seen))
             ["ended in the window while paused", ["idle"], "idle"],
             ["ended by itself while paused", ["idle"], "idle"]])
 
+    def test_the_menu_bar_changes_its_language_with_the_meeting_going(self):
+        out = self.run_app(SETUP + """
+from app import config, shell
+import app.connector as door
+from app.connector import connector
+words = []
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+shell.tell_app = words.append
+config.update({"ui_lang": "ja"})
+def told():
+    said = [w for w in words if w.startswith(("recording", "paused", "idle", "began", "speak"))]
+    del words[:]
+    return said
+seen = []
+window.post("/api/settings", json={"ui_lang": "en"}); seen.append(told())          # no meeting: nothing to change
+window.post("/api/meeting/start", json={"consent": True}); seen.append(told())
+window.post("/api/settings", json={"ui_lang": "zh"}); seen.append(told())          # chosen in the window
+window.post("/api/settings", json={"ui_lang": "zh"}); seen.append(told())
+window.post("/api/meeting/pause"); told()
+door.own_copy = lambda: True
+connector.speak("en"); seen.append(told())                                          # the panel's, in the plugin's copy
+# The warning's line is said again in the new language, though it warns of the same.
+life = connector.lifecycle
+connector._tell = words.append                      # the warnings go this way
+life.faults = lambda pipeline: [("cut", 1)]
+life.notified, life.dismissed, life.told_fault = set(), set(), None
+life._watch_fault(pipeline); del words[:]
+life._watch_fault(pipeline); again = [w for w in words if w.startswith(("fault", "mark"))]; del words[:]
+del words[:]
+connector.speak("ja")                             # the watch may say it before the call below does
+life._watch_fault(pipeline); changed = [w for w in words if w.startswith(("fault", "mark"))]
+print(json.dumps([seen, again, changed]))
+""")
+        self.assertEqual(out, [[[], ["recording", "began-en"], ["speak-zh"], [], ["speak-en"]], [], ["mark-cut-ja"]])
+
     def test_resume_chosen_in_the_menu_bar_reaches_the_service_and_is_no_word_to_quit(self):
         out = self.run_app(SETUP + """
 import time

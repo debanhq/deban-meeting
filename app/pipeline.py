@@ -232,6 +232,7 @@ class Pipeline:
         self.look_at_room = threading.Event()  # now, not at the next turn: a write of sound failed
         self._shell_lock = threading.Lock()
         self._shell_word = "idle"  # what the Mac app was last told
+        self._shell_language = ""  # and the language of its menu bar
 
         self.transcribe_q = queue.Queue()
         self.segments_left = 0  # handed to recognition and not yet through it
@@ -1967,12 +1968,17 @@ class Pipeline:
             return
         with self._shell_lock:
             word = "idle" if self.meeting_id is None else "paused" if self.state == "paused" else "recording"
+            began = self._shell_word == "idle"
             if word != self._shell_word:
-                began = self._shell_word == "idle"
                 self._shell_word = word
                 shell.tell_app(word)
-                if began and word != "idle":  # once for each meeting, whoever began it
-                    shell.tell_app("began-" + localization.language())
+            if word != "idle":
+                language = localization.language()
+                if began:  # once for each meeting, whoever began it
+                    shell.tell_app("began-" + language)
+                elif language != self._shell_language:  # changed with the meeting going
+                    shell.tell_app("speak-" + language)
+                self._shell_language = language
 
     def forget_unsaved(self):
         """The person closed the warning."""

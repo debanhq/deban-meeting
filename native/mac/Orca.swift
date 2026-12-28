@@ -315,7 +315,7 @@ final class Orca: NSObject {
             let text = String(data: line, encoding: .utf8)
             if let text, text.hasPrefix("@deban "), let word = Word(rawValue: String(text.dropFirst(7))) {
                 found.append(word)
-            } else if let text, ["fault-", "mark-", "note-"].contains(where: { text.hasPrefix("@deban " + $0) }) {
+            } else if let text, ["fault-", "mark-", "note-", "speak-"].contains(where: { text.hasPrefix("@deban " + $0) }) {
                 faulted(String(text.dropFirst(7)))
             } else if !line.isEmpty {
                 try? FileHandle.standardError.write(contentsOf: line + Data([10]))
@@ -403,6 +403,8 @@ final class Orca: NSObject {
     /// on the mark alone. "note-...": in a notification alone, the mark saying something more
     /// pressing, or nothing lasting being wrong. "fault-none": nothing is wrong any more.
     func warn(_ line: String) {
+        // "speak-<language>": the language changed with a meeting going.
+        if line.hasPrefix("speak-") { markLanguage(String(line.dropFirst(6))); return }
         let parts = line.split(separator: "-", maxSplits: 2).map(String.init)
         if parts.count == 2 && parts[1] == "none" { showFault(nil, false, false); return }
         guard parts.count == 3, let words = Self.faults[parts[1]]?[parts[2]] else { return }

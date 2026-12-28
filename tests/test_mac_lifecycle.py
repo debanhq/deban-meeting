@@ -246,6 +246,12 @@ do {
     orca.markPaused = { told.append($0 ? "paused" : "running") }
     for word in orca.words(in: Data("@deban recording\\n@deban paused\\n@deban recording\\n@deban idle\\n".utf8)) { orca.obey(word) }
     out["paused words"] = told
+    var spoken: [String] = []
+    let other = Orca(arguments: plugin)
+    other.markLanguage = { spoken.append($0) }
+    other.faulted = { other.warn($0) }
+    _ = other.words(in: Data("@deban speak-ja\\n@deban speak-zh-Hant\\n@deban speak-en\\n".utf8))
+    out["spoken"] = spoken
 }
 out["kept, opened"] = quiet { $0.opened() }
 out["where kept"] = ["Library/Application Support/Deban-Orca/app/Deban.app",
@@ -611,6 +617,7 @@ class MacLifecycleTests(unittest.TestCase):
             self.assertEqual(wrong[0], "exclamationmark.triangle.fill")
             self.assertTrue(wrong[1].endswith(paused) and resume in wrong, wrong)
         self.assertEqual(out["paused pressed"], ["resume"] * 4)
+        self.assertEqual(out["spoken"], ["ja", "zh-Hant", "en"])
         self.assertEqual(out["paused words"], ["mark", "running", "mark", "paused", "mark", "running", "no mark"])
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn("orca.markPaused = ", shell)
