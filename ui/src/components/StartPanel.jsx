@@ -53,6 +53,10 @@ export default function StartPanel({ onStart, starting, llmOn, llmError, llmLoca
   useEffect(() => {
     api('/settings').then((c) => setRecord(!!(c || {}).record_audio))
     api('/speakers').then((l) => setPeople(l || []))
+    // What it says must be what the meeting will do, whoever changed the setting.
+    const changed = ({ detail }) => { if ('record_audio' in detail) setRecord(!!detail.record_audio) }
+    window.addEventListener('deban-settings', changed)
+    return () => window.removeEventListener('deban-settings', changed)
   }, [])
 
   const prefilled = useRef({ ctx: [], parts: [] })

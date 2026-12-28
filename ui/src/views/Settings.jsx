@@ -62,6 +62,13 @@ export default function Settings({ mode, llmOn, initialTab }) {
     api('/status', { quiet: true }).then((status) => setVersion(status?.version || null))
   }, [])
 
+  useEffect(() => {  // changed elsewhere while this is open: by a connected app's page
+    const changed = ({ detail }) => setCfg((c) => c && { ...c, ...Object.fromEntries(
+      ['src_lang', 'out_lang', 'max_spk', 'record_audio'].filter((k) => k in detail).map((k) => [k, detail[k]])) })
+    window.addEventListener('deban-settings', changed)
+    return () => window.removeEventListener('deban-settings', changed)
+  }, [])
+
   const saveCfg = async (patch) => {
     const next = await post('/settings', patch)
     setCfg(next); flashCfg()
@@ -127,7 +134,7 @@ export default function Settings({ mode, llmOn, initialTab }) {
       <div className="card set-card">
       <h3>{T('setSecRecord')}</h3>
       <Lock live={live}>
-      <div className="toggle-row">
+      <div className="toggle-row" data-setting="record-audio">
         <Switch checked={!!cfg.record_audio} onChange={(e) => saveCfg({ record_audio: e.target.checked })} />
         {T('record')}<InfoTip>{T('perMeetingHint')}</InfoTip>
       </div>

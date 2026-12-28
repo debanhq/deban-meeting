@@ -213,6 +213,17 @@ try {
   assert.equal((await askStart()).error, 'turned_off')
   await askAgain()
 
+  // The app's page turns "keep sound files" on or off: the window's switch says the same at once,
+  // never "not kept" over a meeting that would be.
+  const followsTheApp = async (box) => {
+    await box.waitFor({ state: 'attached' })
+    const was = await box.isChecked()
+    for (const on of [!was, was]) {
+      assert.equal((await ask('POST', '/v1/setup/saves_audio', { on })).status, 200)
+      await until(`the window's switch ${on}`, async () => (await box.isChecked()) === on)
+    }
+  }
+
   // Settings stay reachable with a question up and do not cover it; a dialog of Deban's own does.
   // The question comes while the page, just loaded, has asked what is waiting but is not yet
   // listening for events: the stream of them is held back until after it. It is not missed.
@@ -233,6 +244,7 @@ try {
   await card.waitFor()
   await settled()
   await page.screenshot({ path: join(out, 'connected-apps.png') })
+  await followsTheApp(page.locator('.settings-dialog [data-setting="record-audio"] input'))
   await card.locator('button', { hasText: '撤销连接' }).click()
   await page.locator('.modal .m-btns').waitFor()
   assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), false)
@@ -244,6 +256,7 @@ try {
   await page.screenshot({ path: join(out, 'card-over-settings.png') })
   await page.locator('.settings-dialog .drawer-x').click()
   assert.equal(await onTop(dialog('connector-start').locator('.answer-yes')), true)
+  await followsTheApp(page.locator('.meeting-record-row input[type=checkbox]'))   // on the start page behind the card
   assert.equal(await statusOf(waiting.request), 'waiting')
 
   // The third button: not this one, and disconnect.
