@@ -188,12 +188,12 @@ print(json.dumps([str(config.DATA_DIR), identity.CONNECTOR_PORT, connector.PORT,
 """
             home = pathlib.Path(folder) / "home"
             run = subprocess.run([sys.executable, "-c", code], cwd=approot, capture_output=True, text=True, timeout=120,
-                                 env={**os.environ, "HOME": str(home), "MC_DATA_DIR": str(home / "elsewhere"),
+                                 env={**os.environ, "HOME": str(home), "USERPROFILE": str(home), "MC_DATA_DIR": str(home / "elsewhere"),
                                       "XDG_DATA_HOME": ""})
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
             data, port, served, pairs = json.loads(run.stdout.strip().splitlines()[-1])
             # Whatever the environment says, and the models with it (DATA_DIR/models).
-            self.assertEqual(data, str(home / ".local/share/deban-trial2"))
+            self.assertEqual(pathlib.Path(data), home / ".local/share/deban-trial2")
             self.assertEqual((port, served), (47654, 47654))
             self.assertTrue(pairs.endswith("Deban-Orca-Trial2/pair") or pairs.endswith("deban-orca-trial2/pair"), pairs)
 
@@ -274,7 +274,7 @@ class BlindTests(unittest.TestCase):
                 app, approot = staged(folder, which)
                 self.assertEqual(check_blind_free.problems(app), [], which)
             app, approot = staged(folder, "blind")
-            found = "\n".join(check_blind_free.problems(app))
+            found = "\n".join(check_blind_free.problems(app)).replace("\\", "/")
             for expected in ("blind-test file: Contents/Resources/backend/approot/blind.py", "app_main.py",
                              "bundle identifier", "deban-blind"):
                 self.assertIn(expected, found)
@@ -394,7 +394,8 @@ from app.audio import desktop
 blind.install()
 print(json.dumps([[getattr(Lifecycle, n) for n in blind.WAITS.values()], type(desktop.create_source()).__name__]))
 """
-            env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": "", "PYTHONDONTWRITEBYTECODE": "1"}  # identity.py is edited below
+            env = {**os.environ, "HOME": str(home), "USERPROFILE": str(home), "XDG_DATA_HOME": "",
+                   "PYTHONDONTWRITEBYTECODE": "1"}  # identity.py is edited below
             run = subprocess.run([sys.executable, "-c", code], cwd=approot, env=env, capture_output=True, text=True, timeout=120)
             self.assertEqual(run.returncode, 0, run.stderr[-2000:])
             self.assertEqual(json.loads(run.stdout.strip().splitlines()[-1]), [[1, 2, 3, 0, 4, 5, 6], "FedSound"])

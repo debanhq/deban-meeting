@@ -189,7 +189,8 @@ test('a card about a meeting left behind has its page, with the End button, behi
 })
 
 test('putting the page behind a card takes nothing away', () => {
-  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  // A checkout on Windows ends its lines with CR LF.
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const handler = app.match(/const behind = (\(\) => \{.*\})\n\s+window\.addEventListener\('deban-meeting-behind', behind\)/)[1]
   const run = (tag) => {
     const done = []

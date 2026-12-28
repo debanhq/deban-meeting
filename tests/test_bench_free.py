@@ -41,7 +41,7 @@ class CheckTests(unittest.TestCase):
             with self.subTest(mark=mark):
                 done = check(made(self.work, f"TestFake-{index}", {where: b"\0" * 70000 + mark + b"\0"}))
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-                self.assertIn(where, done.stdout)
+                self.assertIn(where, done.stdout.replace("\\", "/"))
 
     def test_looking_at_nothing_is_never_a_pass(self):
         self.assertEqual(check(self.work / "TestFake-gone").returncode, 1)
@@ -54,6 +54,7 @@ class ScriptTests(unittest.TestCase):
         return subprocess.run(["/bin/bash", str(ROOT / "scripts" / script)], capture_output=True, text=True, timeout=30,
                               env={"PATH": "/usr/bin:/bin", "HOME": "/var/empty", **environment})
 
+    @unittest.skipIf(sys.platform == "win32", "build-macos.sh and package-macos-release.sh are shell scripts of the Mac build")
     def test_the_flag_among_the_compilers_arguments_is_refused(self):
         for script in ("build-macos.sh", "package-macos-release.sh"):
             for name in ("SWIFTFLAGS", "OTHER_SWIFT_FLAGS", "DEBAN_SWIFT_FLAGS"):

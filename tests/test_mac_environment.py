@@ -2,12 +2,16 @@
 import json
 import os
 import pathlib
-import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+try:
+    import pwd
+except ImportError:  # Windows: the test that asks it is of the Mac app, and skipped there
+    pwd = None
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "native/mac/ServiceEnvironment.swift"

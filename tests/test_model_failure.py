@@ -4,6 +4,7 @@ there does what that reason asks: a bad file is fetched again, a good one never 
 The model files are small stand-ins in a temporary data directory, and nothing
 reaches the network (see FAKE_MODELS in test_lifecycle.py).
 """
+import sys
 import unittest
 
 from test_lifecycle import FAKE_MODELS, LeaveCase
@@ -123,6 +124,7 @@ print(json.dumps([bool(left), during, pipeline.can_record]))
 """)
         self.assertEqual(out, [True, ["", ""], True])
 
+    @unittest.skipIf(sys.platform == "win32", "chmod cannot make a file unreadable on Windows")
     def test_files_that_cannot_be_read_give_no_reason(self):
         out = self.run_window("""
 put(contents); marked()

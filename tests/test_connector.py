@@ -98,7 +98,8 @@ def pair_file(secret, name=None, mode=0o600, folder=None):
     name = name or secrets.token_hex(16)
     path = (folder or pairs) / name
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-    os.fchmod(fd, mode)
+    if os.name == "posix":                 # Windows has no such modes, and Deban looks at none there
+        os.fchmod(fd, mode)
     os.write(fd, secret.hex().encode())
     os.close(fd)
     return name
@@ -172,7 +173,7 @@ def settled(who, uuid):
 
 def refused_to_connect():
     try:
-        socket.create_connection(("127.0.0.1", PORT), timeout=1).close()
+        socket.create_connection(("127.0.0.1", PORT), timeout=10).close()     # Windows takes seconds to refuse
         return False
     except ConnectionRefusedError:
         return True
@@ -1360,7 +1361,7 @@ with zipfile.ZipFile(archive) as z:
     packed = b"".join(z.read(n) for n in z.namelist())
     names = z.namelist()
 in_copies = sum(s in backup or s in packed for s in secrets_[:3])
-copies = [str(p.relative_to(config.DATA_DIR)) for p in config.DATA_DIR.rglob("*") if p.is_file() and who[1].hex().encode() in p.read_bytes()]
+copies = [p.relative_to(config.DATA_DIR).as_posix() for p in config.DATA_DIR.rglob("*") if p.is_file() and who[1].hex().encode() in p.read_bytes()]
 it.disconnect()
 left = who[1].hex().encode() in path.read_bytes()
 print(json.dumps([modes, len(in_log), "port for connected apps is open" in logged.getvalue(), in_copies,

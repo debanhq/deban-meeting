@@ -21,7 +21,37 @@ permissions:
   contents: read
 
 jobs:
+  # Three jobs side by side, so that a failure in one does not hide what the others find.
+  windows-shell:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test the quit logic
+        run: |
+          rustc --edition 2021 --test src-tauri/src/quit.rs -o "$env:RUNNER_TEMP\quit_test.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\quit_test.exe"
+      - name: Test what the service is started with
+        run: |
+          rustc --edition 2021 --test src-tauri/src/service_env.rs -o "$env:RUNNER_TEMP\service_env_test.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP\service_env_test.exe"
   windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test Python
+        run: |
+          uv sync --frozen
+          uv run --frozen python -m unittest discover -s tests -v
+  windows-installer:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -33,20 +63,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Tauri CLI
         run: npm install -g @tauri-apps/cli@2.12.6
-      - name: Test Python
-        run: |
-          uv sync --frozen
-          uv run --frozen python -m unittest discover -s tests -v
-      - name: Test the quit logic
-        run: |
-          rustc --edition 2021 --test src-tauri/src/quit.rs -o "$env:RUNNER_TEMP\quit_test.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP\quit_test.exe"
-      - name: Test what the service is started with
-        run: |
-          rustc --edition 2021 --test src-tauri/src/service_env.rs -o "$env:RUNNER_TEMP\service_env_test.exe"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$env:RUNNER_TEMP\service_env_test.exe"
       - name: Build Windows installer
         shell: pwsh
         run: ./scripts/build-windows.ps1

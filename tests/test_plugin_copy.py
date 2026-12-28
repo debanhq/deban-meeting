@@ -201,7 +201,7 @@ with zipfile.ZipFile(archive) as z:
 upgrade_backup._nothing_to_keep = lambda database: False     # as for an earlier version's data
 upgrade_backup._changed_by_this_version = lambda database: False
 upgrade_backup.keep()
-holding = sorted(str(p.relative_to(config.DATA_DIR)) for p in config.DATA_DIR.rglob("*")
+holding = sorted(p.relative_to(config.DATA_DIR).as_posix() for p in config.DATA_DIR.rglob("*")
                  if p.is_file() and any(s in p.read_bytes() for s in secrets_))
 modes = [oct(store._path().stat().st_mode & 0o777), oct(store._path().parent.stat().st_mode & 0o777)]
 print(json.dumps([len(logged_), sum(s in packed for s in secrets_), holding, modes,

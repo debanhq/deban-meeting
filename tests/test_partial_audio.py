@@ -46,7 +46,7 @@ def hear(mid, seconds=2.0, at=0.2, step=1600):
         pipeline.receive_audio(mid, np.stack([system, system * 0.5], axis=1))
 
 def parts():
-    return {str(p.relative_to(unfinished)): p.stat().st_size for p in unfinished.rglob("*") if p.is_file()} if unfinished.exists() else None
+    return {p.relative_to(unfinished).as_posix(): p.stat().st_size for p in unfinished.rglob("*") if p.is_file()} if unfinished.exists() else None
 
 def end():
     mid = pipeline.meeting_id
@@ -122,6 +122,7 @@ print(json.dumps([hashlib.sha256(recording(mid).read_bytes()).hexdigest(), durin
         self.assertEqual(copied[2], 3 * 16000 * 2)  # 16-bit, and nothing from the pause
         self.assertEqual(copied[3:], [{}, 1])
 
+    @unittest.skipIf(os.name == "nt", "file modes")
     def test_only_this_account_can_read_the_copy(self):
         out = self.run_app("""
 mid = begin()

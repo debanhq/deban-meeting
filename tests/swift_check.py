@@ -15,11 +15,15 @@ left before it was seen. The folder is matched by its own name, not its path:
 import os
 import pathlib
 import re
-import resource
 import signal
 import subprocess
 import tempfile
 import time
+
+try:
+    import resource
+except ImportError:  # Windows: what runs a check is used by the Mac app's tests alone, skipped there
+    resource = None
 
 # First in every check's main.swift.
 HELPER_LEAVES = 'import Foundation\nif CommandLine.arguments.contains("--probe-tone") { exit(0) }\n'
