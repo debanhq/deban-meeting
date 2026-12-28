@@ -4,11 +4,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SOURCE="${DEBAN_APP:-$ROOT/dist/Deban.app}"  # a trial build: DEBAN_APP="dist/Deban 测试.app"
 NAME="$(basename "$SOURCE" .app)"
+# The certificate is named or nothing happens: none is ever picked from the keychain.
 SIGN_ID="${DEBAN_MAC_SIGN_ID:-}"
-if [ -z "$SIGN_ID" ]; then
-  IDENTITIES="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
-  if [ "$(printf '%s\n' "$IDENTITIES" | grep -c . || true)" = 1 ]; then SIGN_ID="$IDENTITIES"; fi
-fi
+case "$SIGN_ID" in
+  ''|none|-) echo 'Set DEBAN_MAC_SIGN_ID to the Developer ID signing identity to release with, for example DEBAN_MAC_SIGN_ID="Developer ID Application: Name (TEAMID)". No certificate is chosen for you.' >&2; exit 1 ;;
+esac
 PROFILE="${DEBAN_NOTARY_PROFILE:-deban}"
 ENTS="$ROOT/native/mac/entitlements.plist"
 [ -d "$SOURCE" ] || { echo "Build $SOURCE first with scripts/build-macos.sh" >&2; exit 1; }

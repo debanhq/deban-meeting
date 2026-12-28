@@ -148,11 +148,11 @@ Deban を使うパソコンで動画を再生すれば試せます。ほかの�
 
 Deban Meeting は独立したデスクトップウィンドウでも利用できます。Apple Silicon と macOS 15 以降の Mac で Xcode コマンドラインツール、uv、Node.js 22 をインストールし、`./scripts/build-macos.sh` を実行すると `dist/Deban.app` が生成されます。
 
-64 ビット Windows では uv、Node.js 22、Rust、Tauri CLI 2 をインストールし、PowerShell で `./scripts/build-windows.ps1` を実行してください。インストーラーは `src-tauri/target/release/bundle/` に生成されます。デスクトップ版は他のアプリを含むシステム音声を取得し、マイク音声も選択できます。画面の案内に従い権限を許可してください。初回起動時に音声モデルがダウンロードされます。Windows ビルドは未署名です。自分でビルドした macOS アプリは、利用可能な Developer ID 証明書（`DEBAN_MAC_SIGN_ID` で指定可能）、なければアドホック署名を使用し、公証は行いません。アドホック署名では再ビルド後に再許可が必要な場合があります。
+64 ビット Windows では uv、Node.js 22、Rust、Tauri CLI 2 をインストールし、PowerShell で `./scripts/build-windows.ps1` を実行してください。インストーラーは `src-tauri/target/release/bundle/` に生成されます。デスクトップ版は他のアプリを含むシステム音声を取得し、マイク音声も選択できます。画面の案内に従い権限を許可してください。初回起動時に音声モデルがダウンロードされます。Windows ビルドは未署名です。自分でビルドした macOS アプリは、`DEBAN_MAC_SIGN_ID` で証明書を指定しない限りアドホック署名になり、公証は行いません。アドホック署名では再ビルド後に再許可が必要な場合があります。
 
 デスクトップパッケージには Deban Meeting バックエンドの `.py` ソースではなく、コンパイル済み Python バイトコードが含まれます。サードパーティのランタイムファイルは残ります。ビルドによってソースリポジトリのファイルが削除されることはありません。デスクトップビルドのワークフローは macOS アプリと Windows インストーラーも成果物としてアップロードします。
 
-GitHub Release 用 macOS インストーラーには Developer ID 証明書と Apple 公証の認証情報が必要です。`./scripts/build-macos.sh` の後に `./scripts/package-macos-release.sh` を実行すると、署名・公証・検証済みの `dist/Deban-<version>-macos-arm64.dmg` と SHA-256 ファイルが生成されます。キーチェーンのプロファイルは既定で `deban`、`DEBAN_NOTARY_PROFILE` で変更できます。通常のデスクトップビルド成果物は公証されていません。
+GitHub Release 用 macOS インストーラーには Developer ID 証明書と Apple 公証の認証情報が必要です。`./scripts/build-macos.sh` の後に `./scripts/package-macos-release.sh` を実行します。後者は `DEBAN_MAC_SIGN_ID` で証明書を指定する必要があり（自動では選びません）、署名・公証・検証済みの `dist/Deban-<version>-macos-arm64.dmg` と SHA-256 ファイルが生成されます。キーチェーンのプロファイルは既定で `deban`、`DEBAN_NOTARY_PROFILE` で変更できます。通常のデスクトップビルド成果物は公証されていません。
 
 リリースのたびに [RELEASING.md](RELEASING.md) の手順に従ってください。最初に全モデルをダウンロードして検証します。
 

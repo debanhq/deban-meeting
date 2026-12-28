@@ -16,7 +16,7 @@ When a model revision or file list in `app/models.py` changes, update `scripts/m
 
 ## 2. Build the installers
 
-- macOS: run `./scripts/build-macos.sh`, then `./scripts/package-macos-release.sh` with a Developer ID certificate and Apple notarization credentials. This writes `dist/Deban-<version>-macos-arm64.dmg` and its `.sha256` file.
+- macOS: run `./scripts/build-macos.sh`, then `DEBAN_MAC_SIGN_ID="Developer ID Application: …" ./scripts/package-macos-release.sh` with that Developer ID certificate and Apple notarization credentials. The certificate must be named: the script stops without it and never picks one from the keychain. This writes `dist/Deban-<version>-macos-arm64.dmg` and its `.sha256` file.
 - Windows: run `./scripts/build-windows.ps1`, or take the installer from the **Desktop builds** workflow. It is named `Deban_<version>_x64-setup.exe`.
 
 ## 3. Prepare the release files

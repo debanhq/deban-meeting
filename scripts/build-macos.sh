@@ -55,18 +55,16 @@ done
 BLIND_ONLY=()
 [ "$FLAVOR" = blind ] && BLIND_ONLY=(-D BLIND_TEST blindtest/Blind.swift)
 swiftc -O -target arm64-apple-macos15.0 ${BLIND_ONLY[@]+"${BLIND_ONLY[@]}"} native/mac/main.swift native/mac/NativeAudio.swift native/mac/SystemAudio.swift native/mac/SystemAudioHAL.swift native/mac/Files.swift native/mac/Quit.swift native/mac/Orca.swift -o "$APP/Contents/MacOS/Deban"
-# TCC identifies ad-hoc builds by their code hash, which changes on each build.
-# Prefer the same Developer ID identity as the validated desktop build so
-# permissions continue to match across rebuilds. CI can still build ad-hoc.
+# Signed ad-hoc unless a certificate is named in DEBAN_MAC_SIGN_ID: none is ever
+# picked from the keychain. TCC identifies ad-hoc builds by their code hash, which
+# changes on each build; naming the same Developer ID each time keeps the permissions.
 SIGN_ID="${DEBAN_MAC_SIGN_ID:-}"
-if [ -z "$SIGN_ID" ]; then
-  IDENTITIES="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
-  if [ "$(printf '%s\n' "$IDENTITIES" | grep -c . || true)" = 1 ]; then SIGN_ID="$IDENTITIES"; fi
-fi
+case "$SIGN_ID" in none|-) SIGN_ID="" ;; esac
 if [ -n "$SIGN_ID" ] && security find-identity -v -p codesigning | grep -Fq "\"$SIGN_ID\""; then
   codesign --force --deep --sign "$SIGN_ID" "$APP"
 else
-  printf '%s\n' 'No configured Developer ID found; using ad-hoc signing. macOS permissions may need to be granted again after a rebuild.' >&2
+  if [ -n "$SIGN_ID" ]; then printf '%s\n' "The certificate named in DEBAN_MAC_SIGN_ID was not found: $SIGN_ID" >&2; fi
+  printf '%s\n' 'Using ad-hoc signing. macOS permissions may need to be granted again after a rebuild.' >&2
   codesign --force --deep --sign - "$APP"
 fi
 codesign --verify --deep --strict "$APP"
