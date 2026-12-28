@@ -20,6 +20,10 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run --frozen python -m unittest discover -s tests -v
+        env:
+          # A new installation asks for the meeting's language where the system's is none of
+          # Deban's, and the runner's C.UTF-8 is none: tests that start a meeting need one.
+          LANG: en_US.UTF-8
       - uses: actions/setup-node@v4
         with:
           node-version: 22
