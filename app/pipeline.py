@@ -1778,6 +1778,8 @@ class Pipeline:
             if running != self._shell_recording:
                 self._shell_recording = running
                 shell.tell_app("recording" if running else "idle")
+                if running:  # once for each meeting, whoever began it
+                    shell.tell_app("began-" + localization.language())
 
     def forget_unsaved(self):
         """The person closed the warning."""

@@ -113,5 +113,27 @@ print(json.dumps(["disconnect" in features, pipeline.state, pipeline.meeting_id 
         self.assertEqual(out, [True, "recording", True, "live", True, 200, "idle"])
 
 
+class EveryStartIsSaidTests(Case):
+    def test_each_start_tells_the_mac_app_whoever_began_it(self):
+        out = self.run_app(SETUP + """
+from app import localization, shell
+words = []
+os.environ["MC_SHELL_WINDOW"] = "1"
+shell.from_app = lambda: True
+shell.tell_app = words.append
+localization.language = lambda: "ja"
+def said():
+    return [w for w in words if w.startswith(("recording", "idle", "began"))]
+who = pair()
+ask(who, "POST", "/v1/meeting/start", {"consent": True})
+pipeline.pause(); pipeline.resume()                      # no second start
+ask(who, "POST", "/v1/meeting/" + db.query_one("SELECT uuid FROM meetings WHERE id=?", (pipeline.meeting_id,))["uuid"] + "/end", {})
+window.post("/api/meeting/start", json={"consent": True})   # one of the person's own
+window.post("/api/meeting/end")
+print(json.dumps(said()))
+""")
+        self.assertEqual(out, ["recording", "began-ja", "idle", "recording", "began-ja", "idle"])
+
+
 if __name__ == "__main__":
     unittest.main()

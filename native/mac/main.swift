@@ -87,9 +87,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private var onboardingActive = false
     private var relaunchedForScreenGrant = false
     let orca = Orca(arguments: CommandLine.arguments)
+    private let recordingMark = RecordingMark()
     private static let screenGrantRelaunchKey = "screenGrantRelaunchAt"
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        orca.showMark = { [recordingMark] on in recordingMark.show(on) }
         installMainMenu()
         launchedWithScreenCapture = CGPreflightScreenCaptureAccess()
         if let at = UserDefaults.standard.object(forKey: Self.screenGrantRelaunchKey) as? Date {
@@ -365,7 +367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func serviceEnded() {
-        orca.indicate(false)
+        orca.serviceGone()
         leaveIfServiceGone()
     }
 

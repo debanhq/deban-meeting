@@ -41,7 +41,18 @@ final class Orca: NSObject {
         // The same question while the recording is off for lack of room.
         case askEnglishOff = "ask-en-off", askChineseOff = "ask-zh-off"
         case askTraditionalOff = "ask-zh-Hant-off", askJapaneseOff = "ask-ja-off"
+        // A meeting has just begun, whoever began it.
+        case beganEnglish = "began-en", beganChinese = "began-zh"
+        case beganTraditional = "began-zh-Hant", beganJapanese = "began-ja"
     }
+
+    // Said quietly at each start. The mark in the menu bar does not depend on it.
+    static let began: [Word: (title: String, body: String)] = [
+        .beganEnglish: ("Recording started", "{app} is recording. Its icon stays in the menu bar while it does."),
+        .beganChinese: ("开始录音了", "{app} 正在录音。录音时菜单栏一直有它的图标。"),
+        .beganTraditional: ("開始錄音了", "{app} 正在錄音。錄音時選單列一直有它的圖示。"),
+        .beganJapanese: ("録音を開始しました", "{app} が録音しています。録音中はメニューバーにアイコンが表示されます。"),
+    ]
 
     /// The name the window uses too ({app}): what main.swift hands the service.
     static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Deban Meeting"
@@ -197,8 +208,10 @@ final class Orca: NSObject {
             }
         case .setupDone: setupDone()
         case .theirs: adopt()
-        case .recording: indicate(true)
-        case .idle: indicate(false)
+        case .recording: showMark(true); indicate(true)
+        case .idle: showMark(false); indicate(false)
+        case .beganEnglish, .beganChinese, .beganTraditional, .beganJapanese:
+            if let words = Self.began[word] { notify(words.title, words.body.replacingOccurrences(of: "{app}", with: Self.appName)) }
         case .gone: if background && !byPerson && !ordinary && !hasWindow() { leave() }
         case .quit: if background && !byPerson { leave() }  // asked for, also with a window Deban brought up
         case .askEnglish, .askChinese, .askTraditional, .askJapanese,
@@ -222,6 +235,16 @@ final class Orca: NSObject {
             content.sound = .default
             center.add(UNNotificationRequest(identifier: "deban-still-there", content: content, trigger: nil))
         }
+    }
+
+    /// The mark in the menu bar. The app gives the real one; a check looks instead, and puts
+    /// nothing on the screen.
+    var showMark: (Bool) -> Void = { _ in }
+
+    /// The service has ended, however it ended: nothing is being recorded any more.
+    func serviceGone() {
+        showMark(false)
+        indicate(false)
     }
 
     /// Into the Dock, or out of it again. An app the person started is there anyway.
@@ -417,5 +440,25 @@ final class Orca: NSObject {
         guard arguments.contains(flag) else { activate(); return }
         DistributedNotificationCenter.default().postNotificationName(asked, object: nil, userInfo: nil,
                                                                      deliverImmediately: true)
+    }
+}
+
+/// The mark in the menu bar while a meeting records or is paused, for every meeting. It asks
+/// nobody's leave, and nothing a connected app can send takes it down.
+final class RecordingMark {
+    private var item: NSStatusItem?
+
+    func show(_ on: Bool) {
+        guard on else {
+            item.map { NSStatusBar.system.removeStatusItem($0) }
+            item = nil
+            return
+        }
+        guard item == nil else { return }
+        let made = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        made.button?.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: Orca.appName)
+        made.button?.toolTip = Orca.appName
+        made.behavior = []  // not one the person can drag out of the menu bar by mistake
+        item = made
     }
 }

@@ -77,6 +77,22 @@ out["named"] = handed(["Deban", "--orca", "--orca-pair=" + String(repeating: "a"
 out["named badly"] = handed(["Deban", "--orca", "--orca-pair=../x"])
 out["named, not for the plugin"] = handed(["Deban", "--orca-pair=" + String(repeating: "a", count: 32)])
 out["inherited"] = handed(plugin, String(repeating: "b", count: 32))
+// The mark in the menu bar and the notification of each start. Both are stood in for: nothing
+// is put in the menu bar and nothing is sent. The mark asks for no leave of anyone, so it
+// does not wait on the notification being let through.
+func marked(_ arguments: [String], _ words: String) -> [String: Any] {
+    let orca = Orca(arguments: arguments)
+    var marks: [Bool] = [], notes: [[String]] = []
+    orca.policy = { _ in }
+    orca.showMark = { marks.append($0) }
+    orca.notify = { notes.append([$0, $1]) }
+    for word in orca.words(in: Data(words.utf8)) { orca.obey(word) }
+    orca.serviceGone()
+    return ["marks": marks, "notes": notes]
+}
+for (name, arguments) in [("plugin", plugin), ("person", ["Deban"])] {
+    out["marked, " + name] = marked(arguments, "@deban recording\\n@deban began-ja\\n@deban idle\\n@deban recording\\n@deban began-en\\n")
+}
 out["gone"] = look(plugin) { $0.obey(.gone) }
 out["gone, window up"] = look(plugin) { $0.hasWindow = { true }; $0.obey(.gone) }
 out["gone, opened once"] = look(plugin) { $0.opened(); $0.obey(.gone) }
@@ -339,6 +355,16 @@ class MacLifecycleTests(unittest.TestCase):
         shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
         self.assertIn('if action == "onboardingDone" { orca.setupDone() }', shell)    # the blind build
         self.assertIn('onboardingActive = false\n            orca.setupDone()', shell)  # the others
+
+    def test_every_recording_has_a_mark_in_the_menu_bar_and_a_notification_at_its_start(self):
+        for who in ("plugin", "person"):
+            out = self.results["release"]["marked, " + who]
+            self.assertEqual(out["marks"], [True, False, True, False], who)  # off again with the service gone
+            self.assertEqual([title for title, _ in out["notes"]], ["録音を開始しました", "Recording started"], who)
+            self.assertTrue(all("{app}" not in body and "Deban" in body for _, body in out["notes"]), who)
+        shell = (ROOT / "native/mac/main.swift").read_text(encoding="utf-8")
+        self.assertIn("orca.showMark = ", shell)       # the real one is given by the app alone
+        self.assertIn("orca.serviceGone()", shell)
 
     def test_the_one_time_file_named_at_the_start_reaches_the_service(self):
         out = self.results["release"]
