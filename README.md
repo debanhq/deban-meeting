@@ -105,7 +105,7 @@ uv run --frozen python main.py
 
 Open the link printed in the terminal, which looks like `http://127.0.0.1:8765/open?code=…`. The first launch downloads the speech model from Hugging Face, and the speaker model is downloaded once you turn speaker recognition on; allow about 600 MB for models and additional space for dependencies and recordings. The server listens on loopback.
 
-**Who can use it.** Each start makes a new access token, and the server refuses every request without it, so other programs and other accounts on your computer cannot read or change your meetings through it. The printed link gives one browser that access and works once; press Enter in the terminal for another. Without a terminal the link is written to `open-link.txt` in the data directory, readable only by you (on Windows, administrators of the computer can read it too). After a restart, open the new link. There is no option to turn this off. It does not protect against a program that runs under your own account without a sandbox: such a program can read the data directory itself.
+**Who can use it.** Each start makes a new access token, and the server refuses requests to read or change your meetings without it, except for time-limited download links that the server itself issues. This keeps web pages, other computers and accounts on this computer without administrator rights from reading or changing your meetings through it. The printed link gives one browser that access and works once; press Enter in the terminal for another. Without a terminal the link is written to `open-link.txt` in the data directory, readable only by you (on Windows, administrators of the computer can read it too). After a restart, open the new link. There is no option to turn this off. It does not protect against a program that runs under your own account without a sandbox: such a program can read and change your meetings.
 
 ### Try it in a minute
 
@@ -171,7 +171,7 @@ In the web app, capture uses browser tab sharing; desktop apps capture system au
 
 Open **Settings → AI connection** and choose OpenAI, Anthropic, Google Gemini, Grok, Kimi, DeepSeek, OpenRouter, OpenCode Zen or an OpenAI-compatible provider. Enter the model ID and API key, test the connection and save. For an OpenAI-compatible connection, enter the service's API base URL, such as `http://127.0.0.1:11434/v1` for a local service. Remote URLs use HTTPS. For an OpenAI-compatible service elsewhere, **Think less, answer sooner** is on by default so that alerts are more likely to arrive in time; for a server on this computer or your network it is off. A connection saved by an earlier version gets the same default.
 
-The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
+The key is saved as plain text in `ai-connection.json` in the data folder. On macOS only your account can read that file; on Windows it has the permissions of your user folder, so administrators of the computer can read it too. On either system, a program that runs under your own account without a sandbox can read the file as well. It is not kept in the Keychain or Windows Credential Manager, and `.deban` archives do not include it.
 
 [Privacy](#privacy) lists what is sent to the provider. Recording, transcription and history work without an AI connection.
 
@@ -210,6 +210,7 @@ The links to the website and GitHub in Settings open only when you click them. D
 - from an earlier meeting you continue: its summary, decisions, to-dos and your notes
 - things you said or committed to in earlier meetings, with those meetings' titles and dates
 - questions you ask about a meeting
+- when you use alerts and suggested replies, the names you entered under **Names people call you** are also sent to the provider you chose, so the model knows when you are the one being addressed
 
 At start-up Deban Meeting may also finish the summary of a meeting that was not closed properly and expand new expertise keywords. The provider's own terms govern what it does with the text. To keep everything on your computer, use a local OpenAI-compatible server or no AI connection. A model on your own computer is usually slower, and with alerts on, translation may fall behind. You can turn alerts off before a meeting under **Settings → Preferences → Alerts**; the switch cannot be changed during a meeting. For a long meeting, raise the context length in your local server. The summary after the meeting may still fail.
 

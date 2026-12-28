@@ -48,7 +48,8 @@ def provider(request):
     if "=== Triggering utterance ===" in user:
         kind = "alert"
         content = {"type": "RESPOND", "confidence": 0.95, "question": "資料の確認はいつできるか", "why": "名前を呼ばれた",
-                   "stance": "neutral", "reply_guide": "確認して答える", "reply_src": "確認して、すぐご連絡します。"}
+                   "stance": "neutral", "reply_guide": "確認して答える", "reply_src": "確認して、すぐご連絡します。",
+                   "reply_kind": "opinion"}
     elif "=== Transcript ===" in user:
         kind = "summary"
         content = {"summary": [{"text": "資料の締め切りは金曜日", "uid": 1}], "decisions": [], "todos": []}

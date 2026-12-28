@@ -21,7 +21,7 @@ MISSING = object()
 SHAPES = {"missing": MISSING, "null": None, "number": 5, "text": "abc", "list": ["M1", 3, None, "#1", {"a": "b"}],
           "object": {"1": "x"}, "empty text": "", "empty list": [], "empty object": {}, "flag": True}
 ALERT = {"type": "RESPOND", "confidence": 0.95, "urgency": "high", "by": "A", "question": "q", "question_src": "q",
-         "context_points": ["c"], "context_points_src": ["c"], "stance": "neutral", "situation": "question", "reply_guide": "g",
+         "context_points": ["c"], "context_points_src": ["c"], "stance": "neutral", "situation": "question", "reply_guide": "g", "reply_kind": "opinion",
          "reply_guide_src": "g", "reply_src": "確認します。", "reply_out": "o", "why": "w", "why_src": "w",
          "sources": {"materials": [], "utterances": [1]}}
 answer = {}
