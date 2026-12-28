@@ -43,6 +43,9 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Dependency export failed' }
   & uv pip install --python $Python -r $Requirements
   if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
+  # ctranslate2's wheel brings NVIDIA's cuDNN, which only a GPU would use; Deban runs on the CPU.
+  $Cudnn = Join-Path $Backend 'python\Lib\site-packages\ctranslate2\cudnn64_9.dll'
+  if (Test-Path -LiteralPath $Cudnn) { Remove-Item -LiteralPath $Cudnn -Force }
   # PyTorch's DLLs need a matching VC++ runtime even on clean machines. Keep
   # the complete set together beside c10.dll, as in the validated build.
   $RuntimeNames = @('msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -76,6 +79,9 @@ try {
     if (-not (Test-Path (Join-Path $AppRoot $Name))) { throw "$Name is missing" }
   }
   if (-not (Test-Path (Join-Path $AppRoot 'main.pyc')) -or @(Get-ChildItem -Path (Join-Path $AppRoot 'app') -Filter '*.py' -File -Recurse).Count -ne 0) { throw 'Backend source stripping failed' }
+  # The installer packs what is in $Backend: no cuDNN may be left there.
+  $Left = @(Get-ChildItem -Path $Backend -Recurse -File -Filter '*cudnn*.dll')
+  if ($Left.Count -ne 0) { throw "cuDNN would be in the installer: $($Left.FullName -join ', ')" }
   Push-Location $Tauri
   try {
     if ($TauriCommand) { & $TauriCommand.Source build }
