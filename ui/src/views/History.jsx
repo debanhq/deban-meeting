@@ -11,6 +11,7 @@ import TopicList from '../components/TopicList.jsx'
 import { IcBack, IcCopy, IcDownload, IcEdit, IcSearch, IcThumbUp, IcThumbDown, IcUsers } from '../components/Icons.jsx'
 import SpeakerChip from '../components/SpeakerChip.jsx'
 import { modal } from '../components/Modal.jsx'
+import { isImeKey } from '../keyboard.js'
 import DocViewer from '../components/DocViewer.jsx'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import { Cites, laneLabel, pick, StanceReply } from '../components/InterventionCard.jsx'
@@ -113,6 +114,21 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
 
   const starMtg = async (m) => {
     await post(`/meeting/${m.id}/star`, { starred: !m.starred })
+    reloadDetail()
+    onChanged()
+  }
+
+  // The title, renamed in place. Left as it was shown, nothing is sent: it is not a rename.
+  const [titleEdit, setTitleEdit] = useState(null)  // { was, now }
+  const titleDropped = useRef(false)
+  useEffect(() => { setTitleEdit(null) }, [sel])
+  const commitTitle = async () => {
+    const edit = titleEdit
+    setTitleEdit(null)
+    if (!edit || titleDropped.current) return
+    const v = edit.now.trim()
+    if (!v || v === edit.was) return
+    await post(`/meeting/${sel}/rename`, { title: v })
     reloadDetail()
     onChanged()
   }
@@ -242,7 +258,17 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
             <div className="detail-head">
               {navButton}{back}
               <div className="dh-title">
-                <h2>{listTitle(d.meeting) || `#${d.meeting.id}`}</h2>
+                {titleEdit !== null
+                  ? <input className="title-edit" autoFocus value={titleEdit.now} maxLength={40} aria-label={T('mtgName')}
+                           onChange={(e) => setTitleEdit({ ...titleEdit, now: e.target.value })} onBlur={commitTitle}
+                           onKeyDown={(e) => {
+                             if (e.key === 'Enter' && !isImeKey(e)) commitTitle()
+                             if (e.key === 'Escape' && !isImeKey(e)) { titleDropped.current = true; setTitleEdit(null) }
+                           }} />
+                  : <h2><button type="button" className="title-btn" title={T('renameMtgTip')}
+                                onClick={() => { const was = listTitle(d.meeting) || `#${d.meeting.id}`; titleDropped.current = false; setTitleEdit({ was, now: was }) }}>
+                      {listTitle(d.meeting) || `#${d.meeting.id}`}
+                    </button></h2>}
                 <span className="date">{dayLabel(dayOf(d.meeting.started_at), getUiLang())} {clockOf(d.meeting.started_at, getUiLang())}{d.meeting.duration ? ` · ${fmtDur(d.meeting.duration)}` : ''}</span>
               </div>
               {trEnabled ? <LangToggle lang={cardLang} onToggle={toggleCardLang} /> : null}

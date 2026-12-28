@@ -7,7 +7,7 @@ import * as flow from './consentFlow.js'
 function ask(kind, service) {
   if (kind === 'recording') {
     return modal.consent({
-      kind, title: T('consentRecTitle'), body: [T('consentRecBody')],
+      kind, title: T('consentRecTitle'), body: [],
       okText: T('consentRecOk'), noText: T('cancel'), checkText: T('consentRecDontAsk'),
     })
   }

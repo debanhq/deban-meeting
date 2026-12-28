@@ -16,7 +16,7 @@ import { isDefaultTitle } from '../days.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
-import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay, IcEdit, IcLock, IcUnlock } from '../components/Icons.jsx'
+import { IcStop, IcUsers, IcPanelR, IcMic, IcMsg, IcX, IcVolume, IcPause, IcPlay, IcLock, IcUnlock } from '../components/Icons.jsx'
 
 export function nextAnonNo(anons) {
   const nums = (anons || []).map((a) => parseInt((a.name || '').replace(/\D/g, ''), 10)).filter((n) => !isNaN(n))
@@ -234,8 +234,9 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
             ? <input className="title-edit" autoFocus value={titleEdit} maxLength={40} aria-label={T('mtgName')}
                      onChange={(e) => setTitleEdit(e.target.value)} onBlur={commitTitle}
                      onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) commitTitle(); if (e.key === 'Escape' && !isImeKey(e)) setTitleEdit(null) }} />
-            : <h2 className={'editable' + (isDefaultTitle(title) ? ' unnamed' : '')} title={T('renameMtgTip')} aria-label={isDefaultTitle(title) ? T('renameMtgTip') : undefined}
-                  onClick={() => setTitleEdit(title)}>{isDefaultTitle(title) ? <IcEdit size={15} /> : title}</h2>}
+            // Nothing until the meeting has a name; it can be given one on its page afterwards.
+            : isDefaultTitle(title) ? null
+              : <h2 className="editable" title={T('renameMtgTip')} onClick={() => setTitleEdit(title)}>{title}</h2>}
         </div>
         <button type="button" className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')} aria-expanded={rosterOpen}
                 title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')}
@@ -284,7 +285,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
               ))}
               <span className="ctx-chip add" onClick={addRosterPerson}>＋ {T('pickPeople')}</span>
             </div>
-            <div className={'roster-lock' + (rosterLocked ? ' on' : '')}
+            <div className={'roster-lock' + (rosterLocked ? ' on' : '')} title={T(rosterLocked ? 'rosterLockOn' : 'rosterLockOff')}
                  onClick={() => post('/meeting/roster_lock', { on: !rosterLocked })}>
               <span className="lk">{rosterLocked ? <IcLock size={13} /> : <IcUnlock size={13} />}</span>
               <span>{T('rosterLock')}</span>

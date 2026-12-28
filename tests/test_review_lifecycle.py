@@ -96,7 +96,7 @@ class Answers(LeaveCase):
         import app
         info = plistlib.loads((ROOT / "native/mac/Info.plist").read_bytes())
         windows = _json.loads((ROOT / "src-tauri/tauri.conf.json").read_text())
-        self.assertEqual({info["CFBundleShortVersionString"], app.APP_VERSION, windows["version"]}, {"1.0.5"})
+        self.assertEqual({info["CFBundleShortVersionString"], app.APP_VERSION, windows["version"]}, {"1.0.6"})
 
     def test_without_an_ai_service_nothing_is_left_marked_as_being_summed_up(self):
         out = self.run_life("""

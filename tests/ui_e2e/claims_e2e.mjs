@@ -99,9 +99,9 @@ try {
   step('a note is saved as it is typed')
 
   await nav('Meetings')  // back from the meeting to the calendar page
-  await page.locator('.searchwrap input').fill('直した')
+  await page.locator('.m-search input').fill('直した')
   await page.locator('.hist-item', { hasText: 'Planning' }).first().waitFor()
-  await page.locator('.searchwrap input').fill('')
+  await page.locator('.m-search input').fill('')
   step('search finds the edited words')
 
   // --- Start panel: materials, priority, carrying a meeting forward ---------
@@ -141,7 +141,13 @@ try {
       await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
       await page.waitForTimeout(300)
     }
-    await page.locator('h2.editable').click()
+    // An unnamed meeting shows no title while it runs; it is renamed on its own page.
+    assert.equal(await page.locator('.live-bar h2').count(), 0)
+    await call('/api/meeting/end', { method: 'POST' })
+    await until(async () => (await get(`/meeting/${meeting}`)).meeting.status, (s) => s === 'done', 'not ended')
+    await nav('Meetings')
+    await page.locator('.meetings .hist-item').first().click()
+    await page.locator('.detail-head .title-btn').click()
     await field.fill('')
     await cdp.send('Input.imeSetComposition', { text: 'よさん', selectionStart: 3, selectionEnd: 3 })
     await enter(229)
@@ -153,8 +159,6 @@ try {
     await field.waitFor({ state: 'detached' })
     await until(async () => (await get(`/meeting/${meeting}`)).meeting.title, (t) => t === '予算', 'title not saved')
     step('Enter that confirms an input method candidate does not submit; the next Enter does')
-
-    await call('/api/meeting/end', { method: 'POST' })
   }
 
   assert.deepEqual(errors, [])

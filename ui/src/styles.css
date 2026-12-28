@@ -1319,7 +1319,9 @@ button.meter.mic-toggle:not(.on) svg { text-decoration: line-through; }
 .rb-title.icon { display: inline-grid; place-items: center; align-self: center; margin: 0 2px 0 0; }
 .section-title.with-icon { display: flex; align-items: center; gap: 5px; }
 .live-bar .locked { display: inline-flex; margin-left: 2px; }
-.lh-title h2.unnamed { display: inline-flex; color: var(--dim); }
+.detail-head .title-btn { max-width: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; font: inherit; letter-spacing: inherit; color: inherit; text-align: left; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail-head .title-btn:hover { background: var(--surface2); }
+.detail-head .title-edit { font-size: 16px; font-weight: 700; padding: 2px 6px; width: min(360px, 60vw); }
 .prev-chip { font: inherit; font-size: 12.5px; background: transparent; box-shadow: none; }
 
 /* Settings: the card that lets agents look up meetings */

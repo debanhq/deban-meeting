@@ -119,7 +119,7 @@ All you need is a video playing on the same computer. Nobody else has to join.
 
 1. Open a video in Japanese.
 2. In Deban, set “Source” to “日本語” and press “Start meeting”.
-3. When “Speaker recognition” appears, choose “Not now”. Captions work without it. Then press “I have consent — Start”.
+3. When “Speaker recognition” appears, choose “Not now”. Captions work without it. Then press “All agreed, start”.
 4. Play the video. Captions appear shortly after the speaker pauses. When you're done, press “■ End”.
 
 The desktop apps pick up the sound your computer plays. In the web app, choose the video's tab in the browser's sharing dialog and turn on **Share tab audio**.
@@ -218,7 +218,7 @@ This section describes version 1.0.3 and later.
 
 **You are asked first:**
 
-- Deban Meeting asks you to confirm that participants agree before capture starts. You can turn the reminder off and back on in Settings.
+- Deban Meeting asks you to confirm that participants agree before capture starts. You can turn the reminder off and back on in Settings. You are responsible for complying with recording and privacy laws where you and the participants are.
 - Saving recordings is off on new installations.
 - Speaker recognition with voiceprints is off until you agree to it, and its model is not downloaded before that.
 - Before anything is sent to an AI provider for the first time, Deban Meeting names the provider and says what is sent. Until you have read this, nothing goes to the provider, not even the connection check.

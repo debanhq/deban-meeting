@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.0.6
+
+**One page for your meetings**
+
+- The home screen and History are now one page: a calendar and the **Record** button on the left, your meetings on the right, grouped by day. Days with a meeting have a dot. Press a day to see only that day, and press it again to see everything; a search then looks only in that day.
+- In the lists by date, starred meetings keep their place in their day instead of going to the top. The star is still shown.
+- The side bar is a column of icons, and much of the explanatory text is gone. Before a meeting, participants, documents, languages and sound are behind four buttons under **Record**.
+- The window can be made narrow, to sit beside a meeting: the side bar and the topics column are put away and can be opened again, and the captions keep the room.
+- A running meeting shows how loud your microphone and the computer’s sound are, and can be paused and resumed from the window.
+- An alert card now shows who asked what and the suggested reply. The lines around the question and why you were alerted are behind an arrow. In a narrow window the card sits under the captions instead of over them.
+- On a meeting’s page, press the title to rename it. During a meeting, a title can be changed there once it has one.
+
+**Meeting titles**
+
+- A meeting is now named after what it was about. With an AI provider set up, the title comes with the summary request, so no extra request is made. Without one, or if it fails, the title is the time and the first words said. A title you typed is never replaced.
+- Meetings you already have keep their titles; where that is only the date and time, the list shows the first words instead.
+- These titles appear in the names of exported files, and connected apps and agents receive them.
+
+**Agents**
+
+- Mac app: agents such as Claude Code, Codex and Orca bots can look up your past meetings. It is off until you turn on **Let agents look up meetings** in Settings. What an agent finds is sent to its provider. See the README.
+
+**Fixes**
+
+- Documents selected for a meeting are now used in Japanese and Chinese meetings, and the excerpt sent is the part that matches what is being said. Matching is still weak when the document and the meeting are in different languages, including Simplified against Traditional Chinese, or use different words for the same thing.
+- Subtitle credits that the speech model made up when nobody was speaking (such as 字幕by…) are no longer shown.
+- The interface language you choose is now kept after you quit the Mac or Windows app. If it was reset before, choose it once more.
+
+**Setup and starting**
+
+- The setup page is shorter, and no longer asks what people call you; you can add that under **Settings → Profile**.
+- The question before recording is now “Has everyone agreed to be recorded?”. It is still asked before every meeting unless you turn the reminder off.
+
 ## 1.0.5
 
 This release also contains everything that was prepared as 1.0.4, which was not released on its own. It is written for people updating from 1.0.3 or earlier.
@@ -58,7 +91,6 @@ This release also contains everything that was prepared as 1.0.4, which was not 
 
 - In meetings held in Japanese or Chinese, the documents you select for the meeting are mostly not used for suggested replies. This also affects 1.0.3. Until it is fixed, put what matters within the first 400 characters of the document, and before the meeting click the stars next to it until they show ★★★ (critical).
 - macOS app: clicking a cited document on an alert card during a meeting does nothing. Open it from History or Library.
-- Mac and Windows apps: an interface language that differs from your system’s does not last. After you quit and open the app again, it is back in the system’s language; choose yours again in Settings.
 - macOS app, only if you chose by hand to record the computer’s sound through screen recording: don’t change the microphone permission during a meeting. The meeting ends early if you do, and you have to start a new one. What was recorded up to then is saved.
 
 ## 1.0.3

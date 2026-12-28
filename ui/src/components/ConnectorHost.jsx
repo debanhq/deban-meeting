@@ -40,7 +40,7 @@ function words(kind, data) {
     return { title: CT('conPairTitle'), body: [CT('conPairBody'), ...(data.replaces ? [CT('conPairReplaces'), allows] : [allows, CT('conPairWarn')])], code: data.code, no: CT('conDeny'), ok: CT('conAllow') }
   }
   if (kind === 'connector-start') {
-    return { title: T('consentRecTitle'), body: [T('consentRecBody'), CT('conStartNote')], no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }
+    return { title: T('consentRecTitle'), body: [CT('conStartNote')], no: CT('conDeny'), ok: T('consentRecOk'), stop: CT('conDenyStop') }
   }
   if (kind === 'voiceprint') {
     return { title: T('consentVpTitle'), body: [T('consentVpBody'), ...(data?.download ? [T('consentVpDownload')] : []), T('consentVpChoice'), T('consentVpDelete', T('settings'), T('setTabData'), T('trash'))], no: T('consentVpNo'), ok: T('consentVpOk') }

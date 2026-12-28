@@ -26,7 +26,7 @@ Every release carries each installer twice: under its versioned name and under a
 Put the Windows installer in `dist/release-assets/`, set the version, and run:
 
 ```bash
-V=1.0.5
+V=1.0.6
 mkdir -p dist/release-assets
 cp "dist/Deban-$V-macos-arm64.dmg" dist/release-assets/
 cd dist/release-assets
