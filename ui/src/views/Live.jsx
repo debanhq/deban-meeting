@@ -301,7 +301,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
       {mode !== 'idle' && micText && <div className="live-notice warn" role="alert" data-notice="mic">
         <strong>{T('micNotRecorded')}</strong> {T(micText)}
       </div>}
-      {mode !== 'idle' && !llmOn && !aiPending && <div className="live-notice">{llmError ? T('aiCheckFailed', llmError) + ' ' + (needsProxyNote(llmError, llmLocal) ? T('proxyNote') + ' ' : '') : ''}{T('localAiOff')}</div>}
+      {mode !== 'idle' && !llmOn && !aiPending && llmError && <div className="live-notice">{T('aiCheckFailed', llmError)}{needsProxyNote(llmError, llmLocal) ? ' ' + T('proxyNote') : ''}</div>}
       {mode !== 'idle' && alertMissed && <div className="live-notice" role="status" data-notice="alert-missed">
         {T(alertMissed === 'internal' ? 'alertFailed' : 'alertMissed')}{thinkLess ? ' ' + T('alertThinkLessHint') : ''}
         {alertMissed !== 'internal' && <>{' '}<button type="button" onClick={openAiSettings}>{T('openAiSettings')}</button></>}
