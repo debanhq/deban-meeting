@@ -42,6 +42,10 @@
 - The setup page is shorter, and no longer asks what people call you; you can add that under **Settings → Profile**.
 - The question before recording is now “Has everyone agreed to be recorded?”. It is still asked before every meeting unless you turn the reminder off.
 
+### Known issues
+
+- If the interface is in Japanese and speaker recognition (voiceprints) is off, please don’t rename an unidentified speaker (such as “話者1”) for now. If you do, the other person also appears under that name in your other meetings and in ones you record later. This also affects 1.0.3 and 1.0.5. 1.0.7 will fix this.
+
 ## 1.0.5
 
 This release also contains everything that was prepared as 1.0.4, which was not released on its own. It is written for people updating from 1.0.3 or earlier.
