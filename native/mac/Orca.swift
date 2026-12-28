@@ -685,16 +685,16 @@ final class RecordingMark: NSObject {
         return ["zh", "ja"].first { first.hasPrefix($0) } ?? "en"
     }
 
-    // "Paused" and "Resume" are the window's own words for them (ui/src/i18n.js), and "the
-    // transcript goes on" those of the question asked with the recording off.
+    // "Paused" and "Resume" are the window's own words for them (ui/src/i18n.js). The last,
+    // for no sound kept, stopped or never begun, goes by the "room" warning's words.
     static func words(_ language: String) -> (meeting: String, end: String, still: String, seen: String, open: String,
                                               paused: String, resume: String, textOnly: String) {
         let app = Orca.appName
         switch language {
-        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)", "已暂停", "继续", "录音已停，文字还在记")
-        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)", "已暫停", "繼續", "錄音已停，逐字稿還在記")
-        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く", "一時停止中", "再開", "録音は停止し、文字起こしは続いています")
-        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)", "Paused", "Resume", "Recording has stopped, the transcript goes on")
+        case "zh": return ("会议进行中", "结束并保存", "继续录", "知道了", "打开 \(app)", "已暂停", "继续", "没有在录音，文字还在记")
+        case "zh-Hant": return ("會議進行中", "結束並儲存", "繼續錄", "知道了", "打開 \(app)", "已暫停", "繼續", "沒有在錄音，逐字稿還在記")
+        case "ja": return ("会議中", "終了して保存", "録音を続ける", "閉じる", "\(app) を開く", "一時停止中", "再開", "録音していません。文字起こしは続いています")
+        default: return ("Meeting in progress", "End and save", "Keep recording", "OK", "Open \(app)", "Paused", "Resume", "Not recording, the transcript goes on")
         }
     }
 

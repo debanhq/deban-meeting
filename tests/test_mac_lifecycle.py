@@ -642,10 +642,10 @@ class MacLifecycleTests(unittest.TestCase):
     def test_with_the_sound_stopped_the_menu_bar_warns_and_says_the_text_goes_on(self):
         out = self.results["release"]
         menus = out["sound stopped"]
-        lines = (("Recording has stopped, the transcript goes on", "Paused", "Meeting in progress"),
-                 ("录音已停，文字还在记", "已暂停", "会议进行中"),
-                 ("錄音已停，逐字稿還在記", "已暫停", "會議進行中"),
-                 ("録音は停止し、文字起こしは続いています", "一時停止中", "会議中"))
+        lines = (("Not recording, the transcript goes on", "Paused", "Meeting in progress"),
+                 ("没有在录音，文字还在记", "已暂停", "会议进行中"),
+                 ("沒有在錄音，逐字稿還在記", "已暫停", "會議進行中"),
+                 ("録音していません。文字起こしは続いています", "一時停止中", "会議中"))
         for number, (stopped, paused, meeting) in enumerate(lines):
             text, held, again, fresh = menus[number * 4:number * 4 + 4]
             self.assertEqual([text[0], again[0]], ["exclamationmark.triangle.fill"] * 2)

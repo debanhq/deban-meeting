@@ -63,7 +63,7 @@ test('a paused meeting is said in the settled words', async () => {
   const said = {
     zh: ['已暂停，不会记录。', '麦克风仍连着，系统标记会亮着。'],
     'zh-Hant': ['已暫停，不會記錄。', '麥克風仍連著，系統標記會亮著。'],
-    ja: ['一時停止中です。記録されません。', 'マイクは接続されたままのため、システムの表示は点いたままになります。'],
+    ja: ['一時停止中です。この間は記録されません。', 'マイクは接続されたままのため、システムの表示は点いたままになります。'],
     en: ['Paused. Nothing is being recorded.', ' The microphone stays connected, so the system’s indicator stays on.'],
   }
   for (const [language, [first, second]] of Object.entries(said)) {

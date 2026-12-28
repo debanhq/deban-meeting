@@ -147,8 +147,8 @@ export const STATUS_STRINGS = {
   ja: {
     pauseSpan: (from, to) => `一時停止 ${from}–${to}`,
     pauseFrom: (from) => `${from} から一時停止`,
-    uiLangFollowsPanel: '言語は Orca のパネルに合わせます。',
-    pausedNote: '一時停止中です。記録されません。',
+    uiLangFollowsPanel: '言語は Orca のパネルの言語に合わせて切り替わります。',
+    pausedNote: '一時停止中です。この間は記録されません。',
     pausedNoteMic: 'マイクは接続されたままのため、システムの表示は点いたままになります。',
     modelFailedShort: '音声モデルを準備できませんでした',
     modelFailed: '音声モデルを準備できませんでした。「再試行」を押してください。それでも準備できない場合は、{app} を終了して開き直してください。',

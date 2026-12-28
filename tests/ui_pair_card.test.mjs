@@ -10,25 +10,25 @@ const said = {
     usually: '平时，每次开始都有通知，录音时菜单栏会有标记；',
     both: '能改“默认保存录音”这个设置',
     desktop: '它拿不到录音，也看不到别的会议',
-    own: '以前由 Orca 插件开的会的文字，它也能看到；别的会议看不到',
+    own: '以前由 Orca 插件开始的会议，它也能读到同样这些内容；别的会议看不到。它拿不到录音。',
   },
   'zh-Hant': {
     usually: '平時，每次開始都有通知，錄音時選單列會有標記；',
     both: '能更改「默認保存錄音」這個設定',
     desktop: '它拿不到錄音，也看不到其他會議',
-    own: '以前由 Orca 外掛程式開的會議的文字，它也能看到；其他會議看不到',
+    own: '以前由 Orca 外掛程式開始的會議，它也能讀到同樣這些內容；其他會議看不到。它拿不到錄音。',
   },
   ja: {
     usually: '通常は、開始のたびに通知があり、',
     both: '「録音のデフォルト設定」を変更できます',
     desktop: '録音やほかの会議にはアクセスできません',
-    own: 'これまでに Orca プラグインから始めた会議の文字は読めますが、ほかの会議は読めません',
+    own: 'これまでに Orca プラグインから始めた会議についても、同じ内容を読み取れます。ほかの会議は読み取れません。録音にはアクセスできません。',
   },
   en: {
     usually: 'Normally, you get a notification at every start and a mark is in the menu bar while it records. You can disconnect it in Settings at any time.',
     both: 'can change the “Record by default” setting',
     desktop: 'It can’t get recordings or other meetings.',
-    own: 'It can also read the text of earlier meetings started from the Orca plugin, but of no other meetings.',
+    own: 'It can also read the same details of earlier meetings started from the Orca plugin, but not of any other meetings. It can’t get recordings.',
   },
 }
 

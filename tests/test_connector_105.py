@@ -229,6 +229,34 @@ print(json.dumps(out))
         self.assertEqual(out["back"], [True])
         self.assertEqual(out["revoked"], [401, 401])
 
+    def test_an_earlier_meeting_is_read_in_the_same_detail_as_it_was(self):
+        # The card that lets the plugin in says so: "the same details".
+        out = self.run_copy("""
+from_plugins_copy()
+first = pair()
+uuid = start(first)
+mid = number(uuid)
+speaker = db.insert("speakers", {"name": "Sato", "created_at": 1})
+line = say(uuid, "kept words", speaker)
+db.execute("UPDATE utterances SET translation='translated words', lang='ja' WHERE id=?", (line,))
+say(uuid, "own words", -1)
+db.insert("interventions", {"meeting_id": mid, "utterance_id": line, "type": "RESPOND", "created_at": 2.0, "question": "q"})
+end(first, uuid)
+db.update("meetings", mid, {"title": "Planning", "summary": json.dumps([{"text": "summed up"}]),
+                            "todos": json.dumps([{"text": "to do", "owner": "Sato"}]),
+                            "decisions": json.dumps([{"text": "decided"}])})
+then = view(first, uuid)[1]
+second = pair()                                                     # installed again
+print(json.dumps([then, view(second, uuid)[1]]))
+""")
+        then, later = out
+        self.assertEqual(later, then)
+        self.assertEqual((later["title"], later["duration"] is not None, later["started_at"] > 0), ("Planning", True, True))
+        self.assertEqual([(l["speaker"], l["translation"]) for l in later["lines"]][0], ("Sato", "translated words"))
+        self.assertEqual([a["type"] for a in later["alerts"]], ["RESPOND"])
+        self.assertEqual([later[name][0]["text"] for name in ("summary", "todos", "decisions")],
+                         ["summed up", "to do", "decided"])
+
     def test_an_installed_deban_shows_nothing_earlier_and_its_meetings_never_come_up(self):
         out = self.run_copy("""
 from_elsewhere()                                    # the desktop app, which shares the data folder
