@@ -18,8 +18,7 @@ This release also contains everything that was prepared as 1.0.4, which was not 
 - **You are told when captions or a recording weren’t saved.** A caption that cannot be written to the database stays on screen, Deban Meeting tries again until it is written, and a note says how many are waiting; **Copy all text** lets you paste the whole transcript somewhere else. Before, such a line was dropped without a word. A recording that was not saved is said when the meeting ends and on its page in History. A meeting that cannot be written to the database when it ends is no longer reported as saved, and a recording that cannot be written no longer leaves half a file on the disk.
 - When you quit while speech is still to be written down, Deban Meeting says how much and lets you wait for it or quit now, and asks again if waiting gets nowhere. Before, it gave up after two minutes without saying so. What is only in memory when the app is gone is still tried again for up to thirty minutes.
 - **When it isn’t clear who spoke, the line says “Speaker unsure”.** Until the computer’s sound is confirmed to be arriving, what the microphone picks up is no longer recorded as “Me”, and it isn’t treated as something you agreed to do.
-- **Menu bar icon and notification (Mac).** In normal use, there is an icon in the menu bar while recording, and each time a recording starts, a quiet notification goes to Notification Center.
-- **Pauses are easy to see.** The meeting record shows when each pause started and ended. On a Mac, the menu bar changes its icon and says “Paused”, and you can resume from there. Nothing said during a pause is recorded.
+- **A mark in the menu bar while recording (Mac).** In normal use there is an icon in the menu bar while a meeting is being recorded, and a quiet notification each time a recording starts.
 
 **AI**
 
