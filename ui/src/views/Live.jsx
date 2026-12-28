@@ -12,6 +12,7 @@ import { useCardLang, useTranslateEnabled } from '../components/contentLang.jsx'
 import { pick } from '../components/InterventionCard.jsx'
 import { micMessage, needsProxyNote, openAiSettings } from '../liveStatus.js'
 import { macBridge } from '../macShell.js'
+import { listTitle } from '../days.js'
 import MeetingMemo from '../components/MeetingMemo.jsx'
 import PrioBadge from '../components/PrioBadge.jsx'
 import SpeakerSheet from '../components/SpeakerSheet.jsx'
@@ -233,7 +234,7 @@ export default function Live({ narrow, topicsOpen, openTopics, mode, startedAt, 
             ? <input className="title-edit" autoFocus value={titleEdit} maxLength={40} aria-label={T('mtgName')}
                      onChange={(e) => setTitleEdit(e.target.value)} onBlur={commitTitle}
                      onKeyDown={(e) => { if (e.key === 'Enter' && !isImeKey(e)) commitTitle(); if (e.key === 'Escape' && !isImeKey(e)) setTitleEdit(null) }} />
-            : <h2 className="editable" title={T('renameMtgTip')} onClick={() => setTitleEdit(title)}>{title}</h2>}
+            : <h2 className="editable" title={T('renameMtgTip')} onClick={() => setTitleEdit(title)}>{listTitle({ title })}</h2>}
         </div>
         <span className={'col-act' + (Object.keys(suggests || {}).length ? ' has-sug' : '')}
               title={Object.keys(suggests || {}).length ? T('suggestPending') : T('participants')} onClick={toggleRoster}>
