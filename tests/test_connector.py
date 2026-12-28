@@ -1048,9 +1048,9 @@ for _ in range(200):
     time.sleep(0.01)
 pipeline.end_meeting(by_user=True)
 starting.join()
-print(json.dumps(words))
+print(json.dumps([word.split("-")[0] for word in words]))     # "began-<language>" among them, before the end
 """)
-        self.assertEqual(out, ["recording", "idle"])
+        self.assertEqual(out, ["recording", "began", "idle"])
 
 
 class RecordingNotSavedTests(Case):
