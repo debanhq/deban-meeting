@@ -80,6 +80,34 @@ def roster(mid):
 config.update({"agent_access": True})
 '''
 
+# The name typed is that of somebody already under People.
+KNOWN_NAME = SETUP + r"""
+config.update({"ui_lang": "ja"})
+client.post("/api/speakers", json={"name": "Tanaka"})
+earlier = meeting(0); finish()
+mid = meeting(0); finish()
+window("typeName", {"live": False, "meetingId": mid, "spk": 0, "named": False}, "Tanaka")
+print(json.dumps([shown(mid), shown(earlier), [r["name"] for r in db.query("SELECT name FROM speakers")]]))
+"""
+
+# A backup of a data folder in which 1.0.6 had put a name on speaker 0.
+NAMED_BACKED_UP = SETUP + r"""
+config.update({"ui_lang": "ja"})
+for _ in range(2):
+    meeting(0); finish()
+db.insert("speakers", {"id": 0, "name": "Sato", "created_at": db.now()})
+(data.parent / "backup.deban").write_bytes(client.get("/api/export").content)
+print("null")
+"""
+NAMED_BROUGHT_IN = SETUP + r"""
+config.update({"ui_lang": "ja"})
+with open(data.parent / "backup.deban", "rb") as handle:
+    client.post("/api/import", files={"file": ("backup.deban", handle)})
+brought = [shown(m["id"]) for m in client.get("/api/history").json()]
+new = meeting(0); finish()
+print(json.dumps([brought, shown(new), db.query("SELECT 1 x FROM speakers WHERE id=0")]))
+"""
+
 # One meeting from before and the one in which the name is given, for every way of giving it.
 MATRIX = SETUP + r'''
 out, number = [], 0
@@ -145,11 +173,14 @@ for key in ("given_here", "shows_it_too", "deleted"):
 db.insert("utterances", {"meeting_id": ids["shows_it_too"], "speaker_id": 0, "unsure": 1, "start_time": 2,
                          "ts": time.time(), "text": "誰かの声"})
 db.insert("speakers", {"id": 0, "name": "Sato", "note": "営業", "created_at": db.now()})
+for key in ("given_here", "deleted"):  # what is remembered about a meeting names who was there by number
+    db.insert("my_facts", {"meeting_id": ids[key], "text": key, "people": "[0]", "created_at": time.time()})
 client.delete(f"/api/meeting/{ids['deleted']}")
 print(json.dumps(ids))
 """
 
 UPGRADED = SETUP + r"""
+from app import memory
 ids = IDS
 config.update({"ui_lang": "ja"})
 def lines(mid):
@@ -165,6 +196,7 @@ out = {"old": [sure(ids["given_here"]), sure(ids["shows_it_too"])],
 for item in client.get("/api/trash").json():
     client.post(f"/api/trash/{item['id']}/restore")
 out["restored"] = sure(ids["deleted"])
+out["remembered"] = sorted([f["text"], f["people_names"]] for f in memory.list_facts())
 
 new = {}
 for lang in LANGUAGES:  # recorded after the upgrade, in every interface language
@@ -276,6 +308,7 @@ class NamingSpeakerTests(unittest.TestCase):
         out = self.upgraded(AS_LEFT, UPGRADED)
         self.assertEqual(out["old"], [["Sato"], ["Sato"]])
         self.assertEqual(out["restored"], ["Sato"])
+        self.assertEqual(out["remembered"], [["deleted", ["Sato"]], ["given_here", ["Sato"]]])
         self.assertEqual(out["rows"], [[False, "Sato", "営業"]])
         self.assertEqual(out["unsure"], [0])
         for lang, entry in out["new"].items():
@@ -290,13 +323,21 @@ class NamingSpeakerTests(unittest.TestCase):
         self.assertEqual((before, restored), (["話者1"], ["Sato"]))
         self.assertEqual((new, later, row0), ("話者1", "話者1", []))
 
-    def test_a_backup_brought_in_does_not_tie_its_meetings_together(self):
+    def brought_into_another(self, there, here):
+        """What `here` finds after taking in the backup that `there` made, on another computer."""
         with tempfile.TemporaryDirectory() as folder:
-            self.run_app(BACKED_UP, pathlib.Path(folder) / "data")
+            self.run_app(there, pathlib.Path(folder) / "data")
             other = pathlib.Path(folder) / "other"
             other.mkdir()
             shutil.copy(pathlib.Path(folder) / "backup.deban", other / "backup.deban")
-            out = self.run_app(BROUGHT_IN, other / "data")
+            return self.run_app(here, other / "data")
+
+    def test_a_backup_with_a_name_on_speaker_0_does_not_put_it_back(self):
+        out = self.brought_into_another(NAMED_BACKED_UP, NAMED_BROUGHT_IN)
+        self.assertEqual(out, [["Sato", "Sato"], "話者1", []])
+
+    def test_a_backup_brought_in_does_not_tie_its_meetings_together(self):
+        out = self.brought_into_another(BACKED_UP, BROUGHT_IN)
         # The backup brings one number for the unidentified speakers of both meetings.
         self.assertEqual(out, [True, "Kato", "話者1"])
 

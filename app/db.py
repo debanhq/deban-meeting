@@ -411,7 +411,8 @@ def take_name_off_nobody():
     before; which meeting it was given in was not kept. 0 has no name again.
 
     The same in Recently deleted, or what is restored would read differently, or
-    put the name back on 0. A line marked unsure stays 0: it shows no name."""
+    put the name back on 0. A line marked unsure stays 0: it shows no name. What
+    is remembered about the person ("my_facts") knows them by the new number too."""
     with _lock:
         c = conn()
         try:
@@ -426,6 +427,15 @@ def take_name_off_nobody():
                 new = c.execute("INSERT INTO speakers (created_at) VALUES (?)", (now(),)).lastrowid
                 c.execute("DELETE FROM speakers WHERE id = ?", (new,))
                 return new
+
+            def with_them(people):  # a remembered fact's list of who was there
+                try:
+                    ids = json.loads(people or "[]")
+                except ValueError:
+                    return None
+                if not isinstance(ids, list) or 0 not in ids:
+                    return None
+                return json.dumps([to if i == 0 else i for i in ids])
 
             with transaction():
                 to = None  # whose the lines of 0 are now
@@ -452,12 +462,19 @@ def take_name_off_nobody():
                 c.execute("UPDATE utterances SET speaker_id = ? WHERE speaker_id = 0 AND COALESCE(unsure, 0) = 0", (to,))
                 for table in ("meeting_participants", "meeting_anon_labels"):
                     c.execute(f"UPDATE {table} SET speaker_id = ? WHERE speaker_id = 0", (to,))
+                for fact in c.execute("SELECT id, people FROM my_facts WHERE people IS NOT NULL").fetchall():
+                    if people := with_them(fact["people"]):
+                        c.execute("UPDATE my_facts SET people = ? WHERE id = ?", (people, fact["id"]))
                 for trashed, payload in meetings:
                     theirs = [row for table in ("utterances", "meeting_participants", "meeting_anon_labels")
                               for row in payload.get(table, []) if row.get("speaker_id") == 0 and not row.get("unsure")]
                     for row in theirs:
                         row["speaker_id"] = to
-                    if theirs:
+                    facts = [(fact, people) for fact in payload.get("my_facts", [])
+                             if (people := with_them(fact.get("people")))]
+                    for fact, people in facts:
+                        fact["people"] = people
+                    if theirs or facts:
                         c.execute("UPDATE trash SET payload = ? WHERE id = ?",
                                   (json.dumps(payload, ensure_ascii=False), trashed))
             log.info("db: the name on speaker 0 now has a number of its own")
