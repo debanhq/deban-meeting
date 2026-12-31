@@ -548,7 +548,7 @@ export default function History({ id: sel, onBack, onOpen: setSel, onChanged, on
             </div>
             <SpeakerSheet open={!!sheet} spk={sheet?.spk} name={sheet?.name} named={!!sheet?.named}
                           meetingId={sel} mode="history" suggest={null}
-                          count={sheet ? utts.filter((u) => u.spk === sheet.spk).length : 0}
+                          count={sheet ? utts.filter((u) => u.spk === sheet.spk && !u.unsure).length : 0}
                           onClose={() => setSheet(null)} onRenamed={onRenamed} onChanged={refreshAll} />
           </>
         )}

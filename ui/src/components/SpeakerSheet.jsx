@@ -5,6 +5,7 @@ import { IcX } from './Icons.jsx'
 import { api, post } from '../api.js'
 import { modal } from './Modal.jsx'
 import { memberTip } from './splitFlow.js'
+import { NOBODY, changeTo, pickKnown, typeName } from './speakerCalls.js'
 
 export default function SpeakerSheet({ open, spk, name, named, meetingId, mode, suggest, count,
                                        onClose, onRenamed, onChanged }) {
@@ -39,14 +40,11 @@ export default function SpeakerSheet({ open, spk, name, named, meetingId, mode, 
   const hint = (p) => partIds.has(p.id) && !p.has_voice ? T('preRegistered') : (p.has_voice ? '●' : '◌')
 
   const bindTo = (m) => run(async () => {
-    if (!await modal.confirm({ title: T('sheetTitle'), message: T('cfBind', name, m.name, count, live) })) return
-    if (live) {
-      const r = await post(`/speaker/${m.id}/bind`, { from_spk: spk })
-      if (suggest) post('/meeting/spk_suggest', { spk, member: suggest.member, accept: false })
-      if (r && r.ok) onRenamed && onRenamed(spk, r.name || m.name)
-    } else {
-      await post(`/meeting/${meetingId}/speaker_edit`, { action: 'bind', speaker_id: spk, target_id: m.id })
-    }
+    const learns = live && spk !== NOBODY
+    if (!await modal.confirm({ title: T('sheetTitle'), message: T('cfBind', name, m.name, count, learns) })) return
+    const now = await pickKnown(post, { live, meetingId, spk }, m)
+    if (live && suggest) post('/meeting/spk_suggest', { spk, member: suggest.member, accept: false })
+    if (now) onRenamed && onRenamed(spk, now)
     done()
   })
   const acceptSuggest = () => run(async () => { await post('/meeting/spk_suggest', { spk, member: suggest.member, accept: true }); done() })
@@ -54,28 +52,23 @@ export default function SpeakerSheet({ open, spk, name, named, meetingId, mode, 
   const register = () => run(async () => {
     const n = newName.trim()
     if (!n) return
-    if (named) {
-      const m = await post('/speakers', { name: n })
-      if (!m || !m.id || m.id === spk) return
-      if (live) await post('/meeting/reassign_speaker', { from_spk: spk, to_spk: m.id })
-      else await post(`/meeting/${meetingId}/speaker_edit`, { action: 'merge', speaker_id: spk, target_id: m.id })
-      done(); return
+    const voiced = anons.some((a) => a.id === spk && a.has_voice)
+    const r = await typeName(post, { live, meetingId, spk, named, voiced }, n)
+    if (!r.done) return
+    if (r.renamed) {
+      if (suggest) post('/meeting/spk_suggest', { spk, member: suggest.member, accept: false })
+      onRenamed && onRenamed(spk, r.renamed)
     }
-    await post(`/speaker/${spk}/rename`, { name: n })
-    if (suggest) post('/meeting/spk_suggest', { spk, member: suggest.member, accept: false })
-    onRenamed && onRenamed(spk, n)
     done()
   })
   const changeMember = (m) => run(async () => {
     if (!await modal.confirm({ title: T('sheetTitle'), message: T('reassignAllConfirm', name, m.name, count) })) return
-    if (live) await post('/meeting/reassign_speaker', { from_spk: spk, to_spk: m.id })
-    else await post(`/meeting/${meetingId}/speaker_edit`, { action: 'merge', speaker_id: spk, target_id: m.id })
+    await changeTo(post, { live, meetingId, spk }, m.id)
     done()
   })
   const mergeInto = (a) => run(async () => {
     if (!await modal.confirm({ title: T('sheetTitle'), message: T('cfMerge', name, a.name, count) })) return
-    if (live) await post('/meeting/reassign_speaker', { from_spk: spk, to_spk: a.id })
-    else await post(`/meeting/${meetingId}/speaker_edit`, { action: 'merge', speaker_id: spk, target_id: a.id })
+    await changeTo(post, { live, meetingId, spk }, a.id)
     done()
   })
   const delAll = () => run(async () => {

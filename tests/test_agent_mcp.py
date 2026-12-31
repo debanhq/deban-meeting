@@ -1,6 +1,8 @@
 """The program an agent starts to look up meetings (app/agent_mcp.py), against a
 database made by the app's own code with made-up meetings."""
+import io
 import json
+import os
 import pathlib
 import re
 import sqlite3
@@ -531,6 +533,16 @@ class ProtocolTests(Base):
         self.assertEqual([r["error"]["code"] for r in replies[-4:-1]], [-32602] * 3)
         self.assertTrue(all("error" in r for r in replies[:-1]))
 
+    def test_without_a_stderr_nothing_is_said_among_the_answers(self):
+        def broken(records, args):
+            raise KeyError("x")
+        out = io.StringIO()
+        # As under pythonw.exe started with no stderr: print(file=None) would go to stdout.
+        with mock.patch.object(sys, "stderr", None), mock.patch.object(sys, "stdout", out):
+            self.assertEqual(agent_mcp.main([]), 2)
+            self.assertTrue(agent_mcp.call(self.data, broken, {})[1])
+        self.assertEqual(out.getvalue(), "")
+
     def test_without_the_data_folder_named_nothing_is_read(self):
         with tempfile.TemporaryDirectory() as home:
             where = pathlib.Path(home) / ".local" / "share" / "deban"
@@ -634,17 +646,73 @@ class DatabaseTests(unittest.TestCase):
         self.change("ALTER TABLE utterances RENAME COLUMN text TO words")
         self.assertTrue(ask(self.data, "list_meetings")[1])
 
-    def test_no_database_and_a_broken_one(self):
+    def test_no_database_is_an_error_and_never_no_meetings(self):
         for name in ("database.sqlite", "database.sqlite-wal", "database.sqlite-shm"):
             (self.data / name).unlink(missing_ok=True)
-        data, _, _ = record(ask(self.data, "list_meetings")[0])
-        self.assertEqual(data["meetings"], [])
-        self.assertEqual(ask(self.data, "get_transcript", meeting_id=1), ("There is no meeting with that id.", True))
-        self.assertFalse(self.path.exists())
+
+        def refused():
+            for name, args in EVERY:
+                with self.subTest(tool=name, args=args):
+                    self.assertEqual(ask(self.data, name, **args), (agent_mcp.MISSING, True))
+
+        refused()
+        self.assertFalse(self.path.exists())  # and none is made
+        self.path.mkdir()
+        refused()
+        self.path.rmdir()
+        try:
+            self.path.symlink_to(self.data / "gone.sqlite")
+        except OSError:
+            return  # Windows lets few accounts make a link
+        refused()
+
+    def test_a_broken_database(self):
         self.path.write_bytes(b"not a database at all" * 100)
         text, failed = ask(self.data, "list_meetings")
         self.assertTrue(failed)
         self.assertNotIn(str(self.data), text)
+
+    def test_what_else_cannot_be_read_is_an_error_too(self):
+        def refused(*names):
+            for name, args in EVERY:
+                if not names or name in names:
+                    with self.subTest(tool=name, args=args):
+                        text, failed = ask(self.data, name, **args)
+                        self.assertTrue(failed, text)
+
+        self.change(f"UPDATE utterances SET text=CAST(x'fffe' AS TEXT) WHERE meeting_id={self.ids['main']}")
+        refused("get_transcript", "get_meeting_notes")
+        holder = sqlite3.connect(self.path, isolation_level=None)
+        holder.execute("PRAGMA journal_mode=DELETE")
+        holder.execute("BEGIN EXCLUSIVE")
+        try:
+            self.assertTrue(ask(self.data, "list_meetings")[1])
+        finally:
+            holder.close()
+        if os.name == "posix" and os.geteuid():  # a mode means nothing to Windows or to root
+            self.path.chmod(0)
+            try:
+                refused()
+            finally:
+                self.path.chmod(0o600)
+        self.path.write_bytes(b"")
+        refused()
+
+    def test_notes_that_cannot_be_read_are_not_taken_for_none(self):
+        for column, stored in (("summary", "[{"), ("decisions", "{}"), ("todos", "null")):
+            with self.subTest(column=column, stored=stored):
+                self.change(f"UPDATE meetings SET {column}='{stored}' WHERE id={self.ids['main']}")
+                self.assertEqual(ask(self.data, "get_meeting_notes", meeting_id=self.ids["main"]),
+                                 (agent_mcp.UNREAD_NOTES, True))
+                self.assertFalse(ask(self.data, "get_transcript", meeting_id=self.ids["main"])[1])
+                for query, found in (("预算", True), ("zzzz", False)):
+                    data, notes, _ = record(ask(self.data, "search_meetings", query=query)[0])
+                    self.assertEqual(bool(data["meetings"]), found)
+                    self.assertIn(agent_mcp.SOME_UNREAD, notes)
+                # A search that leaves that meeting out says nothing about it.
+                _, notes, _ = record(ask(self.data, "search_meetings", query="预算", meeting_id=self.ids["other"])[0])
+                self.assertNotIn(agent_mcp.SOME_UNREAD, notes)
+                self.change(f"UPDATE meetings SET {column}='[]' WHERE id={self.ids['main']}")
 
 
 class LanguageTests(unittest.TestCase):

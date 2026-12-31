@@ -23,7 +23,7 @@ from .events import bus
 from .llm import LLM, LLMUnavailable
 from .logging_setup import describe, remove_old_logs
 from .recorder import Recorder
-from .speakers import SpeakerStore, SELF, SPK_MIN_DUR, UNSURE
+from .speakers import SpeakerStore, NOBODY, SELF, SPK_MIN_DUR, UNSURE
 
 MIC_MIN_DUR = 1.0
 MIC_NO_SPEECH_MAX = 0.5
@@ -1826,6 +1826,7 @@ class Pipeline:
         if old_spk == new_spk or old_spk < 0 or new_spk < 0:
             return {"error": "bad target"}
         mid = self.meeting_id
+        old_name, new_name = self.disp(old_spk), self.disp(new_spk)  # as on screen and in the topics
         rows = db.query("SELECT id FROM utterances WHERE meeting_id=? AND speaker_id=? AND COALESCE(unsure, 0) = 0",
                         (mid, old_spk))
         moved = 0
@@ -1842,7 +1843,6 @@ class Pipeline:
         self._undo_bind_voice(old_spk)
         self.roster.add(new_spk)
         self.roster.discard(old_spk)
-        old_name, new_name = self.speakers.name(old_spk), self.speakers.name(new_spk)
         self.refresh_topic_labels(old_name, new_name)
         meetings.drop_empty_anon_label(mid, old_spk, store=self.speakers)
         bus.publish({"type": "speaker_merge", "from": old_spk, "to": new_spk,
@@ -1853,7 +1853,7 @@ class Pipeline:
 
     def spk_suggest_decision(self, spk, member, accept):
         self.suggest_done.add((spk, member))
-        if not accept:
+        if not accept or NOBODY in (spk, member):
             bus.publish({"type": "spk_suggest_clear", "spk": spk})  # or a reload asks again
             return {"ok": True}
         old_label = self.disp(spk)
@@ -3007,7 +3007,7 @@ class Pipeline:
                 bus.publish(self._caption(line, uid, pending_tr))
             else:  # already on screen
                 bus.publish({"type": "utterance_saved", "temp": temp, "uid": uid, "pending_tr": pending_tr})
-            if (emb is not None and spk >= 0
+            if (emb is not None and spk > NOBODY
                     and not self.speakers.is_named(spk) and dur >= SPK_MIN_DUR):
                 bn = self.speakers.best_named(emb)
                 if bn and bn[1] >= float(config.get("spk_threshold")):

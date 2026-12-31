@@ -27,7 +27,7 @@ from .context import files as ctx_files, glossary, profile, textstore
 from .events import bus
 from .llm import LLMUnavailable
 from .pipeline import pipeline
-from .speakers import UNSURE
+from .speakers import NOBODY, UNSURE
 
 log = logging.getLogger("server")
 
@@ -1118,7 +1118,7 @@ class BindIn(BaseModel):
 
 @app.post("/api/speaker/{dst_id}/bind")
 def speaker_bind(dst_id: int, b: BindIn):
-    if b.from_spk == dst_id or b.from_spk < 0:
+    if b.from_spk == dst_id or b.from_spk < 0 or NOBODY in (b.from_spk, dst_id):  # bind reaches every meeting
         return {"error": "bad ids"}
     src_row = db.query_one("SELECT name FROM speakers WHERE id=?", (b.from_spk,))
     if src_row and (src_row["name"] or "").strip():
@@ -1232,20 +1232,21 @@ def meeting_roster(mid: int):
               "has_voice": bool(r["has_voice"])} for r in rows]
     extra_named = 0
     anons = []
+    named_ids = {r["id"] for r in db.query("SELECT id FROM speakers WHERE name != '' AND name IS NOT NULL")}
+    voiced = {r["id"] for r in db.query("SELECT id FROM speakers WHERE embedding IS NOT NULL AND embedding != ''")}
     for sid, lb in labels.items():
         if sid in reg:
             continue
-        if lb.startswith("話者"):
-            anons.append({"id": sid, "name": lb})
-        else:
+        if sid in named_ids:
             parts.append({"id": sid, "name": lb, "note": notes.get(sid, ""), "has_voice": True})
             extra_named += 1
-    named_ids = {r["id"] for r in db.query("SELECT id FROM speakers WHERE name != '' AND name IS NOT NULL")}
+        else:  # by whether there is a name: the label is in the interface's language
+            anons.append({"id": sid, "name": lb, "has_voice": sid in voiced})
     for r in db.query("SELECT speaker_id, n FROM meeting_anon_labels WHERE meeting_id=? ORDER BY n", (mid,)):
         sid = r["speaker_id"]
         if sid in labels or sid in reg or sid in named_ids:
             continue
-        anons.append({"id": sid, "name": config.anon_label(r['n'])})
+        anons.append({"id": sid, "name": config.anon_label(r['n']), "has_voice": sid in voiced})
     if pipeline.meeting_id == mid:
         unknown = max(0, unknown - len(anons) - extra_named)
     else:
@@ -1318,6 +1319,8 @@ def speaker_rename(spk_id: int, s: SpkRename):
     name = s.name.strip()[:30]
     if not name:
         return {"ok": True}
+    if spk_id == NOBODY:
+        return {"error": "not one person: name them in the meeting"}
     if not pipeline.speakers.is_named(spk_id):
         dup = next((x for x in pipeline.speakers.list_named() if x["name"] == name and x["id"] != spk_id), None)
         if dup:

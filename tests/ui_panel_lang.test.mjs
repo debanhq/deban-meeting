@@ -70,6 +70,30 @@ test('where nothing was chosen, the service is told what the window speaks, not 
   assert.deepEqual(spoken, ['ja'])
 })
 
+test('a message about the meeting under way leaves the panel\'s language alone', async () => {
+  written.length = 0
+  spoken.length = 0
+  stored.set('mc_ui', 'ja')
+  const i18n = await fresh(7)
+  // The first word of a connection, then what is said while a meeting goes on: none of the
+  // latter are kept for later, so each comes with id -1 and nothing of the panel's language.
+  i18n.hearPanelLang({ type: 'state', id: -1, plugin_lang: 'zh', ui_lang: '' })
+  for (const word of [{ sys_heard: true }, { mic_problem: null }, { mic_problem: 'mic_lost' }, { sound_notice: null }]) {
+    i18n.hearPanelLang({ type: 'state', id: -1, ...word })
+    assert.equal(i18n.getUiLang(), 'zh', JSON.stringify(word))
+    assert.equal(i18n.getPanelLang(), 'zh', JSON.stringify(word))
+  }
+  i18n.hearPanelLang({ type: 'state', id: -1, plugin_lang: '' })   // the service says it no longer holds
+  assert.equal(i18n.getPanelLang(), '')
+  assert.equal(i18n.getUiLang(), 'ja')
+  await settle()
+  assert.deepEqual(written, [])
+  const { readFileSync } = await import('node:fs')
+  const app = readFileSync(new URL('../ui/src/App.jsx', import.meta.url), 'utf8')
+  assert.match(app, /hearPanelLang\(ev\)/)
+  assert.doesNotMatch(app, /setPanelLang/)
+})
+
 test('the setting that would do nothing is shut and says why', async () => {
   const { readFileSync } = await import('node:fs')
   const settings = readFileSync(new URL('../ui/src/views/Settings.jsx', import.meta.url), 'utf8')

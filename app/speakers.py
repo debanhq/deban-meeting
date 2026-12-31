@@ -9,6 +9,10 @@ from . import config, consent, db, models, upgrade_backup
 log = logging.getLogger("speakers")
 
 SELF = -1
+# Whoever on the other side no voice told apart (speaker recognition off, or it failed).
+# One number for them in every meeting, so it is never named, merged or learned as a whole:
+# a name given to it goes to the lines of that one meeting.
+NOBODY = 0
 # A line on the microphone that may not be the person's: in memory only. The database
 # has the unknown speaker (0) with the line marked unsure, so that nothing older reads
 # it as the person's own.

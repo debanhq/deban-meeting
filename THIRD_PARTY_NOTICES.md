@@ -184,7 +184,7 @@ Packages that carry no licence file of their own: CTranslate2 (MIT, by the OpenN
 
 ### Source code of the GPL libraries
 
-The macOS and Windows apps of 1.0.3, 1.0.5 and 1.0.6 carry x264, x265 and an FFmpeg that links them, from the official PyAV 18.1.1 wheels, whose binaries were built by pyav-ffmpeg 8.1.3-1. Their source code is attached to the same [release page](https://github.com/debanhq/deban-meeting/releases) as the installers of each of these versions:
+The macOS and Windows apps of 1.0.3, 1.0.5, 1.0.6 and 1.0.7 carry x264, x265 and an FFmpeg that links them, from the official PyAV 18.1.1 wheels, whose binaries were built by pyav-ffmpeg 8.1.3-1. Their source code is attached to the same [release page](https://github.com/debanhq/deban-meeting/releases) as the installers of each of these versions:
 
 - `ffmpeg-8.1.3.tar.xz`
 - `x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2`
@@ -194,7 +194,7 @@ The macOS and Windows apps of 1.0.3, 1.0.5 and 1.0.6 carry x264, x265 and an FFm
 
 ### Source code of the LGPL libraries
 
-The macOS and Windows apps of 1.0.3, 1.0.5 and 1.0.6 carry LGPL libraries. Their source code is attached to the same [release page](https://github.com/debanhq/deban-meeting/releases) as the installers of each of these versions. The files are the same for the three versions, except the note, which has the version in its name.
+The macOS and Windows apps of 1.0.3, 1.0.5, 1.0.6 and 1.0.7 carry LGPL libraries. Their source code is attached to the same [release page](https://github.com/debanhq/deban-meeting/releases) as the installers of each of these versions. The files are the same for these versions, except the note, which has the version in its name.
 
 - `bwlame-4.1.0.tar.gz` (the LAME fork inside PyAV's FFmpeg libraries, built by `pyav-ffmpeg-8.1.3-1.tar.gz`, listed above)
 - `lame-3.100.tar.gz` (LAME inside libsndfile)
@@ -212,7 +212,7 @@ The macOS and Windows apps of 1.0.3, 1.0.5 and 1.0.6 carry LGPL libraries. Their
 - `autocommand-2.2.2.tar.gz` (autocommand inside `setuptools`)
 - `lgpl-build-recipes.tar.gz` (vcpkg, MSYS2 and Homebrew build recipes and patches)
 - `LGPL-2.1.txt`, `LGPL-3.0.txt`, `GPL-3.0.txt`
-- `LGPL-SOURCES-1.0.3.md`, `LGPL-SOURCES-1.0.5.md`, `LGPL-SOURCES-1.0.6.md` (the note, one on the page of its version)
+- `LGPL-SOURCES-1.0.3.md`, `LGPL-SOURCES-1.0.5.md`, `LGPL-SOURCES-1.0.6.md`, `LGPL-SOURCES-1.0.7.md` (the note, one on the page of its version)
 
 The FFmpeg libraries report "LGPL version 3 or later"; their source, `ffmpeg-8.1.3.tar.xz`, is in the list of the GPL libraries above.
 

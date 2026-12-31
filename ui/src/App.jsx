@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { appName } from './appName.js'
 import { isImeKey } from './keyboard.js'
-import { T, getUiLang, onLangChange, setPanelLang } from './i18n.js'
+import { T, getUiLang, onLangChange, hearPanelLang } from './i18n.js'
 import { connectorText } from './connectorStrings.js'
 import { api, post } from './api.js'
 import { authFetch, events, onRefused } from './auth.js'
@@ -17,7 +17,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned, merged } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcCalendar, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -296,8 +296,7 @@ export default function App() {
           setModelProg(ev.total ? { done: ev.done, total: ev.total } : null)
           break
         case 'state':
-          // The first word of each connection (id -1) says whose language holds.
-          if ('plugin_lang' in ev || ev.id === -1) setPanelLang(ev.plugin_lang || '', ev.ui_lang)
+          hearPanelLang(ev)
           if ('mode' in ev) setMode(ev.mode)
           if ('paused_by_app' in ev) setPausedByApp(!!ev.paused_by_app)
           if ('pauses' in ev) setPauses(ev.pauses || [])
@@ -478,7 +477,7 @@ export default function App() {
           })
           break
         case 'speaker_merge':
-          setUtts((u) => u.map((x) => x.spk === ev.from ? { ...x, spk: ev.to, name: ev.name, named: ev.named !== false } : x))
+          setUtts((u) => u.map((x) => merged(x, ev)))
           setSuggests((m) => { const n = { ...m }; delete n[ev.from]; return n })
           break
         default:
