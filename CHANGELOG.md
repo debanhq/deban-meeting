@@ -58,7 +58,7 @@
 
 ### Known issues
 
-- If the interface is in Japanese and speaker recognition (voiceprints) is off, please don’t rename an unidentified speaker (such as “話者1”) for now. If you do, the other person also appears under that name in your other meetings and in ones you record later. This also affects 1.0.3 and 1.0.5. 1.0.7 will fix this.
+- Fixed in 1.0.7: if the interface is in Japanese and speaker recognition (voiceprints) is off, renaming an unidentified speaker (such as “話者1”) also puts that name on your other meetings and on ones you record later. This also affects 1.0.3 and 1.0.5. Please update to 1.0.7.
 
 ## 1.0.5
 
