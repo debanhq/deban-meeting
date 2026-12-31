@@ -83,6 +83,12 @@ export function chipLabelKey(spk, unsure) {
   return unsure ? 'unsureSpeaker' : spk < 0 ? 'me' : null
 }
 
+// Another speaker has this one's lines now. A line marked unsure stays with the unknown
+// speaker, as in the service: moved on screen, splitting it would give half to them.
+export function merged(line, ev) {
+  return line.spk === ev.from && !line.unsure ? { ...line, spk: ev.to, name: ev.name, named: ev.named !== false } : line
+}
+
 // A person said who spoke the line: it is not unsure any more.
 export function reassigned(line, ev) {
   return { ...line, spk: ev.spk, name: ev.name, named: ev.named, unsure: false }

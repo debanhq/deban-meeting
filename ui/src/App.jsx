@@ -17,7 +17,7 @@ import People from './views/People.jsx'
 import Settings from './views/Settings.jsx'
 import DesktopOnboarding from './components/DesktopOnboarding.jsx'
 import InterventionCard from './components/InterventionCard.jsx'
-import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned } from './liveStatus.js'
+import { ALERT_GIVE_UP_SEC, clock, modelFailedKey, recordingOffKey, soundHint, reassigned, merged } from './liveStatus.js'
 import { ModalHost, modal } from './components/Modal.jsx'
 import TooltipHost from './components/TooltipHost.jsx'
 import { IcCalendar, IcDoc, IcUsers, IcPanelL, IcX, IcSettings } from './components/Icons.jsx'
@@ -477,7 +477,7 @@ export default function App() {
           })
           break
         case 'speaker_merge':
-          setUtts((u) => u.map((x) => x.spk === ev.from ? { ...x, spk: ev.to, name: ev.name, named: ev.named !== false } : x))
+          setUtts((u) => u.map((x) => merged(x, ev)))
           setSuggests((m) => { const n = { ...m }; delete n[ev.from]; return n })
           break
         default:

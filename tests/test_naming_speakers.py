@@ -80,6 +80,25 @@ def roster(mid):
 config.update({"agent_access": True})
 '''
 
+# The window takes a move of speaker 0 during a meeting; then a line it is unsure of is split.
+UNSURE_LINE = SETUP + r"""
+from app.events import bus
+config.update({"ui_lang": "ja"})
+mid = meeting(0)
+unsure = db.insert("utterances", {"meeting_id": mid, "speaker_id": 0, "unsure": 1, "start_time": 2,
+                                  "ts": time.time(), "text": "ABCD EFGH"})
+heard, _ = bus.subscribe()
+window("typeName", {"live": True, "meetingId": mid, "spk": 0, "named": False}, "Tanaka")
+move = next(event for event in iter(heard.get_nowait, None) if event["type"] == "speaker_merge")
+caption = json.loads(subprocess.run(
+    [shutil.which("node"), "--input-type=module", "-e",
+     "import { merged } from './ui/src/liveStatus.js'; const [line, ev] = JSON.parse(process.argv[1]);"
+     "console.log(JSON.stringify(merged(line, ev)))", json.dumps([{"uid": unsure, "spk": 0, "unsure": True}, move])],
+    cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout)
+client.post(f"/api/utterance/{unsure}/split", json={"text1": "ABCD", "text2": "EFGH", "speaker_id2": caption["spk"]})
+print(json.dumps([[r["speaker_id"], r["unsure"]] for r in db.query("SELECT * FROM utterances WHERE id>=? ORDER BY id", (unsure,))]))
+"""
+
 # The name typed is that of somebody already under People.
 KNOWN_NAME = SETUP + r"""
 config.update({"ui_lang": "ja"})
@@ -297,6 +316,13 @@ class NamingSpeakerTests(unittest.TestCase):
         self.assertTrue(all("error" in answer for answer in out["refused"]), out["refused"])
         self.assertEqual(out["lines"], [0, 0])
         self.assertEqual(out["names"], ["Tanaka"])
+
+    def test_a_line_the_service_is_unsure_of_is_not_moved_with_speaker_0(self):
+        self.assertEqual(self.run_app(UNSURE_LINE), [[0, 1], [0, 1]])
+        self.assertIn("merged(x, ev)", (ROOT / "ui/src/App.jsx").read_text(encoding="utf-8"))
+
+    def test_typing_the_name_of_somebody_known_changes_that_meeting_only(self):
+        self.assertEqual(self.run_app(KNOWN_NAME), ["Tanaka", "話者1", ["Tanaka"]])
 
     def upgraded(self, left, then):
         with tempfile.TemporaryDirectory() as folder:
