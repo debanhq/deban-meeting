@@ -4,12 +4,15 @@
 
 **Fixes**
 
-- Japanese interface with speaker recognition off: naming an unidentified speaker (such as “話者1”), or picking a person for them during a meeting, now changes that meeting only. Before, the name also appeared in other meetings and in ones recorded later. New meetings no longer get it. Meetings that already show it keep it, because which one you meant was not recorded: open each one, press the name, and choose or type the right person. That changes only that meeting.
+- Japanese interface with speaker recognition off: naming an unidentified speaker (such as “話者1”), or picking a person for them during a meeting, now changes that meeting only. Before, the name also appeared in other meetings and in ones recorded later. New meetings no longer get it.
+- Meetings that already show such a name keep it, because which meeting you meant was not recorded. To put one right, open it, press the name, and choose or type the right person. That changes only that meeting.
+- When you name an unidentified speaker during a meeting, the lines said so far change. With speaker recognition off, lines said after that show as unidentified again; you can name them the same way, during the meeting or afterwards.
 - With speaker recognition on, naming a new voice during a meeting now remembers it in the Chinese and English interfaces too.
+- Recording from the Orca plugin: the Deban Meeting window now stays in the plugin panel’s language during a meeting. Before, it could switch to another language until you paused or ended the meeting.
 
 **Agents**
 
-- Mac app: when meetings cannot be looked up because the database is missing, or a meeting’s summary cannot be read, the agent is now told that it failed. Before, it was told there were no meetings, or no summary.
+- Mac app: when meetings cannot be looked up because the database is missing, or a meeting’s summary, decisions or to-dos cannot be read, the agent is now told that it failed. Before, it was told there were no meetings, or none of these.
 
 ## 1.0.6
 
